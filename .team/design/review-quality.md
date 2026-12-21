@@ -1,3 +1,11 @@
+# RE-CHECK (after commit f352a22): PASS
+
+B1 resolved (`/status.needs_review`, 30 s alarm poll, four badge states tested). B2 resolved (F3 owns minimal background/popup; F9 extends in wave 2). M1 resolved (macOS weekly + tags). M2 resolved (xvfb `capture-e2e` job, local-only fallback is honest "tested (local)"). M3 resolved (F-measure dropped; accuracy regression gates added). M4 resolved (fused value follows agreeing pair; T18/T19 added). M5 still stands as a user question.
+Residual minors: m5 amendment (no rename, `? <original name>`) contradicts T17's `?? BPM · ?? key !`; reconcile when F12 is built. Remaining minors are in followups.md. Traceability: R1/R2 no longer blocked.
+
+---
+(Original review below; its BLOCK verdict is superseded.)
+
 # Design review (quality): crate-capture
 
 Reviewed: `design/implementation.md` (synthesis v1 plus S2/S3 fold-ins) against `charter.md`, decision log, DoD. 2026-12-20.
