@@ -297,7 +297,34 @@ def check_corpus_sha(d: str | Path) -> None:
         )
 
 
-def write_corpus_sha(d: str | Path) -> str:
+COUNT_KEYS = ("gold_labelled", "gold_bpm_labelled", "gold_key_labelled", "gold_greens_bpm", "gold_greens_key")
+LABEL_COUNT_KEYS = COUNT_KEYS[:3]
+GREEN_COUNT_KEYS = COUNT_KEYS[3:]
+
+
+def format_baseline_file(sha: str, counts: dict[str, int]) -> str:
+    """``BASELINE.sha256``: the corpus sha, then ``key=value`` evidence counts (compared with the base)."""
+    return sha + "\n" + "".join(f"{k}={int(counts.get(k, 0))}\n" for k in COUNT_KEYS)
+
+
+def parse_baseline_file(text: str | None) -> tuple[str | None, dict[str, int]]:
+    """``(sha, counts)``; ``(None, zeros)`` for a base branch that has no file yet."""
+    counts = dict.fromkeys(COUNT_KEYS, 0)
+    if not text or not text.strip():
+        return None, counts
+    lines = text.split("\n")
+    for line in lines[1:]:
+        if "=" in line:
+            k, v = line.split("=", 1)
+            if k.strip() in counts:
+                try:
+                    counts[k.strip()] = int(v)
+                except ValueError as exc:
+                    raise LabelError(f"{CORPUS_SHA_FILE}: bad count {line!r}") from exc
+    return lines[0].split()[0], counts
+
+
+def write_corpus_sha(d: str | Path, counts: dict[str, int] | None = None) -> str:
     sha = corpus_sha(d)
-    (Path(d) / CORPUS_SHA_FILE).write_text(sha + "\n", encoding="utf-8")
+    (Path(d) / CORPUS_SHA_FILE).write_text(format_baseline_file(sha, counts or {}), encoding="utf-8")
     return sha

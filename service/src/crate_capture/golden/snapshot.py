@@ -285,8 +285,15 @@ def extract_file(
 
 
 def refuse_on_ci() -> None:
-    if os.environ.get("CRATE_CI") == "1":
-        raise RuntimeError("crate-golden snapshot runs the real models: refused when CRATE_CI=1")
+    """Extraction never runs on CI: CRATE_CI=1, GITHUB_ACTIONS=true or CI=true (generic CI marker)."""
+    if (
+        os.environ.get("CRATE_CI") == "1"
+        or os.environ.get("GITHUB_ACTIONS") == "true"
+        or os.environ.get("CI", "").lower() in ("true", "1")
+    ):
+        raise RuntimeError(
+            "crate-golden snapshot runs the real models: refused on CI (CRATE_CI / GITHUB_ACTIONS / CI)"
+        )
 
 
 def synthetic_truth(fixture_json: Path) -> dict[str, Any]:

@@ -647,3 +647,46 @@ def with_thresholds(th: Thresholds, **sections: dict[str, Any]) -> Thresholds:
     """``with_thresholds(th, key={"margin_min": 0.2})`` -> a copy with those fields replaced."""
     repl = {name: dataclasses.replace(getattr(th, name), **vals) for name, vals in sections.items()}
     return dataclasses.replace(th, **repl)
+
+
+def corpus_counts(ev: Evaluation) -> dict[str, int]:
+    """Evidence counts recorded in BASELINE.sha256 and compared with the base branch (computed, never read
+    from the PR's own file, so they cannot be forged)."""
+    gl = ev.gold_labelled
+    return {
+        "gold_labelled": len(gl),
+        "gold_bpm_labelled": sum(c.bpm_wrong is not None for c in gl),
+        "gold_key_labelled": sum(c.key_wrong is not None for c in gl),
+        "gold_greens_bpm": len(ev.dim_greens("bpm")),
+        "gold_greens_key": len(ev.dim_greens("key")),
+    }
+
+
+def compare_with_base(
+    ev: Evaluation, content_sha: str, base_text: str | None, *, require_unchanged: bool
+) -> list[str]:
+    """Problems against the base branch's BASELINE.sha256 (each is exit 2).
+
+    - LABELS_DECREASED: fewer labelled songs / BPM labels / key labels than the base. Always fatal.
+    - BASELINE_CHANGED: the corpus sha differs from the base's, and the PR has no ``golden-signoff`` label
+      (``require_unchanged``). With sign-off, a drop in gold greens is still listed (GREENS_DECREASED) unless
+      signed off.
+    """
+    from .labels import GREEN_COUNT_KEYS, LABEL_COUNT_KEYS, parse_baseline_file
+
+    base_sha, base = parse_baseline_file(base_text)
+    now = corpus_counts(ev)
+    out = []
+    dec = [f"{k} {base[k]} -> {now[k]}" for k in LABEL_COUNT_KEYS if now[k] < base[k]]
+    if dec:
+        out.append("LABELS_DECREASED: " + ", ".join(dec))
+    if require_unchanged:
+        if content_sha != base_sha:
+            out.append(
+                f"BASELINE_CHANGED: corpus sha {content_sha[:16]} != base {str(base_sha)[:16]}; "
+                "the PR needs the golden-signoff label (leader)"
+            )
+        gdec = [f"{k} {base[k]} -> {now[k]}" for k in GREEN_COUNT_KEYS if now[k] < base[k]]
+        if gdec:
+            out.append("GREENS_DECREASED: " + ", ".join(gdec) + "; needs the golden-signoff label")
+    return out

@@ -113,8 +113,45 @@ def _write_atomic(path: Path, text: str) -> None:
     tmp.replace(path)
 
 
+def _git_show_baseline(ref: str, d: Path) -> str | None:
+    """BASELINE.sha256 as committed on ``ref`` (the PR base, or HEAD^ on a push); None if absent there."""
+    import subprocess
+
+    d = Path(d).resolve()
+    top = subprocess.run(
+        ["git", "-C", str(d), "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False
+    )
+    if top.returncode != 0:
+        raise EvalError(f"--base-ref needs a git checkout: {top.stderr.strip()}")
+    rel = (d / lb.CORPUS_SHA_FILE).relative_to(Path(top.stdout.strip()).resolve()).as_posix()
+    ok = subprocess.run(
+        ["git", "-C", str(d), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if ok.returncode != 0:
+        raise EvalError(f"--base-ref {ref!r} is not a commit in this checkout (fetch it first)")
+    r = subprocess.run(
+        ["git", "-C", str(d), "show", f"{ref}:{rel}"], capture_output=True, text=True, check=False
+    )
+    return r.stdout if r.returncode == 0 else None
+
+
 def cmd_eval(a: argparse.Namespace) -> int:
     ev = _load(a)
+    if a.base_ref:
+        from .eval import compare_with_base
+
+        probs = compare_with_base(
+            ev,
+            lb.corpus_sha(a.dir),
+            _git_show_baseline(a.base_ref, a.dir),
+            require_unchanged=a.require_unchanged,
+        )
+        if probs:
+            _emit(ev, a)
+            raise EvalError("; ".join(probs))
     _emit(ev, a)
     if a.report:
         from .report import render
@@ -175,8 +212,11 @@ def cmd_accept(a: argparse.Namespace) -> int:
             }
         )
     sha = lb.write_baseline(bpath, baseline_body(ev, changes))
-    if bpath.parent == Path(a.dir) or a.baseline is None:
-        print(f"{lb.CORPUS_SHA_FILE} written ({lb.write_corpus_sha(a.dir)[:16]}): needs leader sign-off")
+    if a.baseline is None:
+        from .eval import corpus_counts
+
+        csha = lb.write_corpus_sha(a.dir, corpus_counts(ev))
+        print(f"{lb.CORPUS_SHA_FILE} written ({csha[:16]}): the PR needs the golden-signoff label")
     print(f"baseline.json written ({len(ev.clips)} clips, sha256 {sha[:16]})")
     return EXIT_OK
 
@@ -209,6 +249,14 @@ def build_parser() -> argparse.ArgumentParser:
     e = sub.add_parser("eval", help="score the committed snapshots and run gates G1-G7")
     _common(e)
     e.add_argument("--report", type=Path, help="also write the markdown report here")
+    e.add_argument(
+        "--base-ref", help="compare the corpus with BASELINE.sha256 on this git ref (CI: PR base / HEAD^)"
+    )
+    e.add_argument(
+        "--require-unchanged",
+        action="store_true",
+        help="with --base-ref: a changed corpus or fewer gold greens is exit 2 (PR without golden-signoff)",
+    )
     r = sub.add_parser("report", help="write docs/calibration-report.md (always exit 0 unless input is bad)")
     _common(r)
     r.add_argument("--out", type=Path, default=DEFAULT_REPORT)

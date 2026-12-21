@@ -8,7 +8,7 @@ scorer and `thresholds.toml`. CI never touches audio or model weights (`CRATE_CI
 | `snapshots.jsonl` | One `snapshot/1` row per (clip, estimator stamp): `signals/1` + context. Sets `gold` (user captures) and `synthetic` (F4 fixtures, truth inline) | `crate-golden snapshot` (local), F17 `export` |
 | `labels.csv` | Gold labels (absolute values) | F17 `export` (user verdicts resolved to values) |
 | `silver.csv` | Samplette/Discogs values. Reported, never gated | F17 `export` |
-| `BASELINE.sha256` | sha256 of the four files above. `eval` recomputes it: a mismatch is exit 2 `BASELINE_MISMATCH`. Only `accept` rewrites it, and ci-ok flags any PR touching it as needing leader sign-off | `crate-golden accept` only |
+| `BASELINE.sha256` | sha256 of the four files above, then evidence counts (`gold_labelled`, `gold_bpm_labelled`, `gold_key_labelled`, `gold_greens_bpm`, `gold_greens_key`). `eval` recomputes the sha: mismatch = exit 2 `BASELINE_MISMATCH` | `crate-golden accept` only |
 | `baseline.json` | Accepted per-clip results, wrong-green list, accuracies, pinned stamp, change log, self-sha | `crate-golden accept` only |
 
 Dataset snapshots (GiantSteps, set `secondary`) are **not** committed: they live in
@@ -77,3 +77,13 @@ uv run --frozen crate-golden snapshot giantsteps ~/Dev/crate-capture-data/giants
 uv run --frozen crate-golden report --secondary ~/Dev/crate-capture-data/snapshots/giantsteps_key.jsonl --calibrate
 uv run --frozen python -m tests.golden.make_known_wrong   # after a stamp change (mutation corpus)
 ```
+
+## Base-branch check and sign-off (CI)
+The PR can rewrite both the data and its own sha, so CI compares with the **base branch** copy
+(`eval --base-ref origin/<base>`, read with `git show`), and counts are recomputed, never read from the PR:
+- fewer labelled songs / BPM labels / key labels than the base: exit 2 `LABELS_DECREASED`, always;
+- corpus sha differs from the base: exit 2 `BASELINE_CHANGED`, unless the PR carries the `golden-signoff`
+  label (only repo writers, i.e. the leader, can add it); fewer gold greens likewise (`GREENS_DECREASED`);
+- ci-ok fails any PR that touches `service/golden/` corpus files without that label;
+- a push to main compares with `HEAD^` (`LABELS_DECREASED` only).
+`crate-golden snapshot` refuses to run when `CRATE_CI=1`, `GITHUB_ACTIONS=true` or `CI=true`.
