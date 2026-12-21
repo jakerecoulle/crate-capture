@@ -1,4 +1,4 @@
-"""``crate-golden``: snapshot | eval | report | accept | calibrate. (``export`` belongs to F17.)
+"""``crate-golden``: snapshot | eval | report | accept | calibrate | export (F17).
 
 Exit codes: 0 pass (or provisional, with a warning), 1 a gate failed, 2 bad input or a crash. A crash is
 never reported as a gate failure.
@@ -243,6 +243,22 @@ def cmd_calibrate(a: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_export(a: argparse.Namespace) -> int:
+    from crate_capture.config import load_config
+
+    from .export import check_target, run_export
+
+    cfg = load_config()
+    out = check_target(a.out or GOLDEN_DIR, library=cfg.library_dir)
+    rep = run_export(a.db or cfg.db_path, out, dry_run=a.dry_run)
+    print("\n".join(rep.lines()))
+    if rep.written:
+        print(
+            f"next: crate-golden eval --dir {out}; crate-golden accept (golden-signoff) to bless the corpus"
+        )
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="crate-golden", description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -278,6 +294,12 @@ def build_parser() -> argparse.ArgumentParser:
     k.add_argument("--secondary", type=Path, required=True)
     k.add_argument("--thresholds", type=Path)
     k.add_argument("--proposal", type=Path)
+    x = sub.add_parser(
+        "export", help="F17: reviews in the service DB -> labels.csv, silver.csv, snapshots.jsonl"
+    )
+    x.add_argument("--db", type=Path, help="default: the service's state.sqlite (read-only)")
+    x.add_argument("--out", type=Path, help="target folder (default: the repo's service/golden)")
+    x.add_argument("--dry-run", action="store_true", help="print the counts, write nothing")
     return ap
 
 
@@ -289,10 +311,11 @@ def main(argv: list[str] | None = None) -> int:
         "accept": cmd_accept,
         "snapshot": cmd_snapshot,
         "calibrate": cmd_calibrate,
+        "export": cmd_export,
     }[a.cmd]
     try:
         return fn(a)
-    except (EvalError, lb.LabelError, sn.SnapshotError, ThresholdsError, OSError) as exc:
+    except (EvalError, lb.LabelError, sn.SnapshotError, ThresholdsError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
 
