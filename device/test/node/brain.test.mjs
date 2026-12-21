@@ -258,7 +258,9 @@ test("B02 an empty long-poll is not an error (no backoff); B10 one poll in fligh
     await waitFor(() => polls(r.svc).length >= 4, 3000);
     assert.equal(r.brain.state().counters.poll_errors, 0);
     const ts = polls(r.svc).map((p) => p.t);
-    for (let i = 1; i < ts.length; i++) assert.ok(ts[i] - ts[i - 1] >= 150, "polls overlap");
+    assert.equal(polls(r.svc)[0].query.timeout, "0", "first poll returns at once (status dot)");
+    assert.equal(polls(r.svc)[1].query.timeout, "0.2");
+    for (let i = 2; i < ts.length; i++) assert.ok(ts[i] - ts[i - 1] >= 150, "polls overlap");
   } finally { await r.done(); }
 });
 
@@ -277,7 +279,8 @@ test("B08 stop() aborts the in-flight long-poll promptly and makes no further re
   const r = await rig({ config: { pollTimeoutS: 20 } });
   try {
     r.brain.start();
-    await waitFor(() => polls(r.svc).length === 1);
+    await waitFor(() => polls(r.svc).length === 2);   // the second one is the 20 s long-poll
+    await new Promise((res) => setTimeout(res, 50));
     const t0 = Date.now();
     await r.brain.stop();
     assert.ok(Date.now() - t0 < 500);

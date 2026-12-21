@@ -70,3 +70,8 @@ brain (fake service + FakeLom running real lom.js): A01/K02 order, K01/K05–K07
 
 ## Bench
 `node device/test/node/bench.mjs`: real HTTP fake service + FakeLom + brain. Scenarios: 50 inserts (latency p50/p95), stale batch of 20, observer, service restart mid-poll (time to recover), kill before ack → duplicate, two instances. Invariant: every capture acked exactly once with a final status; tracks == distinct inserted captures. Results in `bench.md`.
+
+## Added during build
+- The first poll after boot or an error uses `timeout=0`, so the status dot shows `ok`/`observer` at once instead of after 25 s.
+- A 409 lease loss on an ack stops the rest of that batch (no more ops); the event goes to the holder.
+- **For F6 / leader:** bench 8b shows that with a latest-wins lease, two Live instances double-insert (21 tracks for 20 captures). The device handles a sticky lease correctly (observer + takeover via `/status` when the holder is silent > 60 s). Recommend F6 make the lease sticky.

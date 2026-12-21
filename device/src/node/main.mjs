@@ -125,6 +125,7 @@ export function createBrain({
   let pendingAck = null;            // {seq, body, summary}
   let libraryRoot = null;
   let attempt = 0;
+  let quick = true;                 // first poll after boot or an error returns at once, so the status dot is right
   const counters = { polls: 0, poll_errors: 0, acks: {}, ack_errors: 0, ops_sent: 0 };
 
   // `sink` (the Max outlets) always gets every call; `ui` is the replaceable F14 hook set.
@@ -334,15 +335,17 @@ export function createBrain({
         try {
           counters.polls++;
           res = await client.poll({ role, instance, after: role === "inserter" ? afterInserter : afterObserver,
-            timeout: cfg.pollTimeoutS, signal: abort.signal });
+            timeout: quick ? 0 : cfg.pollTimeoutS, signal: abort.signal });
         } catch (e) {
           if (!running) break;
           counters.poll_errors++;
+          quick = true;
           setStatus(STATUS.DOWN, e.message);
           await backoff();
           continue;
         }
         backoffIdx = 0;
+        quick = false;
         if (hung) setStatus(STATUS.ERROR, "Live executor not responding: reload the device");
         else if (res.lease === "inserter") setStatus(STATUS.OK);
         else {
