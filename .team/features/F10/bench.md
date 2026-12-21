@@ -16,6 +16,7 @@ Hand-built on 2026-12-21 to resemble a Samplette sample page; not saved from the
 | p6-layout-changed | 0.8 kB | none match | all six `no_*` + `layout_changed` |
 | p7-empty-no-player | 0.6 kB | none | all six `no_*` + `layout_changed`; no track event |
 | p8-hostile | 1.7 kB | markup-as-text title, `170-175` tempo | `tempo_unparsed` |
+| p9-non-player-heading (review B3) | 0.7 kB | h1/h2 + a YouTube link, no player | all `no_*` + `layout_changed`; no track |
 
 Each has a `.expected.json` compared with `toStrictEqual`, and each block validates against the `samplette` part of `capture-meta.v1.json` (ajv).
 
@@ -61,3 +62,8 @@ What F10 does about it:
 
 ## 7. Not measured
 Real Samplette markup (all fixtures synthetic); logged-in vs anonymous views; layout drift over time; mobile layout; SW cold-start relay lag; Playwright E-series (E01, E02 build part done, E03 unit part done, E04); the playback rate (cross-origin iframe, G5, not readable from the top frame); non-English UI.
+
+## 8. Re-run after review fixes (2026-12-21)
+- `npx vitest run`: 19 files, 259 passed and 2 skipped (the bench). The F10 tests alone: 159 passed. `npx tsc --noEmit` is clean.
+- Lag: p50 163.3 ms, p95 166.6 ms, max 166.8 ms; 31 messages for 31 swaps. scrape() takes 0.96 ms (p50) on 5,043 nodes.
+- B1 adds a second seek-like observation. `observations.title_changes_same_id > 0` on the real site means Samplette swaps videos without reloading the embed. That is the same API path a seek would take, so it is a strong hint for F21.

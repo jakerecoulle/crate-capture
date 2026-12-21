@@ -89,3 +89,32 @@ describe('R07: faults never throw', () => {
     expect(() => scrape(null as unknown as Document, URL_)).not.toThrow();
   });
 });
+
+describe('review S2: an unrelated dialog is not the Metadata dialog', () => {
+  it('cookie modal with role=dialog: key/tempo stay "not loaded", no label scan of it', () => {
+    const doc = load('p5-metadata-dialog-closed.html');
+    const plain = doc.createElement('div');
+    plain.setAttribute('role', 'dialog');
+    plain.innerHTML = '<p>We use cookies.</p><button>Accept all</button>';
+    doc.body.prepend(plain);
+    const m = scrape(doc, URL_, SELECTORS, NOW).meta;
+    expect(m.warnings).toEqual(['key_tempo_not_loaded']);
+  });
+  it('a generic role=dialog that has Key/Tempo labels is used (fallback)', () => {
+    const doc = load('p1-full.html');
+    doc.querySelector('.metadata-dialog')!.classList.remove('metadata-dialog');
+    const m = scrape(doc, URL_, SELECTORS, NOW).meta;
+    expect([m.key, m.tempo]).toEqual(['D minor', 85]);
+  });
+});
+
+describe('review B2: id only from the player embed', () => {
+  it('a sidebar YouTube link is ignored while the player loads', () => {
+    const doc = load('p1-full.html');
+    doc.querySelector('iframe.yt-embed')!.remove();
+    doc.querySelector('.history')!.insertAdjacentHTML('beforeend', '<a href="https://www.youtube.com/watch?v=VIDEO_ID">x</a>');
+    const m = scrape(doc, URL_, SELECTORS, NOW).meta;
+    expect(m.youtube_id).toBeNull();
+    expect(m.warnings).toEqual(['no_youtube_id']);
+  });
+});

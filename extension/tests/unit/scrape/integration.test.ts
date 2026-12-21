@@ -21,7 +21,7 @@ function run(): TimelineMessage[] {
   const poke = () => w.poke(() => scrape(doc, URL_));
   poke();
   vi.advanceTimersByTime(1000);
-  doc.querySelector('.sample-player .sample-title')!.textContent = 'Sunday Morning Dust (Remastered)'; // block refresh
+  doc.querySelectorAll('.metadata-dialog dd')[1].textContent = '86 BPM'; // block refresh, same track
   poke();
   vi.advanceTimersByTime(1000);
   doc = load('p3-no-year.html'); // next sample

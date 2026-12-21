@@ -8,6 +8,7 @@
 // All capture state lives in the offscreen document; this worker may be killed at any time.
 import { classifyResponse, claimNext, getAudio, listRecords, sweep, transition, type OutboxRecord } from '../lib/outbox';
 import { isTimelineMessage, type TimelineMessage } from '../lib/meta';
+import { isNewer } from '../lib/timeline-send';
 import type { MarkedWith } from '../lib/mark';
 import { log } from '../lib/log';
 import { HEALTHY, nextUploadHealth, SERVICE_UNREACHABLE, UNREACHABLE_AFTER, type UploadHealth } from '../lib/upload-health';
@@ -15,6 +16,7 @@ import { HEALTHY, nextUploadHealth, SERVICE_UNREACHABLE, UNREACHABLE_AFTER, type
 const DEFAULT_SERVICE = 'http://127.0.0.1:47823';
 const ALARM = 'outbox';
 const RED = '#FF3636';
+const timelineChains = new Map<number, Promise<unknown>>();
 
 type ArmVia = 'popup' | 'hotkey' | 'action' | 'test';
 
@@ -361,12 +363,18 @@ export default defineBackground(() => {
     if (isTimelineMessage(msg)) {
       const tabId = sender.tab?.id;
       if (tabId === undefined) return false;
-      (async () => {
-        await chrome.storage.session.set({ [`track:${tabId}`]: msg });
+      // F10 B4: one chain per tab so the seq check and the forward stay in order; stale seq is dropped.
+      const run = (timelineChains.get(tabId) ?? Promise.resolve()).then(async () => {
+        const key = `track:${tabId}`;
+        const last = (await chrome.storage.session.get(key))[key] as TimelineMessage | undefined;
+        if (!isNewer(last?.seq, msg.seq)) return { ok: true, dropped: 'stale_seq' };
+        await chrome.storage.session.set({ [key]: msg });
         const st = await status();
         if (st.armed && st.tabId === tabId) return toOffscreen({ type: 'timeline', message: msg });
         return { ok: true, stored: true };
-      })().then(sendResponse, (e) => sendResponse({ ok: false, error: String(e) }));
+      });
+      timelineChains.set(tabId, run.catch(() => undefined));
+      run.then(sendResponse, (e) => sendResponse({ ok: false, error: String(e) }));
       return true;
     }
     if (msg?.target !== 'background') return false;

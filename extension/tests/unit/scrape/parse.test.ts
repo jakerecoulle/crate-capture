@@ -90,3 +90,15 @@ describe('pageUrl (U12) and cleanText (U31, U35)', () => {
     expect(cleanText('Artist, feat. Other & Co')).toBe('Artist, feat. Other & Co'); // U33 verbatim
   });
 });
+
+describe('review S1/S5', () => {
+  it('caps by code point (no lone surrogate) and strips bidi controls and BOM', () => {
+    const t = cleanText('a'.repeat(499) + '🌧🌧')!;
+    expect(Array.from(t).length).toBe(500);
+    expect(/[\ud800-\udbff](?![\udc00-\udfff])/.test(t)).toBe(false);
+    expect(cleanText('\u202eevil\u202c \u2066x\u2069\ufeff')).toBe('evil x');
+  });
+  it('page_url is capped at 2048 chars', () => {
+    expect(pageUrl('https://samplette.io/' + 'a'.repeat(5000)).length).toBe(2048);
+  });
+});

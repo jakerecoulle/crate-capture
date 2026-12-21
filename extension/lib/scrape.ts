@@ -14,6 +14,7 @@ export const MAX_TEXT = 500;
 export const TEMPO_MIN = 20;
 export const TEMPO_MAX = 400;
 export const YEAR_MIN = 1000;
+export const MAX_URL = 2048;
 
 // ---------- text and value parsers (pure) ----------
 
@@ -23,9 +24,12 @@ const PLACEHOLDERS = new Set(['', '-', '–', '—', '?', 'n/a', 'na', 'none', '
 export function cleanText(s: string | null | undefined): string | null {
   if (s == null) return null;
   let t = s.normalize('NFC').replace(/[\u0000-\u001f\u007f-\u009f\u00a0\u200b\u2028\u2029]/g, ' ');
+  // Bidi controls and BOM (review S1): these names become Live track names.
+  t = t.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '');
   t = t.replace(/\s+/g, ' ').trim();
   if (PLACEHOLDERS.has(t.toLowerCase())) return null;
-  if (t.length > MAX_TEXT) t = t.slice(0, MAX_TEXT).trimEnd();
+  const cps = Array.from(t); // cap by code point: never leave a lone surrogate (review S1)
+  if (cps.length > MAX_TEXT) t = cps.slice(0, MAX_TEXT).join('').trimEnd();
   return t;
 }
 
@@ -112,7 +116,7 @@ export function youtubeStart(raw: string | null | undefined): number | null {
 export function pageUrl(raw: string): string {
   try {
     const u = new URL(raw);
-    return u.origin + u.pathname;
+    return (u.origin + u.pathname).slice(0, MAX_URL);
   } catch {
     return '';
   }
@@ -174,6 +178,11 @@ function labelScan(scope: ParentNode, labels: readonly string[]): string | null 
   return null;
 }
 
+function looksLikeMetadataDialog(d: Element, sel: SelectorTable): boolean {
+  if (first(d, sel.key) || first(d, sel.tempo)) return true;
+  return labelScan(d, LABELS.key) != null || labelScan(d, LABELS.tempo) != null;
+}
+
 function emptySources(): Record<Field, Source> {
   return { title: 'none', artist: 'none', year: 'none', youtube_id: 'none', key: 'none', tempo: 'none' };
 }
@@ -215,22 +224,26 @@ export function scrape(doc: Document, url: string, sel: SelectorTable = SELECTOR
     }
   };
 
-  let scope: ParentNode = doc;
+  // Review B3: with no player there is no track. Title/artist/year/id are read only inside the player:
+  // a primary player match, or a fallback container that holds a YouTube embed.
+  let scope: ParentNode | null = null;
   guard('player', () => {
     const p = first(doc, sel.player);
-    if (p) {
+    if (p && (p.source === 'primary' || first(p.el, sel.youtube))) {
       scope = p.el;
-      res.playerPresent = p.source === 'primary' || !!first(p.el, sel.youtube);
+      res.playerPresent = true;
     }
   });
 
   guard('title', () => {
+    if (!scope) return;
     const f = first(scope, sel.title);
     if (!f) return;
     meta.title = textOf(f.el);
     if (meta.title) sources.title = f.source;
   });
   guard('artist', () => {
+    if (!scope) return;
     const f = first(scope, sel.artist);
     if (!f) return;
     meta.artist = textOf(f.el);
@@ -247,6 +260,7 @@ export function scrape(doc: Document, url: string, sel: SelectorTable = SELECTOR
     splitFromTitle = true;
   });
   guard('year', () => {
+    if (!scope) return;
     const f = first(scope, sel.year);
     let raw: string | null = null;
     if (f) {
@@ -265,9 +279,11 @@ export function scrape(doc: Document, url: string, sel: SelectorTable = SELECTOR
     }
   });
   guard('youtube_id', () => {
-    const f = first(scope, sel.youtube) ?? first(doc, sel.youtube);
+    // Review B2: the id comes only from the player's own embed, never from links elsewhere on the page.
+    if (!scope) return;
+    const f = first(scope, sel.youtube);
     if (!f) return;
-    const raw = f.el.getAttribute('src') ?? f.el.getAttribute('href');
+    const raw = f.el.getAttribute('src');
     meta.youtube_id = youtubeIdFromUrl(raw);
     res.ytStart = youtubeStart(raw);
     if (meta.youtube_id) sources.youtube_id = f.source;
@@ -276,8 +292,15 @@ export function scrape(doc: Document, url: string, sel: SelectorTable = SELECTOR
 
   let dialog: Element | null = null;
   guard('dialog', () => {
-    const f = first(doc, sel.dialog);
-    dialog = f ? f.el : null;
+    // Review S2: a fallback dialog (any role=dialog) counts only if it holds a key/tempo field or label.
+    dialog = null;
+    for (const s2 of sel.dialog.primary) dialog ??= doc.querySelector(s2);
+    if (!dialog) {
+      for (const s2 of sel.dialog.fallback) {
+        dialog = Array.from(doc.querySelectorAll(s2)).find((d) => looksLikeMetadataDialog(d, sel)) ?? null;
+        if (dialog) break;
+      }
+    }
     res.dialog = dialog;
     if (!dialog) {
       const btn =
@@ -331,9 +354,9 @@ export function scrape(doc: Document, url: string, sel: SelectorTable = SELECTOR
 
 export interface WatcherOptions {
   send(m: TimelineMessage): void;
-  /** Called when the observations change (seek counter), for chrome.storage.local. */
+  /** Called when the observations change, for chrome.storage.local. */
   onObservation?(o: Observations): void;
-  /** Quiet time after the first mutation of a burst before scraping (ms). */
+  /** Delay from the first mutation of a burst to the first scrape (leading edge, not a trailing debounce) (ms). */
   debounceMs?: number;
   /** A new track (or leaving the player) is confirmed by a second scrape this much later (ms). */
   holdMs?: number;
@@ -343,23 +366,13 @@ export interface Observations {
   tracks: number;
   /** Same video id, embed URL start changed: a seek done by reloading the embed (G10, input to F21). */
   seeks: number;
+  /** Title/artist changed while the embed URL kept the same id (review B1): Samplette swapping videos without reloading the iframe (e.g. loadVideoById). Input to F21. */
+  title_changes_same_id: number;
   last_seek_at: string | null;
 }
 
-interface Current {
-  identity: string;
-  event: TimelineEventInput;
-  blockJson: string;
-  ytStart: number | null;
-  seeked: boolean;
-  /** Title of the track before this one (R02). */
-  prevTitle: string | null;
-  /** The dialog as it was for the previous track (R03). */
-  prevDialog: DialogState | null;
-  /** The dialog and the title as the DOM showed them at the last scrape of this track. */
-  dialogNow: DialogState | null;
-  domTitle: string | null;
-}
+/** Warning when the embed's id cannot be trusted for this track (review B1 ruling). */
+export const META_INCOMPLETE = 'META_INCOMPLETE';
 
 interface DialogState {
   el: Element;
@@ -371,25 +384,42 @@ function dialogState(s: ScrapeResult): DialogState | null {
   return s.dialog ? { el: s.dialog, keyText: s.keyText, tempoText: s.tempoText } : null;
 }
 
-const LEFT = 'left';
-
-function identityOf(s: ScrapeResult): string | null {
-  if (s.meta.youtube_id) return `yt:${s.meta.youtube_id}`;
-  if (s.meta.title) return `t:${s.meta.title}|${s.meta.artist ?? ''}`;
-  return null;
+interface Current {
+  left: boolean;
+  /** Frozen event for this track. */
+  event: TimelineEventInput;
+  blockJson: string;
+  /** The id believed to belong to this track (null until known). */
+  trackId: string | null;
+  /** The embed id that was already there when this track started under the same id (B1): never this track's id. */
+  staleId: string | null;
+  ytStart: number | null;
+  seeked: boolean;
+  /** Title/artist of the track before this one (R02). */
+  prevTitle: string | null;
+  /** The dialog as it was for the previous track (R03). */
+  prevDialog: DialogState | null;
+  /** What the DOM showed at the last scrape of this track. */
+  dialogNow: DialogState | null;
+  domTitle: string | null;
+  domArtist: string | null;
+  /** The last block nulled the metadata because the title was still the previous track's (R02). */
+  inconsistent: boolean;
 }
+
+type Verdict = { kind: 'none' } | { kind: 'left' } | { kind: 'same'; upgradeId?: string } | { kind: 'new'; sameIdTitleChange: boolean };
 
 /**
  * Turns DOM changes into `track` timeline messages: exactly one per real track change, none for DOM churn.
- * poke() on every mutation burst. The first poke schedules a scrape after debounceMs; a new identity is
- * confirmed by a second scrape holdMs later (so the new title/artist/dialog have time to render).
- * The event fields are frozen per track; later changes for the same track resend the same event with a
- * refreshed samplette block (F3's normalizeTimeline collapses them, so no false boundary).
+ * poke() on every mutation burst. The first poke schedules a scrape debounceMs later; a new track (or leaving)
+ * is confirmed by a second scrape holdMs later. Event fields are frozen per track; later changes for the
+ * same track resend the same event with a refreshed samplette block (F3's normalizeTimeline collapses them).
+ * A new track is: a new embed id, or (review B1) a new title/artist under the same id. No player: no track (B3).
  */
 export class TrackWatcher {
   readonly debounceMs: number;
   readonly holdMs: number;
-  observations: Observations = { tracks: 0, seeks: 0, last_seek_at: null };
+  observations: Observations = { tracks: 0, seeks: 0, title_changes_same_id: 0, last_seek_at: null };
   private cur: Current | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private snap: (() => ScrapeResult) | null = null;
@@ -408,12 +438,32 @@ export class TrackWatcher {
   /** pagehide or route out of Samplette: replace the block with an empty one at once. */
   leave(url: string): void {
     this.cancel();
-    if (this.cur && this.cur.identity !== LEFT) this.emitLeft(url);
+    if (this.cur && !this.cur.left) this.emitLeft(url);
   }
 
   cancel(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+  }
+
+  private classify(s: ScrapeResult): Verdict {
+    const cur = this.cur && !this.cur.left ? this.cur : null;
+    if (!s.playerPresent) return cur ? { kind: 'left' } : { kind: 'none' };
+    const id = s.meta.youtube_id;
+    const title = s.meta.title;
+    if (!id && !title) return { kind: 'none' }; // player still loading
+    if (!cur) return { kind: 'new', sameIdTitleChange: false };
+    // A different embed id is a new track, except the first real id of a track that had none (T12 upgrade).
+    if (id && id !== cur.trackId && id !== cur.staleId) {
+      if (cur.trackId == null && title != null && title === cur.domTitle) return { kind: 'same', upgradeId: id };
+      return { kind: 'new', sameIdTitleChange: false };
+    }
+    // Same id (or no id): a changed title/artist is a new track (B1), unless the DOM is catching up (R02 nulls,
+    // or a field that was missing appears).
+    const titleChanged = title != null && cur.domTitle != null && title !== cur.domTitle;
+    const artistChanged = s.meta.artist != null && cur.domArtist != null && s.meta.artist !== cur.domArtist;
+    if ((titleChanged || artistChanged) && !cur.inconsistent) return { kind: 'new', sameIdTitleChange: !!id };
+    return { kind: 'same' };
   }
 
   private settle(confirm: boolean): void {
@@ -425,57 +475,45 @@ export class TrackWatcher {
     } catch {
       return;
     }
-    const id = identityOf(s);
-    const cur = this.cur;
-
-    // Same track: id arrived later for a track first seen by title (T12), or plain refresh.
-    const upgraded =
-      !!cur && cur.identity.startsWith('t:') && cur.event.youtube_id == null && !!s.meta.youtube_id && cur.event.title === s.meta.title;
-    if (cur && id && (id === cur.identity || upgraded)) {
-      if (upgraded) cur.identity = id;
+    const v = this.classify(s);
+    if (v.kind === 'none') return;
+    if (v.kind === 'same') {
+      const cur = this.cur as Current;
+      if (v.upgradeId) cur.trackId = v.upgradeId;
       if (s.ytStart !== cur.ytStart) {
-        if (s.ytStart != null) this.noteSeek(cur);
+        if (s.ytStart != null && s.meta.youtube_id === (cur.trackId ?? cur.staleId)) this.noteSeek(cur);
         cur.ytStart = s.ytStart;
       }
       this.refresh(cur, s);
       return;
     }
-
-    const leaving = !id && !s.playerPresent && !!cur && cur.identity !== LEFT;
-    const newTrack = !!id;
-    if (!newTrack && !leaving) return; // loading state, or nothing on the page
     if (!confirm) {
       this.timer = setTimeout(() => this.settle(true), this.holdMs);
       return;
     }
-    if (leaving) return this.emitLeft(s.meta.page_url);
-    this.emitNew(s, id as string);
+    if (v.kind === 'left') return this.emitLeft(s.meta.page_url);
+    this.emitNew(s, v.sameIdTitleChange);
   }
 
-  private emitNew(s: ScrapeResult, identity: string): void {
-    const prev = this.cur && this.cur.identity !== LEFT ? this.cur : null;
-    const next: Current = {
-      identity,
-      event: { kind: 'track', youtube_id: null, title: null, artist: null },
-      blockJson: '',
+  private emitNew(s: ScrapeResult, sameIdTitleChange: boolean): void {
+    const prev = this.cur && !this.cur.left ? this.cur : null;
+    if (sameIdTitleChange) this.bump('title_changes_same_id');
+    const next = newCurrent({
+      trackId: sameIdTitleChange ? null : s.meta.youtube_id,
+      staleId: sameIdTitleChange ? s.meta.youtube_id : null,
       ytStart: s.ytStart,
-      seeked: false,
       prevTitle: prev ? prev.domTitle : null,
       prevDialog: prev ? prev.dialogNow : null,
-      dialogNow: dialogState(s),
-      domTitle: s.meta.title,
-    };
+    });
     const block = this.block(next, s);
     next.event = { kind: 'track', youtube_id: block.youtube_id, title: block.title, artist: block.artist };
     next.blockJson = JSON.stringify(block);
     this.cur = next;
-    this.observations = { ...this.observations, tracks: this.observations.tracks + 1 };
+    this.bump('tracks');
     this.opts.send({ type: 'timeline', event: { ...next.event }, samplette: block });
   }
 
   private refresh(cur: Current, s: ScrapeResult): void {
-    cur.dialogNow = dialogState(s);
-    cur.domTitle = s.meta.title;
     const block = this.block(cur, s);
     const json = JSON.stringify(block);
     if (json === cur.blockJson) return;
@@ -483,11 +521,19 @@ export class TrackWatcher {
     this.opts.send({ type: 'timeline', event: { ...cur.event }, samplette: block });
   }
 
-  /** The samplette block for the current track, with the R02/R03 safety checks applied. */
+  /** The samplette block for the current track, with the B1/R02/R03 safety checks applied. Updates the DOM memory. */
   private block(cur: Current, s: ScrapeResult): SampletteMeta {
     const m = { ...s.meta, warnings: [...s.meta.warnings] };
+    // B1: the embed still shows the id that was there before this track started: it is not this track's id.
+    if (m.youtube_id != null && m.youtube_id === cur.staleId) {
+      m.youtube_id = null;
+      m.warnings = m.warnings.filter((w) => w !== 'no_youtube_id');
+      m.warnings.push(META_INCOMPLETE);
+    }
     // R02: the id changed but the title is the previous track's: the DOM has not caught up. Drop everything but the id.
-    if (m.youtube_id && cur.prevTitle && m.title === cur.prevTitle) {
+    // (year is nulled too; meta_inconsistent stands for all of them.)
+    cur.inconsistent = !!(s.meta.youtube_id && cur.prevTitle && s.meta.title === cur.prevTitle && cur.staleId == null);
+    if (cur.inconsistent) {
       m.title = m.artist = null;
       m.year = null;
       m.key = m.tempo = null;
@@ -507,6 +553,11 @@ export class TrackWatcher {
       }
     }
     if (cur.seeked) m.warnings.push('seek_observed');
+    cur.dialogNow = dialogState(s);
+    if (!cur.inconsistent) {
+      cur.domTitle = s.meta.title ?? cur.domTitle;
+      cur.domArtist = s.meta.artist ?? cur.domArtist;
+    }
     return m;
   }
 
@@ -516,9 +567,14 @@ export class TrackWatcher {
     this.opts.onObservation?.(this.observations);
   }
 
+  private bump(k: 'tracks' | 'title_changes_same_id'): void {
+    this.observations = { ...this.observations, [k]: this.observations[k] + 1 };
+    if (k !== 'tracks') this.opts.onObservation?.(this.observations);
+  }
+
   private emitLeft(url: string): void {
     const block: SampletteMeta = {
-      page_url: pageUrl(url) || url,
+      page_url: pageUrl(url) || url.slice(0, MAX_URL),
       title: null,
       artist: null,
       year: null,
@@ -528,18 +584,24 @@ export class TrackWatcher {
       scraper_version: SCRAPER_VERSION,
       warnings: ['no_sample_loaded'],
     };
-    const event: TimelineEventInput = { kind: 'track', youtube_id: null, title: null, artist: null };
-    this.cur = {
-      identity: LEFT,
-      event,
-      blockJson: JSON.stringify(block),
-      ytStart: null,
-      seeked: false,
-      prevTitle: null,
-      prevDialog: null,
-      dialogNow: null,
-      domTitle: null,
-    };
-    this.opts.send({ type: 'timeline', event: { ...event }, samplette: block });
+    const c = newCurrent({ trackId: null, staleId: null, ytStart: null, prevTitle: null, prevDialog: null });
+    c.left = true;
+    c.blockJson = JSON.stringify(block);
+    this.cur = c;
+    this.opts.send({ type: 'timeline', event: { ...c.event }, samplette: block });
   }
+}
+
+function newCurrent(p: Pick<Current, 'trackId' | 'staleId' | 'ytStart' | 'prevTitle' | 'prevDialog'>): Current {
+  return {
+    left: false,
+    event: { kind: 'track', youtube_id: null, title: null, artist: null } as TimelineEventInput,
+    blockJson: '',
+    seeked: false,
+    dialogNow: null,
+    domTitle: null,
+    domArtist: null,
+    inconsistent: false,
+    ...p,
+  };
 }

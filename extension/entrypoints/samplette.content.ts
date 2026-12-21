@@ -3,7 +3,7 @@
 // (F3's generic `timeline` handler), which stamps them with the ring frame. It never clicks, opens the
 // Metadata dialog, fetches, or navigates (charter ToS decision).
 import { scrape, TrackWatcher, type Observations } from '../lib/scrape';
-import type { TimelineMessage } from '../lib/meta';
+import { makeSender } from '../lib/timeline-send';
 
 const FLAG = '__crateCaptureSamplette';
 const OBS_KEY = 'samplette:observations';
@@ -24,21 +24,16 @@ export default defineContentScript({
       observer.disconnect();
     };
 
-    // R09: sendMessage wakes the service worker. Retry once; an invalidated context (extension reloaded)
-    // means this script is orphaned, so it stops instead of failing on every mutation.
-    async function send(m: TimelineMessage) {
-      if (orphaned) return;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          await chrome.runtime.sendMessage(m);
-          return;
-        } catch (e) {
-          if (/context invalidated/i.test(String(e))) return stop();
-          if (attempt === 0) await new Promise((r) => setTimeout(r, 200));
-          else console.warn('[crate-capture] timeline message failed', String(e));
-        }
-      }
-    }
+    // R09 + review B4: sendMessage wakes the service worker; one retry that keeps the original seq, so the
+    // background drops it if a newer message already landed. An invalidated context (extension reloaded)
+    // means this script is orphaned: it stops and says so (review S4; the user-facing warning is an F3/F9 follow-up).
+    const send = makeSender({
+      transport: (m) => chrome.runtime.sendMessage(m),
+      onOrphaned: (e) => {
+        console.warn('[crate-capture] extension reloaded: Samplette metadata stopped for this tab; reload the page', String(e));
+        stop();
+      },
+    });
 
     function saveObservations(o: Observations) {
       try {

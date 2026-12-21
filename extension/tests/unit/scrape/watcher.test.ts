@@ -108,15 +108,68 @@ describe('track events', () => {
     expect(tracks()).toEqual(['aB3dE5gH7jK', 'Zx_9-YwVu8t', 'aB3dE5gH7jK']);
   });
 
-  it('T08: same id, new title -> block refreshed with the SAME frozen event (no new boundary)', () => {
+  it('T08/B1: same embed id, new title (loadVideoById) -> a NEW track with youtube_id null + META_INCOMPLETE; never A\'s id on B', () => {
     poke();
     settleAll();
-    doc.querySelector('.sample-player .sample-title')!.textContent = 'Sunday Morning Dust (Remastered)';
+    doc.querySelector('.sample-player .sample-title')!.textContent = 'Second Song';
+    doc.querySelector('.sample-player .sample-artist')!.textContent = 'Second Artist';
     poke();
     settleAll();
     expect(sent).toHaveLength(2);
-    expect(sent[1].event).toEqual(sent[0].event);
-    expect(sent[1].samplette!.title).toBe('Sunday Morning Dust (Remastered)');
+    expect(sent[1].event).toEqual({ kind: 'track', youtube_id: null, title: 'Second Song', artist: 'Second Artist' });
+    expect(sent[1].samplette!.youtube_id).toBeNull();
+    expect(sent[1].samplette!.warnings).toContain('META_INCOMPLETE');
+    expect(w.observations.title_changes_same_id).toBe(1);
+    // further churn under the same stale src: no more events
+    poke();
+    settleAll();
+    expect(sent).toHaveLength(2);
+    // the embed later shows B's real id: same track, block gets the id, event stays frozen
+    doc.querySelector('iframe.yt-embed')!.setAttribute('src', 'https://www.youtube.com/watch?v=VIDEO_ID');
+    poke();
+    settleAll();
+    expect(sent).toHaveLength(3);
+    expect(sent[2].event).toEqual(sent[1].event);
+    expect(sent[2].samplette!.youtube_id).toBe('Zx_9-YwVu8t');
+    expect(sent[2].samplette!.warnings).not.toContain('META_INCOMPLETE');
+  });
+
+  it('B1: only the artist changes under the same id -> new track', () => {
+    poke();
+    settleAll();
+    doc.querySelector('.sample-player .sample-artist')!.textContent = 'Someone Else Entirely';
+    poke();
+    settleAll();
+    expect(sent).toHaveLength(2);
+    expect(sent[1].event.youtube_id).toBeNull();
+  });
+
+  it('B1: a transient empty title/artist under the same id is not a change', () => {
+    poke();
+    settleAll();
+    const t = doc.querySelector('.sample-player .sample-title')!;
+    t.textContent = '';
+    poke();
+    vi.advanceTimersByTime(w.debounceMs + 10);
+    t.textContent = 'Sunday Morning Dust';
+    poke();
+    settleAll();
+    for (const m of sent) expect(m.event).toEqual(sent[0].event); // block refreshes only, no new boundary
+    expect(sent.at(-1)!.samplette).toStrictEqual(sent[0].samplette);
+  });
+
+  it('B2: a YouTube link elsewhere on the page never becomes the id', () => {
+    doc.querySelector('iframe.yt-embed')!.remove();
+    const a = doc.createElement('a');
+    a.href = 'https://www.youtube.com/watch?v=VIDEO_ID';
+    doc.querySelector('.history')!.append(a);
+    const inPlayer = doc.createElement('a');
+    inPlayer.href = 'https://www.youtube.com/watch?v=VIDEO_ID';
+    doc.querySelector('.sample-info')!.append(inPlayer);
+    poke();
+    settleAll();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].event.youtube_id).toBeNull();
   });
 
   it('T12: id not in the DOM yet -> waits; if it never comes emits youtube_id null + warning; a late id only refreshes', () => {
@@ -152,6 +205,24 @@ describe('track events', () => {
     poke();
     settleAll();
     expect(sent).toEqual([]);
+  });
+
+  it('B3: a non-player page with a heading is never a track; leaving the player to it sends "left"', () => {
+    doc = load('p9-non-player-heading.html');
+    poke();
+    settleAll();
+    expect(sent).toEqual([]);
+    doc = load('p1-full.html');
+    poke();
+    settleAll();
+    doc = load('p9-non-player-heading.html');
+    poke();
+    settleAll();
+    expect(sent.map((m) => m.event)).toEqual([
+      { kind: 'track', youtube_id: 'aB3dE5gH7jK', title: 'Sunday Morning Dust', artist: 'The Velvet Static' },
+      { kind: 'track', youtube_id: null, title: null, artist: null },
+    ]);
+    expect(sent[1].samplette!.warnings).toEqual(['no_sample_loaded']);
   });
 });
 

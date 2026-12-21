@@ -21,7 +21,7 @@ describe('SYNTHETIC fixtures -> exact expected JSON', () => {
     expect(FIXTURES.length).toBeGreaterThanOrEqual(8);
   });
 
-  for (const f of ['p1-full.html', 'p2-no-keytempo.html', 'p3-no-year.html', 'p4-unicode.html', 'p5-metadata-dialog-closed.html', 'p6-layout-changed.html', 'p7-empty-no-player.html', 'p8-hostile.html']) {
+  for (const f of ['p1-full.html', 'p2-no-keytempo.html', 'p3-no-year.html', 'p4-unicode.html', 'p5-metadata-dialog-closed.html', 'p6-layout-changed.html', 'p7-empty-no-player.html', 'p8-hostile.html', 'p9-non-player-heading.html']) {
     it(`${f}: exact JSON (U01-U05) and schema-valid (U06)`, () => {
       const r = scrape(load(f), URL_, SELECTORS, NOW);
       expect(r.meta).toStrictEqual(expected(f));
@@ -99,7 +99,7 @@ describe('SYNTHETIC fixtures -> exact expected JSON', () => {
   });
 
   it('U09: scraper_version pinned (a selector change must bump it consciously)', () => {
-    expect(SCRAPER_VERSION).toBe(1);
+    expect(SCRAPER_VERSION).toBe(2);
   });
 
   it('U10: one selector table, each field with a primary list', () => {

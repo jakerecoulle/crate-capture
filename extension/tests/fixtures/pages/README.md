@@ -22,3 +22,5 @@ They prove the scraper agrees with the developer's guess of the markup, not with
 2. Remove account data before committing: your name/avatar/email, `<script>` tags, cookies/tokens in inline JSON.
 3. Save as `rN-<what>.html`, write `rN-<what>.expected.json` by hand from what the page shows, fix
    `lib/selectors.ts` until `npx vitest run tests/unit/scrape` passes, and bump `SCRAPER_VERSION`.
+
+| p9-non-player-heading.html | (review B3/B2) search page with h1/h2 and a YouTube link, no player -> no track, no id |

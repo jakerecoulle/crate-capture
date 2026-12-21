@@ -49,3 +49,13 @@ Reviewer: F10 peer, 2026-12-21. Branch `team/f10-scraper` (b53067d), draft PR #9
 
 ## Confidence rule
 F10 only produces labels. Nothing here feeds a confidence level directly, and the R02/R03 nulling is on the safe side. B1-B3, however, produce *confident-looking wrong* metadata with empty `warnings`. Downstream, F7's META_RESOLVED (M4) can then use a wrong tempo to pick between estimators, capped at yellow. Fixing B1-B3 keeps the "metadata never raises confidence" rule true in practice.
+
+## Author response (2026-12-21)
+- **B1: fixed** (leader ruling). A same-id title or artist change is a new track with `youtube_id: null` and `META_INCOMPLETE`, counted in `observations.title_changes_same_id`. Tests: `watcher.test.ts` T08/B1 (three cases).
+- **B2: fixed.** The id is read only from the player's iframe embed. Link selectors are gone. Tests: `watcher.test.ts` B2 and `missing.test.ts` B2.
+- **B3: fixed.** No player means no track, and leaving sends "left". Fixture p9 was added. Test: `watcher.test.ts` B3.
+- **B4: fixed.** There is a seq per message, retries keep it, and the background drops seq <= last applied on a per-tab chain (`lib/timeline-send.ts`, a small edit to `background.ts`/`meta.ts`). Tests: `send.test.ts`, including a reordered retry where C wins.
+- **S1: fixed** (code-point cap; bidi and BOM stripped). **S2: fixed** (a fallback dialog needs key/tempo content). **S5: fixed** (2,048 cap).
+- **S3: fixed** in plan.md. The cold-SW lag is recorded as a gap.
+- **S4: partly fixed.** There is a console warning. The user-facing warning needs F3/F9 (follow-up).
+- **Nits:** jsdom was signed off by the leader. The window flag is still unit-tested only. The year nulling under R02 is documented in the code.

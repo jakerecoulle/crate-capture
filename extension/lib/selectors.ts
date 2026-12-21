@@ -6,7 +6,7 @@
 // the live site). Re-check them against the user's real saved pages (follow-up) and bump SCRAPER_VERSION.
 
 /** Bump on any selector or parsing change; the service stores it with every capture. */
-export const SCRAPER_VERSION = 1;
+export const SCRAPER_VERSION = 2;
 
 export interface FieldSelectors {
   primary: string[];
@@ -19,7 +19,7 @@ export interface SelectorTable {
   title: FieldSelectors;
   artist: FieldSelectors;
   year: FieldSelectors;
-  /** Elements whose src/href holds the YouTube URL (iframe src first, then links). */
+  /** The player's YouTube embed (iframe src), searched inside the player only. */
   youtube: FieldSelectors;
   /** The Metadata dialog (key/tempo). Only read when already in the DOM: the scraper never opens it. */
   dialog: FieldSelectors;
@@ -36,7 +36,8 @@ export const SELECTORS: SelectorTable = {
   year: { primary: ['.sample-info .sample-year'], fallback: ['[itemprop="datePublished"]'] },
   youtube: {
     primary: ['iframe.yt-embed[src]'],
-    fallback: ['iframe[src*="youtube.com/embed/"]', 'iframe[src*="youtube-nocookie.com/embed/"]', 'a[href*="youtube.com/watch"]', 'a[href*="youtu.be/"]'],
+    // Embeds only (review B2): a link on the page is never the playing video.
+    fallback: ['iframe[src*="youtube.com/embed/"]', 'iframe[src*="youtube-nocookie.com/embed/"]'],
   },
   dialog: { primary: ['[role="dialog"].metadata-dialog'], fallback: ['[role="dialog"]', 'dialog[open]'] },
   key: { primary: ['[data-field="key"]'], fallback: [] },
