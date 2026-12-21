@@ -188,13 +188,11 @@ def score(signals: dict, ctx: ScoreContext, th: Thresholds, *, validate: bool = 
     anchor = _anchor(sig, db_green)
     if anchor is None and bf.a is not None:
         anchor = 0.0
-    bpb = db["spacing_mode"] if db_green else 4
     warp = warp_for(
         a=bf.a,
         m=bf.m,
         anchor_s=anchor,
         clip_len_s=ctx.clip_len_s,
-        beats_per_bar=bpb,
         drift_severe="DRIFT_SEVERE" in bpm_d.reasons,
         beats=sig.get("beats_clip_s"),
     )
