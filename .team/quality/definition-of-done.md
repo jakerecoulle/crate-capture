@@ -1,11 +1,11 @@
 # Definition of Done: crate-capture
 
-Agreed basis between quality lead and leader (kickoff draft, 2026-12-20; confirm at design review).
+Agreed basis between quality lead and leader (kickoff 2026-12-20; finalized at design review 2026-12-20, pending leader confirmation).
 A feature is DONE only when every applicable item is true and evidenced in `.team/features/<id>/quality.md`.
 
 ## Universal items
 1. Acceptance criteria in the feature spec are met, each mapped to a test in `.team/quality/traceability.md`.
-2. Unit tests pass locally and in GitHub Actions (vitest for extension, pytest for service). Quality re-runs them; summaries are not trusted.
+2. Unit tests pass locally and in GitHub Actions (vitest for extension, pytest for service, node:test for device). Quality re-runs them; summaries are not trusted.
 3. Bench test results recorded in `.team/features/<id>/` (command, date, output or screenshot path).
 4. Peer review approved by a second developer; review notes saved.
 5. Assurance test plan written and passed (integration run recorded).
@@ -15,7 +15,7 @@ A feature is DONE only when every applicable item is true and evidenced in `.tea
 
 ## R1 silent-error gate (applies to any feature that produces or scores a BPM/key result)
 - Every BPM and key result carries a green/yellow/red confidence; no result path may emit a value without one (test: schema/contract test fails on a missing or null confidence).
-- Silent-error rate = wrong-but-green / all-green, measured on the golden set by mir_eval criteria, with a CI job that FAILS the build above the agreed threshold. The numeric threshold and minimum golden-set size are fixed at design review (see open-questions Q1); until set, the gate is "zero wrong-but-green on the golden set".
+- Silent-error rate = wrong-but-green / all-green, measured on the golden set by mir_eval criteria, with a CI job that FAILS the build above the agreed threshold. Threshold fixed at design review (charter decision log): silent-error rate <= 5% with >= 30 gold greens (G3); until user labels exist, CI gates on synthetic fixtures at zero wrong-but-green (G5). Also fail CI if `calibrated=true` with < 30 gold greens.
 - Report must also show false-alarm rate (correct-but-flagged / all flagged), per-class counts (n green/yellow/red), and a calibration table. A rate computed on too few greens is reported as "insufficient evidence", not as pass.
 - Gate must be proven able to fail: a deliberately mis-thresholded or corrupted run (mutation test) turns CI red.
 - Every yellow/red result produces all four alerts: clip color + "?" name, device "Needs review" entry, macOS notification, extension badge. Each channel has its own test (see traceability R1) or a manual checklist item where CI cannot run it.
