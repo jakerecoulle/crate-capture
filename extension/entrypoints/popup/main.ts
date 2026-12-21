@@ -2,7 +2,7 @@
 // (Download WAV / Retry / Dismiss), service state (review counts, calibrating, stub warning), review list, settings.
 // It reads state from the service worker only; the worker is the one that talks to the service.
 import { checkDurability, durabilityWarning } from '../../lib/storage';
-import { alertsHtml, esc, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from './view';
+import { alertsHtml, esc, inputHtml, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from './view';
 
 const $ = (id: string) => document.getElementById(id)!;
 
@@ -39,6 +39,9 @@ async function refresh() {
       ? `Armed${st.tabId === tab?.id ? ' (this tab)' : ' (another tab)'}${st.inMark ? ', <b>in mark set</b>' : ''}${st.tabMuted ? ' (tab muted: still recorded)' : ''}`
       : 'Not armed.',
   );
+  // F3b: live input health from the offscreen meter (status.input), with the background's audible check.
+  const ih = st.input ? { ...st.input, audible: r.inputHealth?.tabId === st.tabId ? r.inputHealth.audible : undefined } : undefined;
+  put('input', inputHtml(ih, !!st.armed));
   ($('arm') as HTMLButtonElement).textContent = st.armed && st.tabId === tab?.id ? 'Re-arm this tab' : 'Arm this tab';
   ($('last30') as HTMLButtonElement).disabled = !st.armed;
   put('last', lastCaptureHtml(r.lastCapture));

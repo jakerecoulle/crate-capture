@@ -52,13 +52,58 @@ export class Ring {
   }
 }
 
+/**
+ * F3b input meter: how long the input has been pure digital silence (or absent), measured in the worklet so
+ * the capture can go red while armed, before any mark. Exported for unit tests.
+ */
+export class InputMeter {
+  constructor() {
+    /** quanta with no input channels at all (inputs[0] empty: the source is disconnected or inactive) */
+    this.emptyQuanta = 0;
+    /** consecutive frames of exact zeros (or no input), up to now */
+    this.silentFrames = 0;
+    /** frames that carried any non-zero sample since arming */
+    this.soundFrames = 0;
+    /** channels seen on the last quantum */
+    this.inputChannels = 0;
+  }
+
+  /** @param {Float32Array[] | undefined} chs  @param {number} n */
+  feed(chs, n) {
+    this.inputChannels = chs ? chs.length : 0;
+    if (!chs || chs.length === 0) {
+      this.emptyQuanta++;
+      this.silentFrames += n;
+      return;
+    }
+    let loud = false;
+    for (const c of chs) {
+      for (let i = 0; i < n; i++) {
+        if (c[i] !== 0) {
+          loud = true;
+          break;
+        }
+      }
+      if (loud) break;
+    }
+    if (loud) {
+      this.silentFrames = 0;
+      this.soundFrames += n;
+    } else this.silentFrames += n;
+  }
+
+  snapshot() {
+    return { emptyQuanta: this.emptyQuanta, silentFrames: this.silentFrames, soundFrames: this.soundFrames, inputChannels: this.inputChannels };
+  }
+}
+
 if (typeof registerProcessor === 'function') {
   class RingProcessor extends AudioWorkletProcessor {
     constructor(options) {
       super();
       const seconds = options.processorOptions?.seconds ?? 180;
       this.ring = new Ring(Math.round(seconds * sampleRate), 2);
-      this.emptyQuanta = 0;
+      this.meter = new InputMeter();
       this.port.onmessage = (ev) => {
         const m = ev.data;
         if (m.type === 'mark') {
@@ -67,13 +112,13 @@ if (typeof registerProcessor === 'function') {
             id: m.id,
             frame: this.ring.total,
             oldest: this.ring.oldest,
-            emptyQuanta: this.emptyQuanta,
+            ...this.meter.snapshot(),
             currentFrame,
           });
         } else if (m.type === 'read') {
           const r = this.ring.read(m.start, m.end);
           this.port.postMessage(
-            { type: 'read', id: m.id, ...r, emptyQuanta: this.emptyQuanta },
+            { type: 'read', id: m.id, ...r, ...this.meter.snapshot() },
             r.channels.map((b) => b.buffer),
           );
         }
@@ -82,7 +127,7 @@ if (typeof registerProcessor === 'function') {
 
     process(inputs) {
       const input = inputs[0];
-      if (!input || input.length === 0) this.emptyQuanta++;
+      this.meter.feed(input, 128);
       this.ring.write(input || [], 128);
       return true;
     }

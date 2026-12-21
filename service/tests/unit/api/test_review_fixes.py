@@ -100,6 +100,12 @@ def test_s1_ingest_reasons_are_set_at_ingest(home):
     assert json.loads(got[silent]) == ["SILENT_CAPTURE"] and json.loads(got[loud]) == []
     assert cap.ingest_reasons({"capture_health": {"peak": 0}}) == ["SILENT_CAPTURE"]
     assert cap.ingest_reasons({"capture_health": {"peak": None}}) == []
+    # F3b: no sound since arming → CAPTURE_NO_INPUT as well; quiet music that played before is not
+    dead = {"no_input": True, "reason": "SILENT", "silent_s": 114.0, "sound_s": 0, "empty_quanta": 0}
+    assert cap.ingest_reasons({"capture_health": {"peak": 0, "input": dead}}) == ["SILENT_CAPTURE", "CAPTURE_NO_INPUT"]
+    assert cap.ingest_reasons({"capture_health": {"peak": 0, "input": {**dead, "sound_s": 12.5}}}) == ["SILENT_CAPTURE"]
+    empty = {"no_input": True, "reason": "EMPTY_INPUT", "silent_s": 0, "sound_s": 3, "empty_quanta": 40}
+    assert cap.ingest_reasons({"capture_health": {"peak": 0.4, "input": empty}}) == ["CAPTURE_NO_INPUT"]
 
 
 def test_s3_alert_failed_is_one_row_with_a_count(client):

@@ -40,6 +40,30 @@ export function lastCaptureHtml(last: LastCaptureView | undefined): string {
   return html;
 }
 
+/** F3b diagnostics: what the armed tab's capture input is receiving (the worklet meter + the track). */
+export function inputHtml(
+  h:
+    | {
+        no_input?: boolean;
+        reason?: string | null;
+        silent_s?: number;
+        sound_s?: number;
+        empty_quanta?: number;
+        track_ready_state?: string | null;
+        track_muted?: boolean | null;
+        audible?: { armedTab: boolean; otherTabs: number };
+      }
+    | undefined,
+  armed: boolean,
+): string {
+  if (!armed || !h || h.silent_s === undefined) return '';
+  const track = `track ${esc(h.track_ready_state ?? '?')}${h.track_muted ? ', <b>muted</b>' : ''}, ${Number(h.empty_quanta ?? 0)} empty blocks`;
+  const heard = `${Number(h.sound_s ?? 0).toFixed(1)} s of sound since arming`;
+  if (h.silent_s < 0.5 && !h.no_input) return `Input: <span class="ok">receiving audio</span> (${heard}; ${track}).`;
+  const cls = h.no_input && (h.reason === 'EMPTY_INPUT' || h.audible?.armedTab || (h.audible?.otherTabs ?? 0) > 0) ? 'bad' : 'muted';
+  return `Input: <span class="${cls}">silent for ${Number(h.silent_s).toFixed(1)} s</span> (${heard}; ${track}).`;
+}
+
 /** Every active alert condition. Dismiss only silences the notification; the alert stays until fixed. */
 export function alertsHtml(list: { code: string; message: string; dismissed?: boolean }[] | undefined): string {
   if (!list?.length) return '';

@@ -14,6 +14,7 @@ import { failureMessage, guardCapture, markLatencyMs, startWatchdog } from '../.
 import { createRingClient, RING_READ_TIMEOUT_MS, type RingClient } from '../../lib/ring-client';
 import { createMarkController } from '../../lib/mark-controller';
 import { checkDurability } from '../../lib/storage';
+import { INPUT_POLL_MS, inputHealth, shouldReport, type InputHealth, type MeterSample } from '../../lib/input-guard';
 
 const RING_SECONDS = 180;
 const MAX_EVENTS = 64;
@@ -25,9 +26,14 @@ let events: StampedEvent[] = [];
 let samplette: SampletteMeta | undefined;
 let tabMuted = false;
 let mutedSeen = false; // the tab was muted at some point since the last in mark / capture
+let src: MediaStreamAudioSourceNode | undefined;
+let testInput: AudioNode | undefined; // test hook: replaces the tab source
 let ring: RingClient | undefined; // every query times out; closed (pending rejected) on stop
 const blobUrls: string[] = [];
 let stopWatchdog: (() => void) | undefined;
+let stopInputMonitor: (() => void) | undefined;
+let lastInput: InputHealth | undefined; // F3b: latest input health (popup diagnostics, capture_health.input)
+let inputBase = 0; // empty quanta once the ring ran (earlier ones are startup, not a fault)
 let failNextPut = false; // test hook: simulate an IndexedDB failure (quota, closed DB)
 
 /** Latency for the current context (lib/capture-guard markLatencyMs). */
@@ -45,10 +51,44 @@ function streamEnded(reason: string) {
   void chrome.runtime.sendMessage({ target: 'background', type: 'stream-ended', tabId, reason }).catch(() => undefined);
 }
 
-interface RingState {
+interface RingState extends MeterSample {
   frame: number;
   oldest: number;
-  emptyQuanta: number;
+}
+
+function trackInfo() {
+  const t = stream?.getAudioTracks()[0];
+  return t ? { readyState: t.readyState, muted: t.muted, enabled: t.enabled } : undefined;
+}
+
+/**
+ * F3b (R1): sample the worklet's input meter every INPUT_POLL_MS while armed and report a dead input
+ * (no channels, or digital silence >= 3 s) to the background, which goes red before the user marks.
+ */
+function startInputMonitor(tabId: number, baseEmpty: number) {
+  let prev: { noInput: boolean; at: number } | undefined;
+  let busy = false;
+  const timer = setInterval(async () => {
+    if (busy || !ctx) return;
+    busy = true;
+    try {
+      const s = await ask<RingState>({ type: 'mark' });
+      if (!ctx) return;
+      const h = inputHealth(s, ctx.sampleRate, trackInfo(), baseEmpty);
+      lastInput = h;
+      const now = Date.now();
+      if (shouldReport(prev, h, now)) {
+        if (h.no_input && !prev?.noInput) void log('warn', 'CAPTURE_NO_INPUT', { tabId, ...h });
+        prev = { noInput: h.no_input, at: now };
+        void chrome.runtime.sendMessage({ target: 'background', type: 'input-health', tabId, health: h }).catch(() => undefined);
+      }
+    } catch {
+      // a stalled ring is the watchdog's job
+    } finally {
+      busy = false;
+    }
+  }, INPUT_POLL_MS);
+  return () => clearInterval(timer);
 }
 
 function ask<T = any>(msg: { type: string } & Record<string, unknown>, timeoutMs?: number): Promise<T> {
@@ -76,7 +116,7 @@ async function start(m: { streamId: string; tabId: number; muted?: boolean; last
   ctx = new AudioContext(); // default = output device rate; the WAV is written at ctx.sampleRate
   if (ctx.state !== 'running') await ctx.resume().catch(() => undefined);
   await ctx.audioWorklet.addModule(chrome.runtime.getURL('/ring-worklet.js'));
-  const src = ctx.createMediaStreamSource(stream);
+  src = ctx.createMediaStreamSource(stream);
   node = new AudioWorkletNode(ctx, 'ring', {
     numberOfInputs: 1,
     numberOfOutputs: 0,
@@ -101,6 +141,12 @@ async function start(m: { streamId: string; tabId: number; muted?: boolean; last
   // Arm only once the ring is actually advancing (on CI's PulseAudio the context starts ~1.5 s late;
   // marking before that gives short or empty regions).
   const startupMs = await waitForRing(5000);
+  const atStart = await ask<RingState>({ type: 'mark' });
+  inputBase = atStart.emptyQuanta;
+  lastInput = inputHealth(atStart, ctx.sampleRate, trackInfo(), inputBase);
+  stopInputMonitor = startInputMonitor(m.tabId, inputBase);
+  track.addEventListener('mute', () => void log('warn', 'capture track muted (no audio delivered)', { tabId: m.tabId }));
+  track.addEventListener('unmute', () => void log('info', 'capture track unmuted', { tabId: m.tabId }));
   stopWatchdog = startWatchdog({
     readFrame: () => ask<RingState>({ type: 'mark' }).then((r) => r.frame),
     trackEnded: () => track.readyState === 'ended',
@@ -119,6 +165,8 @@ async function start(m: { streamId: string; tabId: number; muted?: boolean; last
     ringSeconds: RING_SECONDS,
     startupMs,
     durability,
+    input: lastInput,
+    emptyQuantaAtStart: inputBase,
   };
 }
 
@@ -151,6 +199,9 @@ async function waitForRing(maxMs: number): Promise<number> {
 }
 
 function stop() {
+  stopInputMonitor?.();
+  stopInputMonitor = undefined;
+  lastInput = undefined;
   stopWatchdog?.();
   stopWatchdog = undefined;
   ring?.close('disarmed'); // reject every pending ring query: nothing waits forever
@@ -159,6 +210,8 @@ function stop() {
   void ctx?.close();
   ctx = undefined;
   node = undefined;
+  src = undefined;
+  testInput = undefined;
   stream = undefined;
   armedTabId = undefined;
   marks.reset();
@@ -176,6 +229,7 @@ function status() {
     sampleRate: ctx?.sampleRate,
     state: ctx?.state,
     tabMuted,
+    input: lastInput,
   };
 }
 
@@ -202,7 +256,7 @@ async function captureInner(im: InMark | undefined, outFrame: number, via: Marke
   const sr = ctx!.sampleRate;
   // The whole ring up to the out mark (R2: the service segments it). The worklet clamps the start
   // to the oldest frame it still holds at read time.
-  const r = await ask<{ start: number; end: number; channels: Float32Array[]; emptyQuanta: number }>(
+  const r = await ask<{ start: number; end: number; channels: Float32Array[] } & MeterSample>(
     { type: 'read', start: 0, end: outFrame },
     RING_READ_TIMEOUT_MS,
   );
@@ -231,6 +285,7 @@ async function captureInner(im: InMark | undefined, outFrame: number, via: Marke
     tabMuted: muted,
     markLatencyMs: latencyMs,
     samplette,
+    input: inputHealth(r, sr, trackInfo(), inputBase),
   });
   // SILENT_CAPTURE (peak 0): still uploaded (capture_health.peak tells the service to go red and skip
   // analysis), and raised loudly here as well. Never a normal capture.
@@ -317,6 +372,25 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       case 'test-stall-ring':
         // Test hook: the worklet stops answering (its port handler is detached) until re-armed.
         if (node) node.port.onmessage = null;
+        return { ok: true };
+      case 'test-input':
+        // Test hook (F3b): 'empty' disconnects the worklet input (no channels), 'silent' feeds it exact
+        // zeros instead of the tab, 'restore' reconnects the tab.
+        if (!ctx || !node || !src) return { ok: false, error: 'not armed' };
+        try {
+          src.disconnect(node);
+        } catch {
+          // already disconnected by an earlier test-input
+        }
+        testInput?.disconnect();
+        testInput = undefined;
+        if (msg.mode === 'silent') {
+          const z = ctx.createConstantSource();
+          z.offset.value = 0;
+          z.start();
+          z.connect(node);
+          testInput = z;
+        } else if (msg.mode === 'restore') src.connect(node);
         return { ok: true };
       case 'test-end-track':
         stream?.getAudioTracks()[0]?.stop(); // readyState -> ended; the watchdog notices

@@ -299,6 +299,7 @@ TABLE: list[tuple[str, dict, dict, str, str, set[str]]] = [
             "INSERT_FAILED",
             "WARP_FAILED",
             "SILENT_CAPTURE",
+            "CAPTURE_NO_INPUT",
             "ANALYZER_UNAVAILABLE",
             "UNSAVED_CLIP",
         )

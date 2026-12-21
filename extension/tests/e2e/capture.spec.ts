@@ -114,6 +114,13 @@ test.beforeAll(async () => {
     }
     res.writeHead(200, { 'content-type': 'text/html' });
     if (req.url === '/tone440') return res.end(page('/tone/440.wav'));
+    // F3b: the audio plays inside a cross-site iframe (localhost vs 127.0.0.1 = an out-of-process frame),
+    // like Samplette's YouTube embed.
+    if (req.url === '/iframe') {
+      const port = (server.address() as any).port;
+      return res.end(`<!doctype html><title>crate-capture iframe test</title>
+        <iframe id="f" allow="autoplay" src="http://localhost:${port}/tone440"></iframe>`);
+    }
     if (req.url === '/silent') return res.end(page('/silence.wav'));
     if (req.url === '/onset') return res.end(page('/onset.wav'));
     if (req.url === '/bursts') return res.end(page('/bursts.wav'));
@@ -567,6 +574,141 @@ test('capture survives 3 SPA next-sample clicks; timeline frames line up with th
 });
 
 /** Shared R1 assertions: red locally, uploaded once WITH the silent flags (service goes red, no analysis). */
+// ---- F3b: silent capture on samplette.io (R1: a dead input must be red BEFORE the user marks) ----
+
+async function badgeAndAlerts(sw: Worker) {
+  return sw.evaluate(async () => ({
+    badge: await chrome.action.getBadgeText({}),
+    alerts: Object.keys(((await chrome.storage.local.get('alerts')).alerts as Record<string, unknown>) ?? {}),
+  }));
+}
+
+test('F3b: audio inside a cross-site iframe (Samplette YouTube embed) is captured, not silent', async () => {
+  const { ctx, sw } = await launch();
+  try {
+    const p = ctx.pages()[0] ?? (await ctx.newPage());
+    await p.goto(`${base}/iframe`);
+    const fr = await waitFor(async () => p.frames().find((f) => f.url().includes('localhost')));
+    await fr.waitForFunction(() => (window as any).playing === true || (window as any).playError, null, { timeout: 10_000 });
+    const tabId = (await sw.evaluate(async (url) => (await chrome.tabs.query({ url: url + '/*' }))[0]?.id, base)) as number;
+    const arm = await cc(sw, 'arm', tabId);
+    expect(arm.ok, JSON.stringify(arm)).toBe(true);
+    expect((await cc(sw, 'mark', 'hotkey')).phase).toBe('in');
+    await p.waitForTimeout(1500);
+    const out = await cc(sw, 'mark', 'hotkey');
+    expect(out.alert).toBeUndefined();
+    expect(out.peak).toBeGreaterThan(0.1);
+    expect(out.emptyQuanta).toBe(0);
+    await cc(sw, 'drain');
+    expect(received[0].meta.capture_health.input).toMatchObject({ no_input: false, empty_quanta: 0, track_ready_state: 'live', track_muted: false });
+    expect(received[0].meta.capture_health.input.sound_s).toBeGreaterThan(1);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('F3b: armed tab plays but the capture input is silent → red CAPTURE_NO_INPUT before any mark; cleared when audio returns', async () => {
+  const { ctx, sw } = await launch();
+  try {
+    const { tabId } = await open(ctx, sw, '/tone440');
+    expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
+    expect((await cc(sw, 'status')).input).toMatchObject({ no_input: false });
+    await cc(sw, 'testInput', 'silent'); // the tab still plays (audible), the input gets exact zeros
+    const t0 = Date.now();
+    const st = await waitFor(async () => {
+      const a = await badgeAndAlerts(sw);
+      return a.alerts.includes('CAPTURE_NO_INPUT') && a.badge === 'ERR' ? a : undefined;
+    }, 8000);
+    const ms = Date.now() - t0;
+    expect(st.badge).toBe('ERR');
+    expect(ms).toBeLessThan(5000); // 3 s rule + 0.5 s poll + messaging
+    const pop: any = await sw.evaluate(async () => (await chrome.storage.local.get('lastAlert')).lastAlert);
+    expect(pop.code).toBe('CAPTURE_NO_INPUT');
+    expect(pop.message).toMatch(/armed tab is playing/);
+    const ih: any = await sw.evaluate(async () => (await chrome.storage.local.get('inputHealth')).inputHealth);
+    expect(ih).toMatchObject({ tabId, no_input: true, reason: 'SILENT', audible: { armedTab: true } });
+    await cc(sw, 'testInput', 'restore');
+    await waitFor(async () => ((await badgeAndAlerts(sw)).alerts.includes('CAPTURE_NO_INPUT') ? undefined : true), 5000);
+    writeFileSync(join(OUT, 'f3b-no-input.json'), JSON.stringify({ msToRed: ms, inputHealth: ih, alert: pop }, null, 2));
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('F3b: worklet input loses its channels → CAPTURE_NO_INPUT within 1.5 s (EMPTY_INPUT)', async () => {
+  const { ctx, sw } = await launch();
+  try {
+    const { tabId } = await open(ctx, sw, '/tone440');
+    expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
+    await cc(sw, 'testInput', 'empty');
+    const t0 = Date.now();
+    await waitFor(async () => ((await badgeAndAlerts(sw)).alerts.includes('CAPTURE_NO_INPUT') ? true : undefined), 5000);
+    expect(Date.now() - t0).toBeLessThan(1500);
+    await waitFor(async () => ((await badgeAndAlerts(sw)).badge === 'ERR' ? true : undefined), 2000);
+    const ih: any = await sw.evaluate(async () => (await chrome.storage.local.get('inputHealth')).inputHealth);
+    expect(ih.reason).toBe('EMPTY_INPUT');
+    expect(ih.empty_quanta_since_start).toBeGreaterThan(0);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('F3b: wrong tab armed (silent tab armed, music in another tab) → CAPTURE_NO_INPUT; nothing playing anywhere → no alert', async () => {
+  const { ctx, sw } = await launch();
+  try {
+    const { page: quiet, tabId } = await open(ctx, sw, '/silent');
+    expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
+    await quiet.waitForTimeout(4500); // silent > 3 s, but nothing in Chrome is audible: a paused sample is fine
+    expect((await badgeAndAlerts(sw)).alerts).not.toContain('CAPTURE_NO_INPUT');
+    expect((await cc(sw, 'status')).input).toMatchObject({ no_input: true, reason: 'SILENT' });
+    const music = await ctx.newPage();
+    await music.goto(`${base}/tone440`);
+    await quiet.bringToFront();
+    await waitFor(async () => ((await badgeAndAlerts(sw)).alerts.includes('CAPTURE_NO_INPUT') ? true : undefined), 8000);
+    const pop: any = await sw.evaluate(async () => (await chrome.storage.local.get('lastAlert')).lastAlert);
+    expect(pop.message).toMatch(/another tab/);
+    // Re-arming the tab that plays clears it.
+    const musicTab = (await sw.evaluate(async (u) => (await chrome.tabs.query({ url: u + '/tone440' }))[0]?.id, base)) as number;
+    expect((await cc(sw, 'arm', musicTab)).ok).toBe(true);
+    expect((await badgeAndAlerts(sw)).alerts).not.toContain('CAPTURE_NO_INPUT');
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('F3b: ⌥⇧S on a tab that cannot be captured → red CAPTURE_FAILED, the armed tab stays armed', async () => {
+  const { ctx, sw } = await launch();
+  try {
+    const { page: p, tabId } = await open(ctx, sw, '/tone440');
+    expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
+    const other = await ctx.newPage();
+    await other.goto('chrome://version');
+    const otherId = (await sw.evaluate(async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.id)) as number;
+    expect(otherId).not.toBe(tabId);
+    // Real Chrome refuses chrome:// pages (and any tab the extension was not invoked on); the allowlist used
+    // by these tests does not, so the refusal is injected with Chrome's own message.
+    await cc(sw, 'failNextArm', 'Extension has not been invoked for the current page (see activeTab permission). Chrome pages cannot be captured.');
+    const r = await cc(sw, 'hotkey', otherId);
+    expect(r.ok).toBe(false);
+    const st = await cc(sw, 'status');
+    expect([st.armed, st.tabId]).toEqual([true, tabId]);
+    const a = await waitFor(async () => {
+      const x = await badgeAndAlerts(sw);
+      return x.alerts.includes('CAPTURE_FAILED') && x.badge === 'ERR' ? x : undefined;
+    }, 3000);
+    expect(a.badge).toBe('ERR');
+    // The original tab still captures.
+    await p.bringToFront();
+    expect((await cc(sw, 'mark', 'hotkey')).phase).toBe('in');
+    await p.waitForTimeout(1000);
+    const out = await cc(sw, 'mark', 'hotkey');
+    expect(out.phase).toBe('out');
+    expect(out.peak).toBeGreaterThan(0.1);
+  } finally {
+    await ctx.close();
+  }
+});
+
 async function expectSilent(sw: Worker, out: any, muted: boolean) {
   await cc(sw, 'drain');
   const badge = await sw.evaluate(() => chrome.action.getBadgeText({}));
@@ -618,6 +760,7 @@ test('digital silence (peak 0, tab not muted) → SILENT_CAPTURE (R1, F3-E33)', 
     const out = await cc(sw, 'mark', 'hotkey');
     expect(out.peak).toBe(0);
     const r = await expectSilent(sw, out, false);
+    expect(r.health.input).toMatchObject({ empty_quanta: 0, sound_s: 0, track_ready_state: 'live' });
     writeFileSync(join(OUT, 'silent.json'), JSON.stringify({ out, ...r }, null, 2));
   } finally {
     await ctx.close();

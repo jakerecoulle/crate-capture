@@ -159,6 +159,7 @@ then it is re-tuned on gold labels. Rule semantics are unchanged: green still ne
 | `REGION_SPANS_TRACKS` | system | red | The marked region crosses a track change |
 | `SILENT_INPUT` | system | red | Under 1 s of non-silent audio in the segment |
 | `SILENT_CAPTURE` | system | red | The capture is digital silence (muted tab or peak 0); never analysed |
+| `CAPTURE_NO_INPUT` | system | red | The tab capture delivered no audio since arming (or its input had no channels): not the music |
 | `UNSAVED_CLIP` | system | red | The Live clip has no file path (not saved) |
 | `INSERT_FAILED` | system | red | The device could not insert the clip |
 | `WARP_FAILED` | system | red | The device could not write the warp markers |
