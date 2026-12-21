@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import shutil
+from pathlib import Path
+
 import pytest
 
 from crate_capture.golden.eval import (
@@ -32,35 +35,70 @@ def test_corpus_levels(th):
         "g/unl": "green",
         "synthetic/ok": "green",
     }
+    snaps, labels = corpus(5, 0, 2, 1)
+    ev = run(snaps, labels, th)
     assert ev.ok and ev.provisional and ev.verdict == "provisional"
 
 
 # ---------------------------------------------------------------------------------------------- G1
 
 
-def test_g1_fails_on_stale_stamp(th):
+def test_g1_stale_stamp_is_exit_2_not_a_gate(th):
     snaps, labels = corpus(1)
     snaps[0] = snap(snaps[0].clip_id, signals(), {**STAMP, "skey": "other"})
-    ev = run(snaps, labels, th)
-    assert not gate(ev, "G1").ok and snaps[0].clip_id in gate(ev, "G1").clips
-    assert "regenerate snapshots" in gate(ev, "G1").detail
+    with pytest.raises(EvalError, match="STALE_SNAPSHOTS"):
+        run(snaps, labels, th)
 
 
 @pytest.mark.parametrize(
-    "mut", [{"segmenter": None}, {"extra": "x"}, {"signals_schema": "signals/2"}, {"essentia": ""}]
+    "mut",
+    [
+        {"segmenter": None},
+        {"extra": "x"},
+        {"signals_schema": "signals/2"},
+        {"essentia": ""},
+        {"estimators_code": "x"},
+    ],
 )
 def test_g1_partial_or_extra_stamp(th, mut):
-    st = {**STAMP, **mut}
-    st = {k: v for k, v in st.items() if v is not None}
+    st = {k: v for k, v in {**STAMP, **mut}.items() if v is not None}
     snaps, labels = corpus(1)
     snaps[0] = snap(snaps[0].clip_id, signals(), st)
-    assert not gate(run(snaps, labels, th), "G1").ok
+    with pytest.raises(EvalError, match="STALE_SNAPSHOTS"):
+        run(snaps, labels, th)
 
 
 def test_g1_baseline_stamp_disagrees_with_code(th):
     snaps, labels = corpus(1)
-    ev = run(snaps, labels, th, baseline=empty_baseline(stamp={**STAMP, "beat_this": "old"}))
-    assert not gate(ev, "G1").ok
+    with pytest.raises(EvalError, match="STALE_SNAPSHOTS"):
+        run(snaps, labels, th, baseline=empty_baseline(stamp={**STAMP, "beat_this": "old"}))
+
+
+def test_estimator_code_hash_tracks_estimators_table_not_scoring(monkeypatch, tmp_path):
+    from crate_capture.golden import snapshot as sn
+    from crate_capture.scoring import thresholds as tmod
+
+    orig = tmod.default_path().read_text()
+    h0 = sn.estimators_code_hash()
+    toml = tmp_path / "t.toml"
+    monkeypatch.setattr(tmod, "default_path", lambda: toml)
+    toml.write_text(orig.replace("window_s = 20.0", "window_s = 5.0"))
+    assert sn.estimators_code_hash() != h0
+    toml.write_text(orig.replace("margin_min = 0.08", "margin_min = 0.5"))
+    assert sn.estimators_code_hash() == h0  # scoring knobs are not part of the stamp (G1-08)
+
+
+def test_estimator_code_hash_tracks_source(monkeypatch, tmp_path):
+    import crate_capture.estimators as est
+    from crate_capture.golden import snapshot as sn
+
+    h0 = sn.estimators_code_hash()
+    fake = tmp_path / "estimators"
+    shutil.copytree(Path(est.__file__).parent, fake, ignore=shutil.ignore_patterns("__pycache__"))
+    monkeypatch.setattr(est, "__file__", str(fake / "__init__.py"))
+    assert sn.estimators_code_hash() == h0
+    (fake / "tempo.py").write_text((fake / "tempo.py").read_text() + "\n# changed\n")
+    assert sn.estimators_code_hash() != h0
 
 
 def test_g1_history_rows_are_kept_and_current_row_used(th):
@@ -99,41 +137,80 @@ def test_g2_relabel_makes_clip_newly_wrong(th):
 
 
 @pytest.mark.parametrize(
-    "right,wrong,ok,prov",
+    "right,wrong,ok",
     [
-        (29, 0, True, True),
-        (24, 5, True, True),  # provisional at 29 greens even at 17% (A11: warning, exit 0)
-        (30, 0, True, False),
-        (28, 2, False, False),  # 6.7%
-        (29, 1, True, False),  # 3.3%
-        (29, 2, False, False),  # 2/31 = 6.45%
-        (38, 2, True, False),  # exactly 5.0% passes (> fails)
-        (38, 3, False, False),  # 3/41
-        (95, 5, True, False),
-        (94, 6, False, False),
+        (30, 0, True),
+        (28, 2, False),  # 6.7%
+        (29, 1, True),  # 3.3%
+        (29, 2, False),  # 2/31 = 6.45%
+        (38, 2, True),  # exactly 5.0% passes (> fails)
+        (38, 3, False),  # 3/41
+        (95, 5, True),
+        (94, 6, False),
     ],
 )
-def test_g3_boundaries(th, right, wrong, ok, prov):
-    snaps, labels = corpus(right, wrong)
+def test_g3_boundaries_when_verified(th, right, wrong, ok):
+    snaps, labels = corpus(right, wrong, fill_to=100)
     base = empty_baseline(wrong_green=[f"g/wrong_{i:03d}" for i in range(wrong)])
     ev = run(snaps, labels, th, baseline=base)
-    assert gate(ev, "G3").ok is ok and ev.provisional is prov
-    if prov:
-        assert "provisional: insufficient evidence" in gate(ev, "G3").detail
+    assert ev.verified and gate(ev, "G3").ok is ok
+
+
+@pytest.mark.parametrize(
+    "right,wrong,fill,ok",
+    [
+        (29, 0, 100, True),  # 29 greens: provisional
+        (30, 0, 99, True),  # 99 labelled songs: provisional (B3)
+        (28, 2, 40, True),  # 6.7%, but the CP lower bound (1.2%) is under 5%: provisional, warned
+        (24, 5, 29, False),  # 5/29: CP lower bound 7.0% > 5% is conclusive even while provisional (S2)
+        (2, 3, 5, False),
+    ],
+)
+def test_g3_provisional(th, right, wrong, fill, ok):
+    snaps, labels = corpus(right, wrong, fill_to=fill)
+    base = empty_baseline(wrong_green=[f"g/wrong_{i:03d}" for i in range(wrong)])
+    ev = run(snaps, labels, th, baseline=base)
+    assert ev.provisional and gate(ev, "G3").ok is ok
+    assert "provisional: insufficient evidence" in gate(ev, "G3").detail
+    assert sum("wrong-green while provisional" in w for w in ev.warnings) == wrong
+
+
+def test_still_needed_counts(th):
+    snaps, labels = corpus(10, 0, fill_to=60)
+    assert run(snaps, labels, th).still_needed() == (
+        "40 more labelled songs, 20 more gold greens with a BPM label, 20 more gold greens with a key label"
+    )
+
+
+@pytest.mark.parametrize(
+    "partial", [{"bpm": None}, {"key": None}, {"bpm": None, "key": None, "downbeat_ok": True}]
+)
+def test_partial_labels_never_fill_the_other_dimension(th, partial):
+    """B2: 120 labelled songs, 40 greens, but the greens carry only one kind of label."""
+    snaps, labels = corpus(40, 0, fill_to=120)
+    for i in range(40):
+        cid = f"g/right_{i:03d}"
+        kw = {"bpm": 100.0, "key": "C major", "downbeat_ok": None, **partial}
+        labels[cid] = label(cid, kw["bpm"], kw["key"], kw["downbeat_ok"])
+    ev = run(snaps, labels, th)
+    assert ev.provisional and not ev.verified and ev.verdict == "provisional"
+
+
+def test_verified_needs_100_songs_and_30_greens_per_dimension(th):
+    ev = run(*corpus(30, 0, fill_to=100), th)
+    assert ev.verified and ev.verdict == "pass"
 
 
 def test_g3_calibrated_without_evidence_fails(th):
     import dataclasses
 
-    snaps, labels = corpus(29)
     th2 = dataclasses.replace(th, calibrated=True)
-    assert not gate(run(snaps, labels, th2), "G3").ok
-    snaps, labels = corpus(30)
-    assert gate(run(snaps, labels, th2), "G3").ok
+    assert not gate(run(*corpus(40), th2), "G3").ok  # 40 greens, only 40 labelled songs
+    assert gate(run(*corpus(30, fill_to=100), th2), "G3").ok
 
 
 def test_g3_ignores_yellow_unlabelled_synthetic_and_secondary(th):
-    snaps, labels = corpus(30, 0, n_yellow=20, n_unlabelled=10)
+    snaps, labels = corpus(30, 0, n_unlabelled=10, fill_to=100)
     snaps.append(snap("synthetic/bad", signals(), STAMP, "synthetic", {"bpm": 50.0, "key": "C major"}))
     sec = [snap(f"ds/{i}", signals(), STAMP, "secondary", {"bpm": 50.0, "key": "C major"}) for i in range(50)]
     ev = run(snaps, labels, th, secondary=sec)
@@ -374,12 +451,30 @@ def test_orphan_label_is_an_error(th):
         run(snaps, labels, th)
 
 
-def test_duplicate_audio_counted_once(th):
-    snaps = [snap("g/a", signals(), STAMP, audio_sha256="x"), snap("g/b", signals(), STAMP, audio_sha256="x")]
+def _dups(th, ids_labels):
+    snaps = [snap(cid, signals(), STAMP, audio_sha256="same") for cid, _ in ids_labels]
     snaps.append(snap("synthetic/ok", signals(), STAMP, "synthetic", {"bpm": 100.0, "key": "C major"}))
-    labels = {"g/a": label("g/a", 100.0, "A minor")}
-    ev = run(snaps, labels, th)
-    assert [c.clip_id for c in ev.gold] == ["g/a"] and any("duplicates" in w for w in ev.warnings)
+    labels = {cid: label(cid, 100.0, k) for cid, k in ids_labels if k}
+    return run(snaps, labels, th)
+
+
+def test_duplicate_keeps_labelled_wrong_green_even_when_it_sorts_second(th):
+    """B1: g/a unlabelled, g/b labelled wrong; the labelled wrong-green copy survives."""
+    ev = _dups(th, [("g/a", None), ("g/b", "A minor")])
+    assert [c.clip_id for c in ev.gold] == ["g/b"] and ev.ser() == (1, 1)
+    assert not ev.gate("G2").ok and any("duplicates" in w for w in ev.warnings)
+
+
+def test_duplicate_disagreeing_labels_keep_the_wrong_copy(th):
+    ev = _dups(th, [("g/a", "C major"), ("g/b", "A minor")])
+    assert [c.clip_id for c in ev.gold] == ["g/b"] and ev.ser() == (1, 1)
+    assert any("disagree" in w for w in ev.warnings)
+    assert [c.clip_id for c in _dups(th, [("g/a", "A minor"), ("g/b", "C major")]).gold] == ["g/a"]
+
+
+def test_duplicate_right_copies_count_once(th):
+    ev = _dups(th, [("g/a", "C major"), ("g/b", "C major"), ("g/c", None)])
+    assert [c.clip_id for c in ev.gold] == ["g/a"] and ev.ser() == (0, 1)
 
 
 def test_metadata_comes_from_snapshot_not_labels(th):

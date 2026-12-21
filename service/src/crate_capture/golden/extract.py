@@ -28,7 +28,7 @@ def run(kind: str, src: Path, out: Path, *, tempo_root: Path | None = None, limi
     if limit:
         items = items[:limit]
     existing = sn.read_snapshots(out, missing_ok=True)
-    stamp = {**models.stamp, "segmenter": sn.SEGMENTER_NONE}
+    stamp = {**models.stamp, "segmenter": sn.SEGMENTER_NONE, "estimators_code": sn.estimators_code_hash()}
     done = {s.clip_id for s in existing if s.stamp == stamp}
     new: list[sn.Snapshot] = []
     t0 = time.perf_counter()

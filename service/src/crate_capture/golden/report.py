@@ -8,11 +8,14 @@ from __future__ import annotations
 from collections import Counter
 
 from .eval import (
+    DIMS,
     LEVELS,
     MIN_GOLD_GREENS,
+    MIN_GOLD_LABELLED,
     ClipEval,
     Evaluation,
     accuracy,
+    cp_lower,
     cp_upper,
     rate,
     reason_counts,
@@ -138,7 +141,9 @@ def render(ev: Evaluation, *, extra: list[str] | None = None) -> str:
     ]
     if ev.provisional:
         L += [
-            f"**{PROVISIONAL}** ({n} gold greens; {MIN_GOLD_GREENS} needed). "
+            f"**{PROVISIONAL}**. Verified needs {MIN_GOLD_LABELLED} labelled songs and "
+            f"{MIN_GOLD_GREENS} gold greens per dimension (BPM label, key label). "
+            f"Still needed: {ev.still_needed()}. "
             "Green is shown as *calibrating*.",
             "",
         ]
@@ -173,6 +178,14 @@ def render(ev: Evaluation, *, extra: list[str] | None = None) -> str:
         f"SER = wrong-and-green / green = {ser_line(k, n)}."
         + (f" **{PROVISIONAL}.**" if ev.provisional else "")
     ]
+    L += [""] + _table(
+        ["dimension", "gold greens with this label", "wrong", "rate", "CP95 lower", "CP95 upper"],
+        [
+            [d, n_, k_, pct(rate(k_, n_)), pct(cp_lower(k_, n_)), pct(cp_upper(k_, n_))]
+            for d, (k_, n_) in (("clip", (k, n)), *((d, ev.dim_ser(d)) for d in DIMS))
+        ],
+    )
+    L += [""]
     partial = sum(1 for c in ev.gold_greens if not c.truth.complete)
     L += [
         f"Greens judged on a partial label (BPM or key missing): {partial}. "
@@ -225,6 +238,25 @@ def render(ev: Evaluation, *, extra: list[str] | None = None) -> str:
         L += dimension_table(sec)
     else:
         L += ["Not included in this run (pass `--secondary`)."]
+    L += ["", "## Accepted exceptions (baseline change log)", ""]
+    ch = ev.changes
+    L += (
+        _table(
+            ["reason", "thresholds", "wrong-greens accepted", "removed", "accuracy drops"],
+            [
+                [
+                    c.get("reason"),
+                    c.get("thresholds_version", "-"),
+                    ", ".join(c.get("added_wrong_green") or []) or "-",
+                    ", ".join(c.get("removed") or []) or "-",
+                    ", ".join(c.get("accuracy_drops") or []) or "-",
+                ]
+                for c in ch
+            ],
+        )
+        if ch
+        else ["None."]
+    )
     if ev.removed:
         L += ["", "## Removed clips", "", ", ".join(ev.removed)]
     if ev.warnings:

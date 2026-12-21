@@ -32,7 +32,12 @@ BPM_TOL = 0.02
 EPS = 1e-9  # float slack at the tolerance boundaries (102.00000000000001 vs 100 is right)
 SER_MAX = 0.05
 MIN_GOLD_GREENS = 30
+"""Per dimension (ruling B2): >= 30 gold greens with a BPM label AND >= 30 with a key label."""
+MIN_GOLD_LABELLED = 100
+"""User decision 2026-12-20 / ruling B3: about 100 labelled songs before green counts as verified."""
 MIN_GOLD_LABELS = 30
+"""G4 (green fraction) starts at 30 gold labels."""
+DIMS = ("bpm", "key")
 GREEN_FRACTION_MIN = 0.3
 ACCURACY_DROP_MAX = 0.02
 LEVELS = ("green", "yellow", "red")
@@ -217,6 +222,22 @@ def cp_upper(k: int, n: int, conf: float = 0.95) -> float | None:
     return (lo + hi) / 2
 
 
+def cp_lower(k: int, n: int, conf: float = 0.95) -> float | None:
+    """One-sided Clopper-Pearson lower bound: the p with P(X >= k | n, p) = 1 - conf (0 when k = 0)."""
+    if n <= 0:
+        return None
+    if k <= 0:
+        return 0.0
+    lo, hi = 0.0, k / n
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        if 1.0 - _binom_cdf(k - 1, n, mid) < 1 - conf:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
 def rate(k: int, n: int) -> float | None:
     return k / n if n else None
 
@@ -268,6 +289,7 @@ class Evaluation:
     n_snapshots: int
     rescore_diffs: list[str]
     removed: list[str]
+    changes: list[dict[str, Any]] = field(default_factory=list)
 
     def by_set(self, s: str) -> list[ClipEval]:
         return [c for c in self.clips if c.set == s]
@@ -284,9 +306,33 @@ class Evaluation:
     def gold_greens(self) -> list[ClipEval]:
         return [c for c in self.gold_labelled if c.green]
 
+    def dim_greens(self, dim: str) -> list[ClipEval]:
+        """Gold green clips whose ``dim`` is labelled: a partial label never counts toward a dimension it does
+        not cover (B2)."""
+        return [c for c in self.gold_greens if getattr(c, f"{dim}_wrong") is not None]
+
+    def dim_ser(self, dim: str) -> tuple[int, int]:
+        g = self.dim_greens(dim)
+        return sum(bool(getattr(c, f"{dim}_wrong")) for c in g), len(g)
+
+    @property
+    def verified(self) -> bool:
+        return len(self.gold_labelled) >= MIN_GOLD_LABELLED and all(
+            len(self.dim_greens(d)) >= MIN_GOLD_GREENS for d in DIMS
+        )
+
     @property
     def provisional(self) -> bool:
-        return len(self.gold_greens) < MIN_GOLD_GREENS
+        return not self.verified
+
+    def still_needed(self) -> str:
+        parts = []
+        if (n := MIN_GOLD_LABELLED - len(self.gold_labelled)) > 0:
+            parts.append(f"{n} more labelled songs")
+        for d in DIMS:
+            if (n := MIN_GOLD_GREENS - len(self.dim_greens(d))) > 0:
+                parts.append(f"{n} more gold greens with a {d.upper() if d == 'bpm' else d} label")
+        return ", ".join(parts) or "nothing"
 
     @property
     def ok(self) -> bool:
@@ -310,6 +356,10 @@ class Evaluation:
         return {
             "verdict": self.verdict,
             "provisional": self.provisional,
+            "still_needed": self.still_needed(),
+            "dimensions": {
+                d: dict(zip(("wrong_green", "green"), self.dim_ser(d), strict=True)) for d in DIMS
+            },
             "scored": len(self.clips),
             "snapshots": self.n_snapshots,
             "gates": {g.name: {"ok": g.ok, "detail": g.detail, "clips": g.clips} for g in self.gates},
@@ -323,7 +373,7 @@ class Evaluation:
 
 
 def select_rows(snaps: list[Snapshot], pinned: dict[str, str]) -> tuple[dict[str, Snapshot], list[str]]:
-    """Per clip, the row stamped with the pinned stamp (A19 history). Clips with none are G1 failures."""
+    """Per clip, the row stamped with the pinned stamp (A19 history). ``stale`` lists clips with none."""
     pk = stamp_key(pinned)
     by_clip: dict[str, list[Snapshot]] = {}
     for s in snaps:
@@ -337,7 +387,7 @@ def select_rows(snaps: list[Snapshot], pinned: dict[str, str]) -> tuple[dict[str
             chosen[cid] = cur[0]
         else:
             stale.append(cid)
-            chosen[cid] = rows[-1]  # still scored (G6, report), but G1 fails
+            chosen[cid] = sorted(rows, key=lambda r: stamp_key(r.stamp))[-1]
     return chosen, stale
 
 
@@ -369,22 +419,22 @@ def evaluate(
     if any(s.set == "secondary" for s in snaps):
         raise EvalError("secondary (dataset) rows belong in a separate file, never the gated snapshots")
     rows, stale = select_rows(snaps, pinned)
+    # G1 / ruling B4: never gate on signals the current code would not produce. Exit 2, not a gate verdict.
+    if stale:
+        raise EvalError(
+            f"STALE_SNAPSHOTS: {len(stale)} clips have no snapshot at the pinned stamp {pinned} "
+            f"(e.g. {stale[:3]}); regenerate them with crate-golden snapshot"
+        )
+    if baseline.get("stamp") != pinned:
+        raise EvalError(
+            f"STALE_SNAPSHOTS: baseline.json stamp {baseline.get('stamp')} != code {pinned}; re-accept"
+        )
     gold_ids = {c for c, s in rows.items() if s.set == "gold"}
     orphans = sorted(set(labels) - gold_ids)
     if orphans:
         raise EvalError(
             f"labels with no gold snapshot (orphans): {orphans[:5]}{'...' if len(orphans) > 5 else ''}"
         )
-
-    # A12: the same audio under two gold ids counts once (the first id in sort order)
-    seen_sha: dict[str, str] = {}
-    for cid, s in sorted(rows.items()):
-        if s.set == "gold" and s.audio_sha256:
-            if s.audio_sha256 in seen_sha:
-                warnings.append(f"{cid} duplicates the audio of {seen_sha[s.audio_sha256]}: not counted")
-                del rows[cid]
-            else:
-                seen_sha[s.audio_sha256] = cid
 
     results = _score_all(rows, th)
     clips: list[ClipEval] = []
@@ -397,6 +447,37 @@ def evaluate(
     if len(clips) != len(rows):  # E06
         raise EvalError(f"scored {len(clips)}/{len(rows)}")
 
+    # A12 + ruling B1: the same audio under several gold ids counts once, and the copy kept is the worst case
+    # (a wrong-green beats a wrong, beats a right, beats an unlabelled copy). A labelled clip is never dropped
+    # in favour of an unlabelled one, and disagreeing labels are reported.
+    by_sha: dict[str, list[ClipEval]] = {}
+    for c in clips:
+        sha = rows[c.clip_id].audio_sha256
+        if c.set == "gold" and sha:
+            by_sha.setdefault(sha, []).append(c)
+    drop: set[str] = set()
+    for group in by_sha.values():
+        if len(group) < 2:
+            continue
+        keep = max(
+            group,
+            key=lambda c: (
+                c.wrong_green,
+                c.labelled and c.wrong,
+                c.labelled,
+                c.clip_id == min(g.clip_id for g in group),
+            ),
+        )
+        labelled_vals = {labels[c.clip_id].values() for c in group if c.clip_id in labels}
+        note = "; their labels disagree" if len(labelled_vals) > 1 else ""
+        for c in group:
+            if c is not keep:
+                drop.add(c.clip_id)
+                warnings.append(f"{c.clip_id} duplicates the audio of {keep.clip_id} (worst case kept){note}")
+    if drop:
+        clips = [c for c in clips if c.clip_id not in drop]
+        rows = {k: v for k, v in rows.items() if k not in drop}
+
     sec: list[ClipEval] = []
     if secondary:
         srows, sstale = select_rows(secondary, pinned)
@@ -406,14 +487,8 @@ def evaluate(
             sec.append(judge(cid, "secondary", r, truth_inline(srows[cid].truth, "secondary")))
 
     gates: list[Gate] = []
-    # G1 -----------------------------------------------------------------------------------------------
-    bstamp = baseline.get("stamp")
-    g1_bad = list(stale)
-    detail = f"{len(rows) - len(stale)}/{len(rows)} snapshots at the pinned stamp"
-    if bstamp != pinned:
-        g1_bad.append("<baseline.json stamp>")
-        detail += "; baseline.json stamp differs from the code"
-    gates.append(Gate("G1", not g1_bad, detail + ("; regenerate snapshots" if g1_bad else ""), g1_bad))
+    # G1 (stale stamps already exited 2 above; the line stays in the report) ----------------------------
+    gates.append(Gate("G1", True, f"{len(rows)}/{len(rows)} snapshots at the pinned stamp"))
 
     # G2 -----------------------------------------------------------------------------------------------
     gated = [c for c in clips if c.set in ("gold", "synthetic")]
@@ -424,24 +499,47 @@ def evaluate(
     d2 = f"{len(new_wg)} newly wrong-green, {len(removed)} removed without accept"
     gates.append(Gate("G2", g2_ok, d2, new_wg + [f"removed:{c}" for c in removed]))
 
-    # G3 -----------------------------------------------------------------------------------------------
+    # G3 (per dimension, B2; verified only with >= 100 labelled songs, B3) ------------------------------
     gg = [c for c in clips if c.set == "gold" and c.labelled and c.green]
-    k = sum(c.wrong for c in gg)
-    n = len(gg)
-    ser = rate(k, n)
-    ser_s = "n/a" if ser is None else f"{100 * ser:.1f}%"
-    if th.calibrated and n < MIN_GOLD_GREENS:
-        gates.append(Gate("G3", False, f"calibrated=true with only {n} gold greens (m1)"))
-    elif n < MIN_GOLD_GREENS:
-        gates.append(Gate("G3", True, f"provisional: insufficient evidence; SER {ser_s} on {n} gold greens"))
+    dims = {d: [c for c in gg if getattr(c, f"{d}_wrong") is not None] for d in DIMS}
+    counts = {"clip": (sum(c.wrong for c in gg), len(gg))}
+    counts.update({d: (sum(bool(getattr(c, f"{d}_wrong")) for c in cs), len(cs)) for d, cs in dims.items()})
+    n_lab = sum(1 for c in clips if c.set == "gold" and c.labelled)
+    verified = n_lab >= MIN_GOLD_LABELLED and all(counts[d][1] >= MIN_GOLD_GREENS for d in DIMS)
+
+    def _s(k: int, n: int) -> str:
+        r = rate(k, n)
+        return f"{k}/{n}" + ("" if r is None else f" = {100 * r:.1f}%")
+
+    summary = "; ".join(f"{d} {_s(*counts[d])}" for d in ("clip", *DIMS))
+    wg_ids = [c.clip_id for c in gg if c.wrong]
+    if th.calibrated and not verified:
+        gates.append(
+            Gate("G3", False, f"calibrated=true without the evidence ({n_lab} labelled; {summary}) (m1)")
+        )
+    elif verified:
+        over = [d for d, (k, n) in counts.items() if n and k / n > SER_MAX + EPS]
+        gates.append(
+            Gate(
+                "G3",
+                not over,
+                f"SER {summary}" + (f"; over 5%: {over}" if over else ""),
+                wg_ids if over else [],
+            )
+        )
     else:
-        bad = ser is not None and ser > SER_MAX + EPS
-        wg = [c.clip_id for c in gg if c.wrong]
-        gates.append(Gate("G3", not bad, f"SER {ser_s} on {n} gold greens", wg if bad else []))
+        # provisional (S2): already-conclusive evidence still fails: the CP lower bound is above 5%
+        sure = [d for d, (k, n) in counts.items() if (cp_lower(k, n) or 0.0) > SER_MAX + EPS]
+        detail = f"provisional: insufficient evidence ({n_lab} labelled); SER {summary}"
+        if sure:
+            detail += f"; CP95 lower bound already > 5% for {sure}"
+        gates.append(Gate("G3", not sure, detail, wg_ids if sure else []))
+        for cid in wg_ids:
+            warnings.append(f"gold wrong-green while provisional: {cid}")
 
     # G4 -----------------------------------------------------------------------------------------------
     gl = [c for c in clips if c.set == "gold" and c.labelled]
-    frac = rate(n, len(gl))
+    frac = rate(len(gg), len(gl))
     if len(gl) < MIN_GOLD_LABELS:
         gates.append(Gate("G4", True, f"provisional: {len(gl)} gold labels (< {MIN_GOLD_LABELS})"))
     else:
@@ -525,6 +623,7 @@ def evaluate(
         n_snapshots=len(rows),
         rescore_diffs=diffs,
         removed=removed,
+        changes=list(baseline.get("changes", [])),
     )
 
 

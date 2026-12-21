@@ -4,18 +4,18 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from ci_ok import EXPECT_KEY, verdict  # noqa: E402
+from ci_ok import ALWAYS, EXPECT_KEY, verdict  # noqa: E402
 
 
 def needs(**results: str) -> dict:
-    base = {job: {"result": "success"} for job in ["changes", *EXPECT_KEY]}
+    base = {job: {"result": "success"} for job in ["changes", *EXPECT_KEY, *ALWAYS]}
     base.update({k.replace("_", "-"): {"result": v} for k, v in results.items()})
     return base
 
 
 ALL = {key: "true" for key in EXPECT_KEY.values()}
 NONE = {key: "false" for key in EXPECT_KEY.values()}
-ALL_SKIPPED = needs(**{j.replace("-", "_"): "skipped" for j in EXPECT_KEY})
+ALL_SKIPPED = needs(**{j.replace("-", "_"): "skipped" for j in EXPECT_KEY})  # golden still ran
 
 CASES = [
     ("all green", needs(), ALL, True),
@@ -26,6 +26,9 @@ CASES = [
     ("extension cancelled", needs(extension="cancelled"), ALL, False),
     ("changes failed", needs(changes="failure"), ALL, False),
     ("job missing from needs", {k: v for k, v in needs().items() if k != "device"}, ALL, False),
+    ("golden skipped (docs-only PR)", needs(golden="skipped"), NONE, False),
+    ("golden failure", needs(golden="failure"), NONE, False),
+    ("golden missing from needs", {k: v for k, v in needs().items() if k != "golden"}, NONE, False),
 ]
 
 

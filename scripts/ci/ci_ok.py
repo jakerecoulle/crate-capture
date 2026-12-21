@@ -18,6 +18,9 @@ EXPECT_KEY = {
     "device": "device",
     "plist-lint": "plist",
 }
+# Jobs with no path filter that must always run and pass (F11 golden gate, ruling A20 / review S3):
+# "skipped" fails, and dropping one from ci-ok's needs fails.
+ALWAYS = ("golden",)
 
 
 def verdict(needs: dict, expected: dict) -> list[str]:
@@ -29,14 +32,14 @@ def verdict(needs: dict, expected: dict) -> list[str]:
         if job == "changes":
             continue
         result = info.get("result")
-        must_run = expected.get(EXPECT_KEY.get(job, job)) == "true"
+        must_run = job in ALWAYS or expected.get(EXPECT_KEY.get(job, job)) == "true"
         if result == "success":
             continue
         if result == "skipped" and not must_run:
             continue
         reason = "skipped but its component changed (must run)" if result == "skipped" else result
         problems.append(f"{job}: {reason}")
-    for job in EXPECT_KEY:
+    for job in (*EXPECT_KEY, *ALWAYS):
         if job not in needs:
             problems.append(f"{job}: missing from ci-ok needs")
     return problems

@@ -3,7 +3,7 @@
 Row format (``snapshot/1``, documented in ``service/golden/README.md``)::
 
     {"schema": "snapshot/1", "clip_id": "...", "set": "gold" | "synthetic" | "secondary",
-     "stamp": {"beat_this", "skey", "essentia", "segmenter", "signals_schema"},
+     "stamp": {"beat_this", "skey", "essentia", "segmenter", "signals_schema", "estimators_code"},
      "context": {"clip_len_s": float, "capture_id": str | null, "audio_sha256": str | null},
      "signals": {...signals/1...} | null,       # null = analysis failed (scored red ANALYSIS_FAILED)
      "truth": {"bpm": float | null, "key": str | null, ...}   # synthetic and secondary only
@@ -28,7 +28,7 @@ from typing import Any
 
 SCHEMA = "snapshot/1"
 SETS = ("gold", "synthetic", "secondary")
-STAMP_KEYS = ("beat_this", "skey", "essentia", "segmenter", "signals_schema")
+STAMP_KEYS = ("beat_this", "skey", "essentia", "segmenter", "signals_schema", "estimators_code")
 SEGMENTER_NONE = "none"
 """Segmenter stamp while F7's segmenter does not exist, or when a whole file is analysed as one segment."""
 
@@ -99,6 +99,8 @@ def from_row(row: Any, where: str = "snapshot") -> Snapshot:
         raise SnapshotError(f"{where}: truth must be an object")
     if st == "gold" and truth:
         raise SnapshotError(f"{where}: gold rows take their labels from labels.csv, not inline truth")
+    if st == "gold" and not isinstance(ctx.get("audio_sha256"), str):
+        raise SnapshotError(f"{where}: gold rows need context.audio_sha256 (duplicate detection, A12)")
     return Snapshot(
         clip_id=cid,
         set=st,
@@ -167,6 +169,28 @@ def segmenter_version() -> str:
     return str(getattr(segment, "VERSION", SEGMENTER_NONE))
 
 
+def estimators_code_hash() -> str:
+    """sha256 over the estimator source (``estimators/**/*.py``), the ``[estimators]`` table of the packaged
+    thresholds.toml and the model manifest (leader ruling B4). Any change makes every snapshot stale: CI never
+    extracts, so this is the only way it can tell that committed signals no longer match the code."""
+    import hashlib
+    import tomllib
+
+    from crate_capture import estimators
+    from crate_capture.estimators import fetch
+    from crate_capture.scoring.thresholds import default_path
+
+    h = hashlib.sha256()
+    root = Path(estimators.__file__).parent
+    for f in sorted(root.rglob("*.py")):
+        h.update(f.relative_to(root).as_posix().encode() + b"\0")
+        h.update(f.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    table = tomllib.loads(default_path().read_text(encoding="utf-8")).get("estimators", {})
+    h.update(json.dumps(table, sort_keys=True, separators=(",", ":")).encode() + b"\0")
+    h.update(fetch.manifest_path().read_bytes().replace(b"\r\n", b"\n"))
+    return h.hexdigest()[:16]
+
+
 def pinned_stamp() -> dict[str, str]:
     """The stamp the installed code writes (G1), from package versions, code constants and the model manifest.
     No weights are loaded and torch is not imported, so it is safe on CI."""
@@ -183,6 +207,7 @@ def pinned_stamp() -> dict[str, str]:
         "essentia": _essentia_version(),
         "segmenter": segmenter_version(),
         "signals_schema": SIGNALS_SCHEMA,
+        "estimators_code": estimators_code_hash(),
     }
 
 
@@ -243,7 +268,11 @@ def extract_file(
     sig = extract_signals(
         a.samples, a.sr, models=models, health=clean_capture_health(), t_meta=t_meta, k_meta=k_meta
     )
-    stamp = {**sig.pop("estimators", {}), "segmenter": SEGMENTER_NONE}
+    stamp = {
+        **sig.pop("estimators", {}),
+        "segmenter": SEGMENTER_NONE,
+        "estimators_code": estimators_code_hash(),
+    }
     return Snapshot(
         clip_id=clip_id,
         set=set_,

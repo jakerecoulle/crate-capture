@@ -18,6 +18,7 @@ STAMP = {
     "essentia": "es",
     "segmenter": "none",
     "signals_schema": "signals/1",
+    "estimators_code": "abc",
 }
 AT = "2026-12-21T00:00:00Z"
 
@@ -35,8 +36,9 @@ def empty_baseline(**kw):
     return {"stamp": dict(STAMP), "clips": {}, "wrong_green": [], "accuracy": {}, "changes": [], **kw}
 
 
-def corpus(n_right=0, n_wrong=0, n_yellow=0, n_unlabelled=0, *, synthetic=True):
-    """Gold snapshots + labels whose levels come from the real scorer (asserted in test_corpus_levels)."""
+def corpus(n_right=0, n_wrong=0, n_yellow=0, n_unlabelled=0, *, synthetic=True, fill_to=0):
+    """``fill_to``: add right-but-yellow labelled clips until there are that many labelled gold clips."""
+    n_yellow = max(n_yellow, fill_to - n_right - n_wrong)
     snaps, labels = [], {}
     for i in range(n_right):
         cid = f"g/right_{i:03d}"

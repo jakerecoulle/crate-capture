@@ -7,6 +7,7 @@ the production thresholds and green under ``mutant_thresholds.toml``.
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 
 from crate_capture.golden.snapshot import Snapshot
@@ -82,6 +83,9 @@ def snap(
     truth: dict | None = None,
     audio_sha256: str | None = None,
 ) -> Snapshot:
+    """Gold rows get a distinct audio sha derived from the clip id unless one is given (S6)."""
+    if audio_sha256 is None and set_ == "gold":
+        audio_sha256 = hashlib.sha256(clip_id.encode()).hexdigest()
     return Snapshot(clip_id, set_, dict(stamp), sig, CLIP_S, None, audio_sha256, dict(truth or {}))
 
 

@@ -91,7 +91,7 @@ def _emit(ev: Evaluation, a: argparse.Namespace) -> None:
     )
     gha = os.environ.get("GITHUB_ACTIONS") == "true"
     if ev.provisional:
-        msg = f"provisional: insufficient evidence ({n} gold greens < 30)"
+        msg = f"provisional: insufficient evidence; still needed: {ev.still_needed()}"
         print(f"::warning::{msg}" if gha else f"WARNING: {msg}")
     for w in ev.warnings:
         print(f"::warning::{w}" if gha else f"WARNING: {w}")

@@ -116,6 +116,24 @@ def _rows(path: Path, columns: tuple[str, ...]) -> list[tuple[int, dict[str, str
     return out
 
 
+def _parses(at: str) -> bool:
+    try:
+        _utc(at)
+    except ValueError:
+        return False
+    return True
+
+
+def _utc(at: str) -> str:
+    """Sort key: the timestamp in UTC (mixed offsets order correctly). A date alone is midnight UTC."""
+    from datetime import UTC, datetime
+
+    d = datetime.fromisoformat(at.replace(" ", "T"))
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=UTC)
+    return d.astimezone(UTC).isoformat()
+
+
 @dataclass
 class LabelSet:
     labels: dict[str, Label]
@@ -138,7 +156,7 @@ def read_labels(path: str | Path) -> LabelSet:
         if src not in GOLD_SOURCES:
             raise LabelError(f"{where}: source {src!r} is not gold {GOLD_SOURCES}")
         at = r["labeled_at"].strip()
-        if not _ISO.match(at):
+        if not _ISO.match(at) or not _parses(at):
             raise LabelError(f"{where}: labeled_at {at!r} is not ISO 8601")
         lab = Label(
             cid,
@@ -154,7 +172,7 @@ def read_labels(path: str | Path) -> LabelSet:
     labels: dict[str, Label] = {}
     warnings: list[str] = []
     for cid, labs in sorted(by_clip.items()):
-        labs.sort(key=lambda lab: (lab.labeled_at, lab.source))
+        labs.sort(key=lambda lab: (_utc(lab.labeled_at), lab.source))
         if len({lab.values() for lab in labs}) > 1:
             warnings.append(f"conflicting labels for {cid}: latest ({labs[-1].labeled_at}) wins")
         labels[cid] = labs[-1]
@@ -220,6 +238,16 @@ def read_baseline(path: str | Path) -> dict[str, Any]:
         raise LabelError(
             f"{p.name}: sha256 does not match its contents (hand-edited?); run crate-golden accept"
         )
+    # S1: a recomputed sha is not enough. Every accepted wrong-green must trace to an `accept
+    # --force-with-reason` entry in the change log, so editing wrong_green (and re-hashing) cannot hide one.
+    forgiven: set[str] = set()
+    for ch in body["changes"]:
+        if not isinstance(ch, dict) or not str(ch.get("reason", "")).strip():
+            raise LabelError(f"{p.name}: a changes entry has no reason")
+        forgiven.update(ch.get("added_wrong_green") or [])
+    untraced = sorted(set(body["wrong_green"]) - forgiven)
+    if untraced:
+        raise LabelError(f"{p.name}: wrong_green {untraced[:5]} have no accept --force-with-reason entry")
     return body
 
 

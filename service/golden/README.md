@@ -17,9 +17,11 @@ Dataset snapshots (GiantSteps, set `secondary`) are **not** committed: they live
 
 **snapshots.jsonl** (`snapshot/1`): `{"schema","clip_id","set","stamp":{beat_this,skey,essentia,segmenter,signals_schema},
 "context":{"clip_len_s","capture_id","audio_sha256"},"signals":{signals/1}|null,"truth":{"bpm","key",...}}`.
-`signals: null` = analysis failed (scored red `ANALYSIS_FAILED`, never dropped). Gold rows never carry `truth`.
-A clip may have several rows with different stamps (history, A19); the gate scores the row with the pinned
-stamp, and a clip with no such row fails G1 ("regenerate snapshots"). Rows sorted, compact JSON, atomic write.
+`signals: null` = analysis failed (scored red `ANALYSIS_FAILED`, never dropped). Gold rows never carry `truth`
+and must carry `audio_sha256`. The stamp includes `estimators_code`: a hash of `estimators/**/*.py`, the
+`[estimators]` table of thresholds.toml and the model manifest (ruling B4). A clip may have several rows with
+different stamps (history, A19); the gate scores the row with the pinned stamp. A clip with no such row, or a
+baseline with another stamp, is exit 2 `STALE_SNAPSHOTS`: CI never gates stale signals. Regenerate locally.
 
 **labels.csv**: `clip_id,source,bpm_true,key_true,downbeat_ok,labeled_at`.
 `source` ∈ user, audit, review, label_page, apply (gold, A15). `bpm_true` plain decimal in [20, 400].
@@ -31,19 +33,32 @@ warning. Verdict-only reviews (`double`, `relative`) are resolved to absolute va
 
 **baseline.json** (`baseline/1`): `stamp`, `thresholds_version`, `clips{id:{set,level,bpm_value,warp_bpm,
 key_value,labelled,wrong}}`, `wrong_green[]`, `accuracy{gold,synthetic}`, `changes[]` (reasons given to
-`accept --force-with-reason`), `sha256` of the rest. A sha mismatch (hand edit) is exit 2 (A10).
+`accept --force-with-reason`), `sha256` of the rest. A sha mismatch (hand edit) is exit 2 (A10), and so is any
+`wrong_green` id that no `changes` entry (with a reason) accepted: re-hashing a hand edit is not enough (S1).
 
 ## Definitions
 
 - BPM wrong if `|value/label − 1| > 2%` for `bpm.value` **or** `bpm.warp_bpm` (A3, A4). Octave = wrong.
 - Key wrong unless tonic and mode equal (enharmonics equal, relative wrong).
 - A clip is wrong if any labelled dimension is wrong; a green with one labelled dimension is judged on it (A5).
-- SER = wrong-and-green / green on gold clips. Same audio (sha) under two ids counts once (A12).
+- SER = wrong-and-green / green on gold clips, also per dimension (greens with that label only).
+- Same audio (sha) under several ids counts once, keeping the worst-case copy (wrong-green > wrong > right >
+  unlabelled); disagreeing labels are warned (A12, ruling B1).
+- **Verified** (rulings B2, B3) needs >= 100 labelled gold songs AND >= 30 gold greens with a BPM label AND >= 30
+  with a key label. A partial label never counts toward a dimension it does not cover. Below that: provisional,
+  exit 0 with a warning that says what is still needed. While provisional, G3 still fails when the one-sided
+  Clopper-Pearson lower bound of a wrong-green rate is above 5%, and each gold wrong-green is a warning.
+
+## F17 interface requirements
+- Export absolute values only (verdicts resolved, A14) and always the clip's `audio_sha256`.
+- `downbeat_ok` is a verdict on the analysis the user saw (S5). Until the label carries the judged downbeat
+  time or the snapshot stamp, a re-snapshot can move the downbeat under an old `downbeat_ok=true`. F17 should
+  export the judged `anchor_s`; F11 will then treat a mismatch as unlabelled-for-downbeat.
 
 ## Gates
 
-G1 stamp · G2 no new wrong-green, no silent removal · G3 SER ≤ 5% at ≥ 30 gold greens (and `calibrated=true`
-needs ≥ 30) · G4 green fraction ≥ 0.3 at ≥ 30 gold labels · G5 no synthetic wrong-green, none missing or
+G1 stamp (stale = exit 2) · G2 no new wrong-green, no silent removal · G3 SER ≤ 5% per dimension once verified
+(and `calibrated=true` needs verified) · G4 green fraction ≥ 0.3 at ≥ 30 gold labels · G5 no synthetic wrong-green, none missing or
 unmeasured · G6 every result valid with levels · G7 (M3) strict BPM / key accuracy not > 2 points below baseline.
 Exit 0 pass or provisional (warning), 1 gate failure, 2 bad input or crash.
 

@@ -137,6 +137,39 @@ def test_tampered_baseline_is_exit_2(tmp_path):
     assert cli.main(["eval", "--dir", str(d)]) == 2
 
 
+def test_tampered_baseline_with_recomputed_sha_is_exit_2(tmp_path):
+    """S1: editing wrong_green and re-hashing is caught by the change-log invariant."""
+    d = golden_copy(tmp_path)
+    b = json.loads((d / "baseline.json").read_text())
+    b["wrong_green"] = ["g/hidden"]
+    lb.write_baseline(d / "baseline.json", {k: v for k, v in b.items() if k != "sha256"})
+    assert cli.main(["eval", "--dir", str(d)]) == 2
+    b["changes"] = [{"reason": "", "added_wrong_green": ["g/hidden"]}]
+    lb.write_baseline(d / "baseline.json", {k: v for k, v in b.items() if k != "sha256"})
+    assert cli.main(["eval", "--dir", str(d)]) == 2  # a change needs a reason
+
+
+def test_gold_row_without_audio_sha_rejected():
+    from crate_capture.golden.snapshot import SnapshotError, from_row
+
+    row = snap("g/x", signals(), pinned_stamp()).as_row()
+    row["context"]["audio_sha256"] = None
+    with pytest.raises(SnapshotError, match="audio_sha256"):
+        from_row(row)
+
+
+def test_accepted_exceptions_rendered(tmp_path):
+    d = golden_copy(tmp_path)
+    rows = read_snapshots(d / "snapshots.jsonl") + [snap("g/w", signals(), pinned_stamp())]
+    write_snapshots(d / "snapshots.jsonl", rows)
+    write_labels(d / "labels.csv", [{"clip_id": "g/w", "bpm_true": "100", "key_true": "A minor"}])
+    assert cli.main(["accept", "--dir", str(d), "--force-with-reason", "label disputed"]) == 0
+    out = tmp_path / "r.md"
+    assert cli.main(["report", "--dir", str(d), "--out", str(out)]) == 0
+    t = out.read_text()
+    assert "## Accepted exceptions" in t and "label disputed" in t and "g/w" in t
+
+
 @pytest.mark.parametrize("content", ["", "{", '{"schema": "baseline/1"}'])
 def test_bad_baseline_is_exit_2(tmp_path, content):
     d = golden_copy(tmp_path)
@@ -264,7 +297,8 @@ def test_accept_refuses_when_g1_fails(tmp_path):
         for r in read_snapshots(d / "snapshots.jsonl")
     ]
     write_snapshots(d / "snapshots.jsonl", rows)
-    assert cli.main(["accept", "--dir", str(d)]) == 1
+    assert cli.main(["accept", "--dir", str(d)]) == 2  # STALE_SNAPSHOTS
+    assert cli.main(["eval", "--dir", str(d)]) == 2
 
 
 def test_accept_is_deterministic(tmp_path):
