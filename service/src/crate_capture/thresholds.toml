@@ -1,6 +1,6 @@
 # Scoring constants (spec §4.4). Owned by F5. Every key is required: a missing key is a load error,
 # never a silent default (R1). Only c_es_min, drift_max and margin_min are tuned while n < 150 gold labels.
-version = "2026-12-21a"
+version = "2026-12-22a"
 calibrated = false
 
 [bpm]
@@ -20,7 +20,7 @@ octave_risk_low = 70.0    # fused BPM in [low, high]: its double (140-190) is pl
 octave_risk_high = 95.0
 
 [key]
-margin_min = 0.08         # tunable
+margin_min = 0.5          # tunable; interim value from F11 calibration (held-out: 1.8 % wrong-green, 46 % green)
 margin_red = 0.03
 vote_min = 0.6
 

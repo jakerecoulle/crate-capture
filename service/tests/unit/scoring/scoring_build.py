@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 from typing import Any
 
 from crate_capture import contracts
 from crate_capture.scoring import ScoreContext, TrackInfo, load_thresholds, score
 
-TH = load_thresholds()
+PINNED = Path(__file__).with_name("rules_thresholds.toml")
+TH = load_thresholds(PINNED)  # rule tests never depend on tuned production values
 CAPTURE_ID_AUDIT = "0193f2a4-6b1c-7d3e-9f00-4a5b6c7d0000"  # tail 0x0000 % 5 == 0
 CAPTURE_ID_NO_AUDIT = "0193f2a4-6b1c-7d3e-9f00-4a5b6c7d0001"
 
