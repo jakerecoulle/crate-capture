@@ -102,3 +102,21 @@ The 171.43 and 174 octave cases and pink-noise S-KEY margin 0.14 / vote 0.6 are 
 | m9 fetch `.part` | **Fixed.** `mkstemp` gives a unique part per attempt. |
 | m6 stdout | Agreed, doc only: F12 must not use stdout for IPC (C-level writes bypass the redirect). |
 | m7 anchor past clip end, m8 antiphase | Deferred. F12/F5 know the clip length; antiphase is rare. Both are noted for follow-ups. |
+
+## Re-review (2026-12-21, head 572eacd)
+
+**Verdict: APPROVE**
+
+| Item | Check | Result |
+|---|---|---|
+| M1 t_es bound | `tempo_signals` nulls fits outside [20, 400] and drops lsfit/drift. `c_es` is nulled with it. Tests: bound edges, injected 738 BPM, and the **real-Essentia click+silence repro** (asserts `t_es_n >= 8` then `t_es` null). | Fixed |
+| M2 quiet windows | Gate `active_seconds(w) >= 0.5 * window` before peak-normalising. Tests: tone+noise gives 3 calls, not 5 (asserted on the fake's real call list). All-noise gives no S-KEY call and null key. | Fixed |
+| Note format | `T_ES_IMPLAUSIBLE` / `T_BT_IMPLAUSIBLE` match the `^[A-Z][A-Z0-9_]+$` reason pattern in common/1. | OK |
+| F5 on null t_es | `team/f5-scoring` `fuse_bpm` / `rules.py` already branch on `t_es is None` (MODEL_FALLBACK, NO_BEATS). It reads `sig[...]` by key and ignores `notes`. No crash. | OK |
+| CRATE_CI guard | The only `torch.load` is in vendored `load_checkpoint`. Both callers (`estimators/skey.py` and upstream `detect_key`) go through it, so the guard covers every load path. Test present. Fast suite under `CRATE_CI=1`: 321 passed. Main 9f6d5e3 sets it in ci.yml; that commit is not on this branch yet, so the leader's merge picks it up. | OK |
+| Suite | `pytest -m "not slow and not mac"`: 321 passed, 1 skipped. ruff check and format are clean. | OK |
+
+Follow-ups, none blocking:
+- **f1. `notes` is not in `contracts/schemas/signals.v1.json`.** It validates only because `additionalProperties` is unset, so nothing enforces UPPER_SNAKE. F0 or the leader should add `"notes": {"$ref": "common.v1.json#/$defs/reasons"}`.
+- **f2. The thresholds.toml override cannot be used as things stand.** F4's `params.py` reads `[bpm] bpm_min/bpm_max` and `[key] window_s/hop_s/window_min_active` from F5's `thresholds.toml`. But F5's loader raises on unknown keys (`scoring/thresholds.py:123`), so adding them there would break F5. Either F5 declares these keys in its schema, or F4 drops the override claim. Defaults are correct today.
+- m7 and m8 stay deferred, as agreed.
