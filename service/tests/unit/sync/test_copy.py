@@ -261,10 +261,40 @@ def test_s14_s75_unwritable_destination(off_client, root):
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores permissions")
 def test_s14_unwritable_root(off_client, root):
-    (cid,) = deliver(off_client)
+    deliver(off_client, 3)
     root.chmod(0o555)
     try:
-        assert syncer(off_client, root).sync_capture(cid) is sync.Outcome.FAILED
+        s = syncer(off_client, root)
+        s.tick()
+        assert sum(s.attempts.values()) == 1  # S2: stops the pass once
     finally:
         root.chmod(0o755)
     assert list(root.iterdir()) == []
+    (e,) = errors(off_client, "SYNC_DIR_INVALID")
+    assert "not writable" in e["message"] and e["count"] == 1
+    assert not errors(off_client, "SYNC_FAILED")
+
+
+@pytest.mark.parametrize("level", [0, 1, 2])
+def test_s1_symlink_below_root_refused(off_client, root, home, level):
+    (cid,) = deliver(off_client)
+    outside = home / "outside"
+    outside.mkdir()
+    rel = dest(root, off_client, cid).relative_to(root).parts
+    parent = root.joinpath(*rel[:level])
+    parent.mkdir(parents=True, exist_ok=True)
+    (parent / rel[level]).symlink_to(outside, target_is_directory=True)
+    assert syncer(off_client, root).sync_capture(cid) is sync.Outcome.DIR_INVALID
+    assert list(outside.rglob("*")) == []
+    assert synced_at(off_client, cid) is None
+    assert "symlink" in errors(off_client, "SYNC_DIR_INVALID")[0]["message"]
+
+
+def test_s1_symlinked_root_allowed(off_client, home):
+    (cid,) = deliver(off_client)
+    real = home / "CloudStorage" / "Dropbox" / "crate"
+    real.mkdir(parents=True)
+    link = home / "Dropbox"
+    link.symlink_to(home / "CloudStorage" / "Dropbox", target_is_directory=True)
+    assert syncer(off_client, link / "crate").sync_capture(cid) is sync.Outcome.OK
+    assert (dest(real, off_client, cid) / "meta.json").is_file()

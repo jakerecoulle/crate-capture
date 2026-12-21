@@ -364,7 +364,9 @@ class Syncer:
         r, lib = root.resolve(), self.ctx.library.root.resolve()
         if r == lib or r.is_relative_to(lib) or lib.is_relative_to(r):
             raise SyncError(Outcome.DIR_INVALID, f"sync_dir {root} overlaps the library {lib}")
-        return root
+        if not os.access(r, os.W_OK | os.X_OK):  # stops the pass once, not one SYNC_FAILED per capture
+            raise SyncError(Outcome.DIR_INVALID, f"sync_dir {root} is not writable")
+        return r  # resolved once: the root itself may be a symlink (Dropbox, CloudStorage)
 
     def _failed(self, capture_id: str, outcome: Outcome, message: str) -> Outcome:
         if outcome is Outcome.SOURCE_MISSING:
@@ -437,16 +439,21 @@ def _sources(src_dir: Path, buffer_sha: str) -> list[_Source]:
 
 
 def _make_dirs(root: Path, rel: tuple[str, str, str]) -> Path:
-    """Create ``YYYY``, ``MM``, ``<id>`` one level at a time, never the root or its ancestors."""
+    """Create ``YYYY``, ``MM``, ``<id>`` one level at a time, never the root or its ancestors. ``root`` is
+    resolved; a symlink below it could send writes elsewhere, so any symlinked component is refused."""
     d = root
     for part in rel:
         d = d / part
+        if d.is_symlink():
+            raise SyncError(Outcome.DIR_INVALID, f"{d} is a symlink inside sync_dir; refusing to write")
         try:
             d.mkdir(exist_ok=True)
         except FileNotFoundError as e:  # the root vanished under us (volume unmounted)
             raise SyncError(Outcome.DIR_INVALID, f"sync_dir {root} disappeared: {e}") from e
         if not d.is_dir():
             raise SyncError(Outcome.FAILED, f"{d} exists and is not a folder")
+        if not d.resolve().is_relative_to(root):
+            raise SyncError(Outcome.DIR_INVALID, f"{d} resolves outside sync_dir {root}; refusing to write")
     return d
 
 

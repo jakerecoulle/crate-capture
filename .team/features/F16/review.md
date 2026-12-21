@@ -42,3 +42,7 @@ None.
 - **N5.** sync.py:365. The overlap check is case-sensitive. On default APFS, `~/Music/Crate` and `~/music/crate` resolve differently but are the same folder (test plan S16 mentions this). Compare with `os.path.samefile` or `casefold()`.
 - **N6.** sync.py:478-501. On a re-copy where the destination already holds meta.json from an earlier run, earlier files are replaced while meta.json is still present, so for a moment the folder looks complete. This only happens after a crash between the copy and the DB mark with changed sources, which is rare.
 - **N7.** `backlog()` (sync.py:157-161) counts `received`/`analyzing` captures too, so `/status.sync_backlog` is briefly >0 during every analysis. That matches the stub's semantics, so I left it unchanged; worth one doc line.
+
+## Author response
+- **S1 fixed.** The root is resolved once; a symlinked root is allowed (`test_s1_symlinked_root_allowed`). Any symlinked `YYYY`/`MM`/`<id>` component, or one that resolves outside the resolved root, is SYNC_DIR_INVALID and nothing is written (`test_s1_symlink_below_root_refused[0-2]`).
+- **S2 fixed.** An unwritable root is SYNC_DIR_INVALID from the root check: 1 attempt and 1 error row per pass, never a SYNC_FAILED (`test_s14_unwritable_root`).
