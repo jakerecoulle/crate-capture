@@ -212,6 +212,7 @@ jobs:
         with:
           name: extension-${{ github.sha }}
           path: extension/.output/*.zip
+          include-hidden-files: true   # .output is a dot-directory; upload-artifact skips those by default
           if-no-files-found: error
           retention-days: 14
 
