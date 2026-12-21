@@ -102,3 +102,43 @@ Take an out-of-order batch `[7,6,5]` (M09 says "process as given"). 7 acks, then
 | m6 | **Fixed**: plan.md command |
 
 `cd device && node --test $(find test -name '*.test.mjs' | sort)` → 194/194 pass.
+
+---
+
+## Re-review (R2) at b7c70b7: **APPROVE**
+
+Tests: `node --test 'device/test/node/*.test.mjs'` gives **108/108**. All device tests (`find test -name '*.test.mjs'`) give **194/194**.
+
+### Blockers, re-probed (scratch tests, since removed; default production `rejectBackoffMs` 1 s .. 60 s)
+
+| Probe | R1 (0415a05) | R2 (b7c70b7) |
+|---|---|---|
+| **B1:** a 400 on every ack for seq A, then capture B, over 3 s, `after` honoured | 4087 Live runs + 4087 acks in 2 s | **2 Live runs (A once, B once), 3 acks, 6 polls**; B `inserted` |
+| **B1:** the same, with the service ignoring `after` (it always redelivers A) | n/a | **2 Live runs, 3 acks, 5 polls**; B `inserted` |
+| **B2:** two copies, one device-id file, one Live set, sticky lease | both inserter | different per-boot ids; one `ok`, one `observer` (author test B2, 5 captures → 5 tracks); confirmed by reading `bootIdentity` and `takeLease` |
+
+B1 is fixed. The rejected ack is stored and re-POSTed with backoff (`main.mjs` `repeatRejected`). The event is never re-run in Live. A batch holding only not-yet-due rejected seqs sleeps instead of spinning. The watermark moves past it, so later captures keep flowing.
+
+B2 is fixed. Lease identity is now `crypto.randomUUID()` per boot. `device-id` is only a label.
+
+S1 is fixed. `checkReadback` checks against F8's own plan: names, `color_index` for the level, realpath of the file, and the full marker set with one tail marker. The K03 test is present. S3 (contiguous watermark plus `res.cursor`), S5 (one exec lock, Apply refused while hung), S6 (`device ready` and stale-after-pong reset) and m3/m4 are fixed and tested. F01, F09, R03, V04 and B07 tests are added.
+
+### New finding from the B2 fix (should fix, not blocking)
+
+**R2-1. Every Node restart now pauses inserts for about 60–90 s.** `main.mjs` `bootIdentity`, `maybeTakeOver`.
+The restarted process has a new id. The old (dead) id keeps the sticky lease until it has been silent for 60 s, and the observer only checks `/status` every 30 s.
+- **Probe:** with silence scaled to 2 s, the restarted brain was `observer` at boot and became `ok` after 3.0 s. Unscaled, that is up to about 90 s.
+- **When it happens:** opening another Live set, a device reload, an A16 crash restart, or T15.
+- **Effect:** captures in that window are delayed. If F6 marks "no inserter seen" as `created_offline`, they go to the Inbox instead of Live. No duplicates and no losses.
+- **Cheapest fixes, either one:**
+  1. Make the observer's status check adaptive (for example every 5 s once `last_seen_s` > 50).
+  2. Persist `{instance, pid}` next to device-id and reuse the instance only when that pid is dead. That keeps B2 safe and gives instant resume.
+
+  An F6 lease-release on stop would also help.
+
+### Accepted as logged (not fixed)
+- `library_root` in `/health`, pending F6. A WARN is logged once if it is absent.
+- m2: recolouring the clip after a Node-only mismatch needs a lom.js op.
+- m5: the 64-character flag rule.
+
+None of these can cause a duplicate, a lost insert, or an ack sent before readback.
