@@ -76,3 +76,9 @@ FakeLom: tracks/slots/clips with ids, auto markers on load (guessed tempo), min-
 - Executor timing on FakeLom for a 43-track × 8-slot set (find scan) and the 32-marker reconcile; LOM call counts.
 - amxd parses back; size.
 - Live itself: leader runs SELFTEST (I do not drive Live).
+
+## Clarifications applied (leader, main 0034f53, 2026-12-20)
+- Readback: marker set **equals** the plan (±2 ms); a leftover Live marker → `WARP_FAILED` / `EXTRA_MARKER`. "Clear first" = `remove_existing_warp_markers` (one by one; Live refuses the last 2), then reconcile.
+- Clip creation fails → track kept, named `? capture failed`, coloured red (`CLIP_CREATE_FAILED`).
+- Self-test records the snapped `color_index` per level and asserts three distinct (`COLOR_INDEX_COLLISION`).
+- Error codes aligned to the assurance test plan: `OP_NOT_ALLOWED`, `WARP_TIMEOUT`, `CLIP_CREATE_FAILED`, `MARKERS_LT_2`.
