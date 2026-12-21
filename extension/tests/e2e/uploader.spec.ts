@@ -85,6 +85,8 @@ async function launch(userDir = mkdtempSync(join(tmpdir(), 'f9-profile-'))): Pro
   const sw = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent('serviceworker'));
   expect(sw.url()).toContain(EXT_ID);
   await sw.evaluate((u) => (globalThis as any).__cc.setService(u), base);
+  // The worker's start-up poll ran against the default URL; poll the fake now, as the 30 s alarm would.
+  await sw.evaluate(() => (globalThis as any).__cc.poll(true));
   return { ctx, sw, userDir };
 }
 
