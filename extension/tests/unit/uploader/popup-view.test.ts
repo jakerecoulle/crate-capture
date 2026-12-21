@@ -1,6 +1,6 @@
 // F9 popup view: dead letters with Download WAV + Retry, escaping (P12), calibrating (P20/P21), unknown != empty (P24).
 import { describe, expect, it } from 'vitest';
-import { ago, alertsHtml, esc, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from '../../../entrypoints/popup/view';
+import { ago, alertsHtml, esc, inputHtml, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from '../../../entrypoints/popup/view';
 import type { OutboxSummary } from '../../../lib/uploader';
 
 const XSS = '<img src=x onerror=alert(1)>';
@@ -107,5 +107,24 @@ describe('service line', () => {
   it('F9-P24 review list unavailable is not "empty"', () => {
     expect(reviewsHtml({ ok: false, error: 'x' }, '')).toMatch(/unreachable/);
     expect(reviewsHtml({ ok: true, items: [] }, '')).toMatch(/empty/);
+  });
+});
+
+describe('inputHtml (F3b diagnostics)', () => {
+  const base = { no_input: false, reason: null, silent_s: 0, sound_s: 12.3, empty_quanta: 0, track_ready_state: 'live', track_muted: false };
+  it('nothing when not armed or no data', () => {
+    expect(inputHtml(base, false)).toBe('');
+    expect(inputHtml(undefined, true)).toBe('');
+  });
+  it('receiving audio', () => {
+    expect(inputHtml(base, true)).toMatch(/receiving audio.*12\.3 s of sound since arming.*track live, 0 empty blocks/);
+  });
+  it('silent while the armed tab plays is red; silent with nothing playing is grey', () => {
+    const dead = { ...base, no_input: true, reason: 'SILENT', silent_s: 114, sound_s: 0 };
+    expect(inputHtml({ ...dead, audible: { armedTab: true, otherTabs: 0 } }, true)).toMatch(/class="bad">silent for 114\.0 s/);
+    expect(inputHtml({ ...dead, audible: { armedTab: false, otherTabs: 0 } }, true)).toMatch(/class="muted">silent for 114\.0 s/);
+  });
+  it('a muted track is shown and the state is escaped', () => {
+    expect(inputHtml({ ...base, silent_s: 1, track_muted: true, track_ready_state: '<x>' }, true)).toMatch(/track &lt;x&gt;, <b>muted<\/b>/);
   });
 });

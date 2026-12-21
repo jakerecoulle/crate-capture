@@ -8,10 +8,10 @@ Just tell Claude the numbers that passed or failed, e.g. "2–5 ok, 6 failed". C
       Tip: in the picker, press **⌘⇧G** and paste that path. ✅ It loads with no red errors.
 
 **On samplette.io**
-- [ ] 2. Play a sample. Press **⌥⇧S** (Option-Shift-S), wait about 5 s, then press **⌥⇧S** again. ✅ The popup lists a new capture.
+- [ ] 2. **Reload the samplette.io tab** (the extension only reads tabs opened after it was loaded). Play a sample. Press **⌥⇧S** (Option-Shift-S) on that tab. Open the popup: ✅ it says **Input: receiving audio** within 1 s (a red `CAPTURE_NO_INPUT` means the capture hears nothing: tell Claude the popup's Input line). Wait about 5 s, then press **⌥⇧S** again. ✅ The popup lists a new capture.
 - [ ] 3. In the popup, click **Download WAV** and play the file. ✅ It's the part you marked, and it ends close to your second press.
 - [ ] 4. While capturing, did the tab keep playing normally? ✅ No echo, no drop in volume.
-- [ ] 5. Press **⌥⇧S** only once (an end mark with no start mark). ✅ You get the last 30 s.
+- [ ] 5. In the popup, click **Save last 30 s** (a single ⌥⇧S press only sets a start mark; nothing is saved until the second press). ✅ You get the last 30 s.
 - [ ] 6. Click into another app, like Finder, and press **⌘⇧9**. ✅ It still marks the capture.
 - [ ] 7. Mute the tab (right-click the tab › Mute site), then capture. ✅ A 🔴 "silent capture" appears within 1 s.
 

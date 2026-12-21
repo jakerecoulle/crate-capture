@@ -44,7 +44,8 @@ Measured (Chromium 161, built-in output): applied latency 32 ms; the region then
 | `CAPTURE_STALLED` | a ring query (mark: 1 s, whole-ring read: 5 s) times out, or the capture is stopped while a mark is pending | red `ERR` badge, notification; the in mark is kept; later marks are never blocked, and re-arming restores marking |
 | `SERVICE_UNREACHABLE`, dead letters | see the uploader section below | |
 | `CAPTURE_NOT_RUNNING` | arming: the audio did not start within 5 s | arming fails with that error |
-| `CAPTURE_FAILED` | any other error in a hotkey command | red `ERR` badge, notification |
+| `CAPTURE_NO_INPUT` (F3b) | while armed, before any mark: the worklet input has no channels (at once), or it has been exact digital silence for 3 s while Chrome reports sound in the armed tab or another tab (a paused sample is not an alert) | red `ERR` badge, notification, red popup line plus the live `Input:` diagnostics (silence, sound since arming, track state, empty blocks); cleared when audio arrives, on re-arm, or on disarm. The meter is also recorded in `capture_health.input`; the service adds `CAPTURE_NO_INPUT` when no sound arrived since arming |
+| `CAPTURE_FAILED` | any other error in a hotkey command, and (F3b) ⌥⇧S on a tab that cannot be captured: the armed tab stays armed | red `ERR` badge, notification |
 
 A second press less than 100 ms after the in mark is ignored (double press). Marks run strictly one at a time (`lib/mark-controller.ts`). Every ring query has a timeout, and disarming rejects all pending queries (`lib/ring-client.ts`). Re-arming a tab releases its current capture first.
 
