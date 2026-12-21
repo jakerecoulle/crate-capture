@@ -36,7 +36,12 @@ class Service:
         self.base = f"http://127.0.0.1:{port}"
 
     def start(self, fault: str | None = None) -> None:
-        env = os.environ | {"HOME": str(self.home), "CRATE_CAPTURE_PORT": str(self.port)}
+        env = os.environ | {
+            "HOME": str(self.home),
+            "CRATE_CAPTURE_PORT": str(self.port),
+            # F12: the real pipeline with fake models (CI never loads weights)
+            "CRATE_ANALYZER_MODELS": "crate_capture.worker.fakes:clicks",
+        }
         env.pop("CRATE_FAULT", None)
         if fault:
             env["CRATE_FAULT"] = fault
@@ -130,7 +135,7 @@ def _rows(home: Path) -> int:
 def test_a01_binds_loopback_only(tmp_path):
     with service(tmp_path) as svc:
         svc.start()
-        assert svc.get("/v1/health").json()["pipeline"] == "stub"
+        assert svc.get("/v1/health").json()["pipeline"] == "real"
         out = subprocess.run(
             ["lsof", "-nP", "-a", "-p", str(svc.proc.pid), "-iTCP", "-sTCP:LISTEN"],
             capture_output=True,
@@ -192,8 +197,8 @@ def test_c04_kill_after_commit_retry_is_duplicate(tmp_path):
 def test_c05_kill_while_analyzing_requeues_once(tmp_path):
     audio, meta = _big()
     with service(tmp_path) as svc:
-        svc.start(fault="stub_analyzing")
-        # The stub picks the capture up as soon as it is committed, so the SIGKILL can land before the 202
+        svc.start(fault="analyzing")  # F12 A13: was stub_analyzing
+        # The pipeline picks the capture up as soon as it is committed, so the SIGKILL can land before the 202
         # reaches the client (PR #92: RemoteProtocolError). The capture was committed before the response, so
         # the extension's retry after the restart must get 200 duplicate, never a second capture.
         try:

@@ -150,7 +150,7 @@ constant is a fixed rule.
 | `KEY_FAILED` | key | red | No key from either estimator |
 | `DOWNBEAT_UNRELIABLE` | downbeat | yellow | Downbeats too few or irregular: beat 0 = first beat, name gets ? |
 | `ANALYSIS_FAILED` | system | red | Analysis failed 3 times; inserted unwarped as ?? BPM · ?? key ! |
-| `ANALYZER_UNAVAILABLE` | system | red | Analysis of an existing Live clip failed; clip only gets a ? prefix |
+| `ANALYZER_UNAVAILABLE` | system | red | The analysis models could not load (3 tries), or analysis of an existing Live clip failed (clip only gets a ? prefix). A capture with this code needs `redeliver` once the models are fixed |
 | `REGION_SPANS_TRACKS` | system | red | The marked region crosses a track change |
 | `SILENT_INPUT` | system | red | Under 1 s of non-silent audio in the segment |
 | `SILENT_CAPTURE` | system | red | The capture is digital silence (muted tab or peak 0); never analysed |
@@ -160,11 +160,12 @@ constant is a fixed rule.
 | `CAPTURE_DROPOUTS` | system | yellow | The capture dropped audio quanta |
 | `TIMELINE_MISSING` | system | yellow | No track timeline: segmentation used silence only |
 | `WARP_FALLBACK` | system | yellow | Clip was trimmed to the anchor (clip_mode=aligned) |
-| `META_INCOMPLETE` | system | yellow | Capture metadata incomplete (no buffer_start_frame: 0 assumed) |
+| `META_INCOMPLETE` | system | yellow | Capture metadata incomplete: no buffer_start_frame (0 assumed), or a Samplette title that no timeline entry confirms (not used) |
 | `TRACK_BOUNDARY_NEAR` | system | yellow | The region is within 250 ms of a track change |
-| `REGION_HAS_GAP` | system | yellow | Silence in the region, >1.0 s at an edge, or <50% active |
+| `REGION_HAS_GAP` | system | yellow | Silence gap inside the region, silence over 1.0 s at a region edge, or under 50% of the region active |
 | `REGION_CLAMPED` | system | yellow | The region start was clamped to the oldest buffered audio |
-| `CLIP_TOO_SHORT` | system | red | Under 1.0 s of active audio in the marked region |
+| `CLIP_TOO_SHORT` | system | red | Marked region under 1.0 s, or under 1.0 s of active audio in it; never analysed |
+| `UNSUPPORTED_AUDIO` | system | red | The file is not WAV, AIFF or FLAC, or cannot be decoded: nothing was analyzed (/analyze 415) |
 | `BUFFER_UNREADABLE` | system | red | Captured audio unreadable: nothing was analyzed |
 | `INVALID_SIGNALS` | system | red | The signals contained NaN or infinity: nothing was scored |
 | `ALERT_FAILED` | system | info | The macOS notification could not be shown (level unchanged) |

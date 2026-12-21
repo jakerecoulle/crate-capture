@@ -157,9 +157,9 @@ def create_app(
 ) -> FastAPI:
     cfg = config or load_config()
     if pipeline is None:
-        from .pipeline_stub import StubPipeline
+        from .pipeline import AnalysisPipeline
 
-        pipeline = StubPipeline()
+        pipeline = AnalysisPipeline()
     library = Library(cfg.library_dir)
     library.ensure()
     store = Store(cfg.db_path)
