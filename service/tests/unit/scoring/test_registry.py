@@ -203,3 +203,21 @@ def test_x07_huge_beat_list_drift_severe_fast():
     r = run(s, clip_len_s=5001.0)
     assert time.perf_counter() - t0 < 1.0
     assert len(r["warp"]["markers"]) > 9_000
+
+
+def test_c5_f4_sk_windows_field():
+    r = run(sig(sk_vote=1.0, sk_windows=1))
+    assert r["key"]["level"] == "yellow" and "KEY_SINGLE_WINDOW" in r["key"]["reasons"]
+    assert run(sig(sk_windows=6))["key"]["level"] == "green"
+
+
+@pytest.mark.parametrize("drop", ["health", "downbeat", "t_bt", "active_s"])
+def test_c6_broken_dict_without_validation_is_typed_error(drop):
+    s = sig()
+    del s[drop]
+    with pytest.raises(SignalsError):
+        score(s, ctx(), TH, validate=False)
+
+
+def test_c3_model_fallback_meaning_covers_missing_secondary():
+    assert "One of the two estimators" in REASONS["MODEL_FALLBACK"].meaning

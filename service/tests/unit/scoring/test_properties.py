@@ -6,7 +6,7 @@ import copy
 import re
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 from scoring_build import TH, run
 
@@ -127,13 +127,13 @@ def oracle_green(s, clip_len_s: float = 30.0) -> dict[str, bool]:
         and d["spacing_share"] is not None
         and d["spacing_share"] >= 0.8
     )
-    # leader ruling B1: BPM green also needs a warp, i.e. the anchor at least 1 ms before the clip end
+    # leader ruling B1: BPM green also needs a warp, i.e. the anchor at least 10 ms before the clip end
     if db_green and d["anchor_s"] is not None:
         anchor = d["anchor_s"]
     else:
         later = [b for b in s["beats_clip_s"] if b >= 0]
         anchor = min(later) if later else (d["anchor_s"] if d["anchor_s"] is not None else 0.0)
-    bpm_green = bpm_green and clip_len_s > 0 and clip_len_s - anchor >= 1e-3
+    bpm_green = bpm_green and clip_len_s > 0 and clip_len_s - anchor >= 0.01
     # user rule 2026-12-21: a fused tempo in [70, 95] is never green (its double is as plausible)
     fused = meta if meta is not None else bt
     bpm_green = bpm_green and not (70 <= fused <= 95)
@@ -258,12 +258,21 @@ def test_v22_worsening_never_improves(s, length, which, amount):
 
 @SETTINGS
 @given(t=st.floats(40, 220), j=st.floats(-0.004, 0.004))
+@example(t=95.25, j=-0.0039)  # assurance C1: swapping moves A across the 95 band edge (95.25 vs 94.88)
+@example(t=69.9, j=0.004)  # ... and across the 70 edge
+@example(t=94.97, j=0.001)  # shown "95" vs 95.07 shown "95.1"
 def test_v23_swapping_agreeing_estimators_changes_no_level(t, j):
+    """Swapping agreeing BT and ES changes nothing, except that A (the warp tempo) is BT: when only one of
+    the two orderings puts A in the octave-risk band, the only difference allowed is OCTAVE_AMBIGUOUS."""
     from scoring_build import sig
 
     a = run(sig(t_bt=t, t_es=t * (1 + j)))
     b = run(sig(t_bt=t * (1 + j), t_es=t))
-    assert a["level"] == b["level"] and a["bpm"]["reasons"] == b["bpm"]["reasons"]
+    ra = [x for x in a["bpm"]["reasons"] if x != "OCTAVE_AMBIGUOUS"]
+    rb = [x for x in b["bpm"]["reasons"] if x != "OCTAVE_AMBIGUOUS"]
+    assert ra == rb
+    if ("OCTAVE_AMBIGUOUS" in a["bpm"]["reasons"]) == ("OCTAVE_AMBIGUOUS" in b["bpm"]["reasons"]):
+        assert a["level"] == b["level"]
 
 
 # ---------------- M1: non-finite input is red INVALID_SIGNALS, with or without validation ----------------

@@ -34,3 +34,15 @@ Scripts: `.team/features/F5/assurance/` (independent of the author's oracle; `ad
 - C6: `validate=False` with a structurally broken signals dict raises KeyError rather than a typed error. Never green. Owner F5.
 - C7: the octave band covers 70-95 only; a 60-69 BPM track (double 120-138) and 34 BPM are green. Spec-conformant; noting for F11 label tuning.
 - C8: `clip_len_s` smaller than the anchor + 1 ms is guarded, but nothing checks `clip_len_s` against `active_s`; a 1 ms span still yields green markers. Unreachable from real captures.
+
+## Author response (2026-12-21)
+
+| # | Status |
+|---|---|
+| C1 v23 flaky | **Fixed (test)**: when swapping BT/ES moves A across a band edge, the only allowed difference is `OCTAVE_AMBIGUOUS`. Pinned with `@example` (95.25/-0.0039, 69.9/+0.004, 94.97/+0.001). Full suite 3× with a fresh Hypothesis DB: 692/692 each |
+| C2 duplicate beats | **Fixed**: beats are filtered (finite), sorted and kept only if ≥ max(¼ beat, 10 ms) after the previous one and before the clip end; no usable beat after the anchor ⇒ no warp, red `WARP_UNAVAILABLE`; no exception path. Grid needs the anchor ≥ 10 ms before the end. `test_f2_plans.py`: hypothesis property (messy beats, drift 0.01/0.06/0.2, lengths 0–60 s) against a mirror of lom.js `validate()` plus readback separability, and ~100 plans run through the real `lom.js` in FakeLive under node: 0 failures |
+| C3 MODEL_FALLBACK for missing ES | **Fixed (meaning)**: the reason now reads "one of the two estimators gave nothing" |
+| C4 / rm1 / rm3 name suffix | **Fixed**: the double is shown only when the shown tempo is in the band, and it is 2 × the shown number (`70 BPM? (140)`); 120/80/80 shows `(80)` |
+| C5 sk_windows | **Fixed**: reads F4's `sk_windows` (falls back to `n_windows`) |
+| C6 KeyError with validate=False | **Fixed**: structural errors raise `SignalsError` |
+| C7, C8 | Logged in `.team/followups.md` |

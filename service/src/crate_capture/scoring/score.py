@@ -127,6 +127,14 @@ def _key_dict(f: KeyFusion, d: DimensionResult) -> dict:
 
 
 def score(signals: dict, ctx: ScoreContext, th: Thresholds, *, validate: bool = True) -> dict:
+    try:
+        return _score(signals, ctx, th, validate=validate)
+    except (KeyError, TypeError, IndexError, AttributeError) as exc:
+        # a structurally broken dict with validate=False (assurance C6): a typed error, never a level
+        raise SignalsError(f"signals/1 malformed: {exc!r}") from exc
+
+
+def _score(signals: dict, ctx: ScoreContext, th: Thresholds, *, validate: bool) -> dict:
     """Score one analysis.
 
     NaN or infinity anywhere in the signals gives a red ``INVALID_SIGNALS`` result, whatever ``validate`` says
@@ -190,7 +198,7 @@ def score(signals: dict, ctx: ScoreContext, th: Thresholds, *, validate: bool = 
         th=th,
         warp_none=warp["mode"] == "none",  # leader ruling: no warp is never green (Live would guess)
     )
-    n_windows = sig.get("n_windows")
+    n_windows = sig.get("sk_windows", sig.get("n_windows"))  # F4 emits sk_windows (assurance C5)
     key_d = key_level(
         kf,
         active_s=active,

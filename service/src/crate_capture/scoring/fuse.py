@@ -30,7 +30,8 @@ class BpmFusion:
     runner_up: float | None  # spec: first candidate not `same` as value
     meta_resolved: bool  # M4: metadata agreed with ES (not A) and set the value
     conflict: bool  # M4: ... but the value is not an octave of A -> ESTIMATOR_CONFLICT
-    octave_ambiguous: bool = False  # value in the octave-risk band: its double is just as plausible
+    octave_ambiguous: bool = False  # value, warp or shown BPM in the octave-risk band
+    shown_in_band: bool = False  # the tempo the name shows is in the band: name suffix = its double
 
 
 @dataclass(frozen=True)
@@ -121,7 +122,9 @@ def fuse_bpm(
     checked = [x for x in (value, warp_bpm) if x is not None]
     if warp_bpm is not None:
         checked.append(shown_bpm(warp_bpm, round_tol))
-    ambiguous = any(th.octave_risk_low <= x <= th.octave_risk_high for x in checked)
+    in_band = [th.octave_risk_low <= x <= th.octave_risk_high for x in checked]
+    ambiguous = any(in_band)
+    shown_in_band = warp_bpm is not None and any(in_band[1:])
 
     raw = [x for x in (value, a, es, meta) if x is not None]
     any_octave = (
@@ -149,6 +152,7 @@ def fuse_bpm(
         meta_resolved=meta_resolved,
         conflict=conflict,
         octave_ambiguous=ambiguous,
+        shown_in_band=shown_in_band,
     )
 
 

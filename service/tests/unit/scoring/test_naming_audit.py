@@ -254,3 +254,15 @@ def test_b07_relative_pairs_all_24():
 def test_b08_b09_b10_parse_key(text, name):
     k = parse_key(text)
     assert (k.name if k else None) == name
+
+
+@pytest.mark.parametrize(
+    "changes,prefix",
+    [
+        ({"t_bt": 69.96, "t_es": 69.96}, "70 BPM? (140) · "),  # double of the SHOWN number, not 139.9
+        ({"t_bt": 95.04, "t_es": 95.04}, "95 BPM? (190) · "),
+        ({"t_bt": 120.0, "t_es": 80.0, "t_meta": 80.0}, "120 BPM? (80) · "),  # red conflict: real runner-up
+    ],
+)
+def test_octave_suffix_shows_competing_estimate(changes, prefix):
+    assert run(sig(**changes))["display"]["clip_name"].startswith(prefix)

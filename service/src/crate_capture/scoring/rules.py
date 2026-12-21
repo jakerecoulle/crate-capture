@@ -51,7 +51,7 @@ REASONS: dict[str, Reason] = dict(
             "MODEL_FALLBACK",
             "bpm,key",
             "yellow",
-            "Primary estimator (Beat This / S-KEY) gave nothing; the other one is used",
+            "One of the two estimators gave nothing (if it was the primary, the other one is used)",
         ),
         _r("META_DISAGREE", "bpm,key", "yellow", "Samplette metadata disagrees with the analysis"),
         _r(

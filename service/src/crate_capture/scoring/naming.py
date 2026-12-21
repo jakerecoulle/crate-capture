@@ -31,8 +31,10 @@ def bpm_part(f: BpmFusion, *, bpm_green: bool, downbeat_green: bool, rel_tol: fl
         part += "?"
         # runner-up relative to what the name shows (= the spec's "not same as value" unless M4 conflicts)
         ru = first_not_same(f.candidates, f.warp_bpm, rel_tol)
-        if f.octave_ambiguous:
-            ru = 2 * f.warp_bpm  # OCTAVE_AMBIGUOUS: show the double, e.g. "85.7 BPM? (171.4)"
+        if f.shown_in_band:
+            # OCTAVE_AMBIGUOUS on the shown tempo: the double of the shown number, e.g. "85.7 BPM? (171.4)",
+            # "70 BPM? (140)". Otherwise (e.g. 120/80/80, value 80 in band) the normal runner-up is shown.
+            ru = 2 * shown_bpm(f.warp_bpm, round_tol)
         if ru is not None and fmt_bpm(ru, round_tol) != shown:
             part += f" ({fmt_bpm(ru, round_tol)})"
     elif not downbeat_green:

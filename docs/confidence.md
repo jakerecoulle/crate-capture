@@ -83,6 +83,13 @@ Red: `TOO_SHORT`, `KEY_FAILED`, `EST_DISAGREE` (`other` and Samplette equals nei
 Green iff at least 3 downbeats, spacing mode 3 or 4 beats, and ≥ 80 % of spacings equal the mode. Otherwise
 yellow `DOWNBEAT_UNRELIABLE`: beat 0 is the first beat and the bar is 4 beats.
 
+### Warp plan
+
+First marker at the anchor, last marker at the end of `clip.wav` (Live plays audio after the last marker at
+its own tempo). The anchor must be at least 10 ms before the clip end. Under `DRIFT_SEVERE`, one marker per
+measured beat: beats are deduplicated and kept only if at least max(¼ beat, 10 ms) apart and before the end; with
+no usable beat after the anchor there is no warp (red `WARP_UNAVAILABLE`). Every plan passes F2's executor.
+
 ### System
 
 Red, yellow or informational codes from capture health and the pipeline; see the table. NaN or infinity anywhere
@@ -113,7 +120,7 @@ constant is a fixed rule.
 |---|---|---|---|
 | `AUDIO_SHORT` | bpm, key | yellow | Active audio under 30 s: never green |
 | `TOO_SHORT` | bpm, key | red | Active audio under 10 s |
-| `MODEL_FALLBACK` | bpm, key | yellow | Primary estimator (Beat This / S-KEY) gave nothing; the other one is used |
+| `MODEL_FALLBACK` | bpm, key | yellow | One of the two estimators gave nothing (if it was the primary, the other one is used) |
 | `META_DISAGREE` | bpm, key | yellow | Samplette metadata disagrees with the analysis |
 | `EST_DISAGREE` | bpm, key | bpm: yellow; key: red | BPM: estimators disagree (not an octave) and metadata agrees with Beat This: value = Beat This. Key: estimators unrelated and metadata matches neither |
 | `PLAYBACK_RATE` | bpm, key | red | The tab played at a rate other than 1.0 |

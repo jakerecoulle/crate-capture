@@ -11,11 +11,12 @@ the tempo the clip name shows.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 
 NO_WARP: dict = {"mode": "none"}
 _ROUND = 6  # 1 µs; readback tolerance is 2 ms
-MIN_SPAN_S = 1e-3  # anchor closer than this to the clip end: no usable warp
+MIN_SPAN_S = 0.01  # anchor closer than this (10 ms) to the clip end: no usable warp (F2 readback tol 2 ms)
 
 
 def _marker(beat_time: float, sample_time: float) -> dict:
@@ -33,18 +34,32 @@ def grid_markers(*, a: float, m: float, anchor_s: float, clip_len_s: float) -> l
     return [_marker(0.0, anchor_s), _marker((clip_len_s - anchor_s) / p * m, clip_len_s)]
 
 
+MIN_GAP_BEATS = 0.25  # kept beats (and the end marker) at least a quarter beat apart
+MIN_GAP_S = 0.01  # ... and at least 10 ms (F2 readback matches markers within 2 ms)
+
+
 def per_beat_markers(
     *, a: float, m: float, anchor_s: float, beats: Sequence[float], clip_len_s: float
 ) -> list[dict]:
     """DRIFT_SEVERE: ``(0, anchor)``, one marker per measured beat after it ``(j·m, b_j)``, then a final
-    marker at the clip end, extrapolated at the last measured beat interval (``60/A`` if only one beat)."""
+    marker at the clip end, extrapolated at the last kept beat interval.
+
+    Beats are cleaned first (assurance C2): non-finite values dropped, sorted, and a beat is kept only if it
+    is at least ``max(¼ beat, 10 ms)`` after the previous kept one and before the clip end by the same gap.
+    Returns ``[]`` when no beat after the anchor survives (the caller then emits no warp: red
+    ``WARP_UNAVAILABLE``). Never raises.
+    """
     p = 60.0 / a
-    # beat 0 is the anchor itself; later beats are the measured ones at least a quarter beat after it
-    after = sorted(b for b in beats if anchor_s + 0.25 * p < b < clip_len_s - MIN_SPAN_S)
-    used = [anchor_s, *after]
+    gap = max(MIN_GAP_BEATS * p, MIN_GAP_S)
+    used = [anchor_s]
+    for b in sorted(b for b in beats if isinstance(b, int | float) and math.isfinite(b)):
+        if b - used[-1] >= gap and clip_len_s - b >= gap:
+            used.append(b)
+    if len(used) < 2:
+        return []
+    last_ibi = used[-1] - used[-2]  # >= gap > 0
+    tail = clip_len_s - used[-1]  # >= gap > 0
     out = [_marker(j * m, b) for j, b in enumerate(used)]
-    last_ibi = used[-1] - used[-2] if len(used) >= 2 else p
-    tail = clip_len_s - used[-1]  # > MIN_SPAN_S by construction (warp_for checks the anchor)
     out.append(_marker((len(used) - 1 + tail / last_ibi) * m, clip_len_s))
     return out
 
@@ -63,9 +78,11 @@ def warp_for(
         return dict(NO_WARP)
     if clip_len_s - anchor_s < MIN_SPAN_S:
         return dict(NO_WARP)
-    markers: list[dict] = []
-    if drift_severe and beats:
-        markers = per_beat_markers(a=a, m=m, anchor_s=anchor_s, beats=beats, clip_len_s=clip_len_s)
-    if len(markers) < 2:
+    if drift_severe:
+        # too few usable measured beats -> no warp (red WARP_UNAVAILABLE), never a guessed grid
+        markers = per_beat_markers(a=a, m=m, anchor_s=anchor_s, beats=beats or [], clip_len_s=clip_len_s)
+        if len(markers) < 2:
+            return dict(NO_WARP)
+    else:
         markers = grid_markers(a=a, m=m, anchor_s=anchor_s, clip_len_s=clip_len_s)
     return {"mode": "markers", "clip_mode": "region", "markers": markers}

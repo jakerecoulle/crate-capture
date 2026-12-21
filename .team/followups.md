@@ -19,3 +19,5 @@
 - (minor, F5/F4) F5's strict thresholds.toml loader rejects F4's override keys. Merge the two key sets, or namespace them as [estimators], before F11 tuning. (F4 re-review)
 - (minor, F5) Name suffixes: 120/80/80 gets '(240)' where the alternative is really 80; band-edge names show '(139.9)'. The suffix should show the competing estimate, not always the double. (F5 re-review 2)
 - (major, F11) BPM accuracy on real music is unmeasured; only synthetic clicks have been tested. Before calling green 'verified', measure BPM wrong-green on labelled real music: the GiantSteps tempo audio (annotations already downloaded; audio to fetch, with the user's dataset OK) plus the user's ~100 labels. (F4 quality)
+- (minor, F5/F11) Assurance C7: the octave-risk band covers 70-95 only; 60-69 BPM (double 120-138) and very slow tempi can be green. Spec-conformant; revisit with user labels in F11. (F5 assurance)
+- (minor, F5/F7) Assurance C8: nothing checks clip_len_s against active_s. The warp now needs the anchor at least 10 ms before the clip end; a sanity check (clip shorter than one beat) belongs in F7 when it builds the context. (F5 assurance)
