@@ -162,9 +162,10 @@ constant is a fixed rule.
 | `WARP_FALLBACK` | system | yellow | Clip was trimmed to the anchor (clip_mode=aligned) |
 | `META_INCOMPLETE` | system | yellow | Capture metadata incomplete (no buffer_start_frame: 0 assumed) |
 | `TRACK_BOUNDARY_NEAR` | system | yellow | The region is within 250 ms of a track change |
-| `REGION_HAS_GAP` | system | yellow | The region straddles a silence run with no track change |
+| `REGION_HAS_GAP` | system | yellow | Silence in the region, >1.0 s at an edge, or <50% active |
 | `REGION_CLAMPED` | system | yellow | The region start was clamped to the oldest buffered audio |
-| `CLIP_TOO_SHORT` | system | red | The marked region is under 1.0 s |
+| `CLIP_TOO_SHORT` | system | red | Under 1.0 s of active audio in the marked region |
+| `BUFFER_UNREADABLE` | system | red | Captured audio unreadable: nothing was analyzed |
 | `INVALID_SIGNALS` | system | red | The signals contained NaN or infinity: nothing was scored |
 | `ALERT_FAILED` | system | info | The macOS notification could not be shown (level unchanged) |
 

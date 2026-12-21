@@ -322,6 +322,7 @@ TABLE: list[tuple[str, dict, dict, str, str, set[str]]] = [
             ("REGION_HAS_GAP", "yellow"),
             ("REGION_CLAMPED", "yellow"),
             ("CLIP_TOO_SHORT", "red"),
+            ("BUFFER_UNREADABLE", "red"),
         )
     ],
     ("S03 ALERT_FAILED info", {}, {"system_reasons": ("ALERT_FAILED",)}, "system", "green", {"ALERT_FAILED"}),
@@ -407,6 +408,7 @@ SEGMENT_CODES = {
     "REGION_HAS_GAP": "yellow",
     "REGION_CLAMPED": "yellow",
     "CLIP_TOO_SHORT": "red",
+    "BUFFER_UNREADABLE": "red",
 }
 
 
