@@ -306,7 +306,10 @@ export default defineBackground(() => {
   // ---- /v1/status poll (B1) ----
   let polling: Promise<ServiceStatus> | undefined;
   function poll(force = false): Promise<ServiceStatus> {
-    polling ??= (async () => {
+    // A forced poll (alarm, upload ack, settings change) must reflect the service as it is now: if a poll
+    // started earlier (possibly against the old service URL) is in flight, run again after it.
+    if (polling) return force ? polling.then(() => poll(true)) : polling;
+    polling = (async () => {
       try {
         const prev = (await chrome.storage.local.get('serviceStatus')).serviceStatus as ServiceStatus | undefined;
         if (!force && prev && Date.now() - prev.at < POLL_MIN_GAP_MS) return prev;
