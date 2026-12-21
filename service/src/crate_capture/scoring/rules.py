@@ -155,6 +155,17 @@ REASONS: dict[str, Reason] = dict(
         _r("CAPTURE_DROPOUTS", "system", "yellow", "The capture dropped audio quanta"),
         _r("TIMELINE_MISSING", "system", "yellow", "No track timeline: segmentation used silence only"),
         _r("WARP_FALLBACK", "system", "yellow", "Clip was trimmed to the anchor (clip_mode=aligned)"),
+        # segment context, set by F7 (wave 2 rulings A2-A8); caps the clip, never raises it
+        _r(
+            "META_INCOMPLETE",
+            "system",
+            "yellow",
+            "Capture metadata incomplete (no buffer_start_frame: 0 assumed)",
+        ),
+        _r("TRACK_BOUNDARY_NEAR", "system", "yellow", "The region is within 250 ms of a track change"),
+        _r("REGION_HAS_GAP", "system", "yellow", "The region straddles a silence run with no track change"),
+        _r("REGION_CLAMPED", "system", "yellow", "The region start was clamped to the oldest buffered audio"),
+        _r("CLIP_TOO_SHORT", "system", "red", "The marked region is under 1.0 s"),
         _r("INVALID_SIGNALS", "system", "red", "The signals contained NaN or infinity: nothing was scored"),
         _r("ALERT_FAILED", "system", "info", "The macOS notification could not be shown (level unchanged)"),
     ]
