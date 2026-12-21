@@ -7,3 +7,8 @@
 - (minor, F20) SELFTEST row 12: legacy `js` engine parity on Live not run (v8 only in production); FakeLom covers both. Row 6 and row 10 are covered by readback rather than a visual warp-view check. (from the F2 done-check)
 - (minor, F8) n1 and n2 from the F2 re-review: enforce last marker at clip.wav end in plan validation; map PREVIOUS_INSERT_FAILED. (from the F2 done-check)
 - (minor, F2→F8/F20) Run the SELFTEST at tempo 97 (rows 8 and 9) and Live rows L22–L29 (transport playing, stress, odd paths, big set) during release (F20). Reject ops with a missing id or mode. Reject paths containing `..` (F8 checks them before sending). Add tests U23, U36 and U37. Check js-engine parity. (from F2 assurance and quality)
+- (major, F5/F11) F4 bench: on 53 GiantSteps tracks, 3 of the 27 key results that would be green were wrong (11%, above the 5% gate). Before the first real use, tune the key-green thresholds (sk_margin, sk_vote) on GiantSteps so wrong-green is <=5%. Do it in F11 calibration; F5's thresholds.toml gets the interim values. GiantSteps is EDM only, so treat it as secondary evidence.
+- (minor, F1→F3 merge) Once F2 and F3 are on main, turn the contract-consumer presence check from a warning into an error. (F1 review m3)
+- (minor, F1/F4) Set `CRATE_CI=1` in the CI service job, and make S-KEY `load_checkpoint` refuse to run when it is set, so an unmarked test can't load non-commercial weights. (F1 review m4)
+- (minor, F15) Make plist-lint fail when `scripts/launchd/` exists but the template doesn't. Tell F15 the template path. (F1 review m5)
+- (minor, F1) Cache Playwright browsers in capture-e2e; use `!cancelled()` instead of `always()` for ci-ok. Check that a real docs-only PR runs no jobs. (F1 review m6–m8)
