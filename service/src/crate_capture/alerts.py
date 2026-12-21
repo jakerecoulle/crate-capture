@@ -63,6 +63,7 @@ FALLBACK_TITLE = "Capture needs review"
 # stderr text that means "exit 0 but the OS refused to show it" (N16). Lower case.
 _SUPPRESSED = ("not allowed", "not authorized", "not permitted", "(-1743)")
 _CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
+_TN_RISKY = frozenset("-({\"<'")
 _ENV_KEEP = ("PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "__CF_USER_TEXT_ENCODING")
 
 
@@ -117,7 +118,21 @@ class Message:
         return [OSASCRIPT, "-e", SCRIPT, "--", self.title, self.subtitle, self.body]
 
     def terminal_notifier_argv(self, exe: str) -> list[str]:
-        return [exe, "-title", self.title, "-subtitle", self.subtitle, "-message", self.body]
+        """terminal-notifier reads options through NSUserDefaults: no ``--`` terminator, and values are parsed
+        as property lists. A value that could read as an option or a plist gets a zero-width space first."""
+        return [
+            exe,
+            "-title",
+            _tn_value(self.title),
+            "-subtitle",
+            _tn_value(self.subtitle),
+            "-message",
+            _tn_value(self.body),
+        ]
+
+
+def _tn_value(v: str) -> str:
+    return "\u200b" + v if v[:1] in _TN_RISKY else v
 
 
 def capture_message(level: str, title: str | None, reasons: list[str] | None) -> Message:
@@ -176,7 +191,12 @@ class Notifier:
         self.schedule: Schedule = schedule or _thread_timer
         self.window_s, self.timeout_s = window_s, timeout_s
         self._lock = threading.Lock()
-        self._last_sent: float | None = None
+        self._last_sent: float | None = (
+            None  # last *yellow* banner (immediate or summary); reds never touch it
+        )
+        self._due: float | None = None  # hard deadline of the pending summary, fixed when it starts (S1)
+        self._inflight = 0  # summaries being sent by the timer thread (S2)
+        self._idle = threading.Condition(self._lock)
         self._pending: list[_Pending] = []
         self._cancel: Callable[[], None] | None = None
         self._ok = True
@@ -205,10 +225,13 @@ class Notifier:
             now = self.clock()
             busy = self._last_sent is not None and now - self._last_sent < self.window_s
             if level == "yellow" and (self._pending or busy):
+                if not self._pending:
+                    self._due = (self._last_sent if self._last_sent is not None else now) + self.window_s
                 self._pending.append(_Pending(capture_id, title, list(reasons or [])))
                 self._arm_locked(now)
                 return True  # covered by the pending summary (N08)
-            self._last_sent = now  # reserve the window before sending, so concurrent yellows coalesce
+            if level == "yellow":
+                self._last_sent = now  # reserve the window before sending, so concurrent yellows coalesce
         return self._deliver(capture_message(level, title, reasons), [capture_id], deferred=False)
 
     def send_test(self) -> bool:
@@ -227,17 +250,24 @@ class Notifier:
         with self._lock:
             return len(self._pending)
 
-    def shutdown(self) -> None:
-        """A3: send the pending summary now and stop the timer. The notifier stays usable afterwards."""
+    def shutdown(self, wait_s: float | None = None) -> None:
+        """A3: send the pending summary now, wait for a summary the timer thread is still sending (S2, so its
+        ``ALERT_FAILED`` is recorded before the store closes), stop the timer, then drop the failure sink.
+        The notifier stays usable afterwards."""
         with self._lock:
             if self._cancel is not None:
                 self._cancel()
                 self._cancel = None
-            items, self._pending = self._pending, []
+            items, self._pending, self._due = self._pending, [], None
             if items:
                 self._last_sent = self.clock()
         if items:
             self._send_pending(items)
+        limit = 2 * self.timeout_s + 1 if wait_s is None else wait_s
+        with self._idle:
+            if not self._idle.wait_for(lambda: self._inflight == 0, timeout=limit):
+                log.error("alert summary still sending at shutdown", extra={"inflight": self._inflight})
+        self.sink = None
 
     # -- internals ---------------------------------------------------------------------------------------
     def _platform_ok(self, capture_id: str | None) -> bool:
@@ -256,7 +286,7 @@ class Notifier:
     def _arm_locked(self, now: float) -> None:
         if self._cancel is not None:
             return
-        due = (self._last_sent or now) + self.window_s
+        due = self._due if self._due is not None else now + self.window_s
         self._cancel = self.schedule(max(0.0, due - now), self._on_timer)
 
     def _on_timer(self) -> None:
@@ -266,22 +296,33 @@ class Notifier:
                 if not self._pending:
                     return
                 now = self.clock()
-                if self._last_sent is not None and now - self._last_sent < self.window_s:
-                    self._arm_locked(now)  # fired early: wait for the end of the window
+                if self._due is not None and now < self._due:
+                    self._arm_locked(now)  # fired early: wait for the fixed deadline
                     return
-                items, self._pending = self._pending, []
+                items, self._pending, self._due = self._pending, [], None
                 self._last_sent = now
-            self._send_pending(items)
+                self._inflight += 1
+            try:
+                self._send_pending(items)
+            finally:
+                with self._idle:
+                    self._inflight -= 1
+                    self._idle.notify_all()
         except Exception:  # a dead timer must not be silent
             log.exception("alert summary flush crashed")
 
     def _send_pending(self, items: list[_Pending]) -> None:
-        if len(items) == 1:
-            it = items[0]
-            msg = capture_message("yellow", it.title, it.reasons)
-        else:
-            msg = summary_message([it.title for it in items])
-        self._deliver(msg, [it.capture_id for it in items], deferred=True)
+        ids = [it.capture_id for it in items]
+        try:
+            if len(items) == 1:
+                it = items[0]
+                msg = capture_message("yellow", it.title, it.reasons)
+            else:
+                msg = summary_message([it.title for it in items])
+            self._deliver(msg, ids, deferred=True)
+        except Exception as e:  # never drop the covered captures silently (review N1)
+            log.exception("alert summary flush crashed", extra={"capture_ids": ids})
+            self._failed(f"{type(e).__name__}: {e}", ids, deferred=True)
 
     def _attempt(self, argv: list[str]) -> tuple[bool, str]:
         try:

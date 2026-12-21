@@ -101,3 +101,13 @@ for k in range(1,30):
     t[0]=k*9.0; n.notify(capture_id=f"r{k}",level="red",reasons=[],title="r")
 print(n.pending_count())   # 1 -> y1 never announced
 ```
+
+## Author responses
+
+- **S1 fixed.** Reds no longer touch the yellow window. A pending summary gets a hard deadline (last yellow + 10 s, so at most 10 s after the first pending capture) that later reds and yellows cannot move. Tests: `test_s1_reds_every_9s_never_starve_the_yellow_summary` (the review's repro) and `test_s1_summary_deadline_fixed_from_first_pending`. Test N02 now expects the summary at t=10.
+- **S2 fixed.** The timer thread counts summaries in flight. `shutdown()` waits for them (up to 2×timeout+1 s, with an ERROR log if that runs out) before returning, so the sink records ALERT_FAILED before `store.close()`. Tests: `test_s2_shutdown_waits_for_inflight_summary_failure` and `test_s2_shutdown_wait_is_bounded`.
+- **S3 fixed.** terminal-notifier values starting with `- ( { " < '` get a zero-width space prefix. Tests: `test_s3_*`, and N22 updated.
+- **S4 fixed.** The root `tests/conftest.py` deselects (does not skip) the alerts `mac` test unless `-m` names `mac`. Test: `test_s4_mac_tests_are_opt_in`.
+- **N1 fixed.** When `_send_pending` crashes, the log names the capture ids and `_failed(deferred=True)` sends them to the sink (`test_n1_*`).
+- **N3 fixed.** `shutdown()` clears the sink.
+- **N2 and N4 not changed.** Red rate-limiting is a leader call (A7 says reds always go out). The user confirmed they see the notifications.

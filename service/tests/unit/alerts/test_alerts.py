@@ -116,9 +116,9 @@ def test_n02_burst_red_immediate_yellow_coalesced():
     sched.advance(3)
     assert y(n, "c2", title="Second") is True  # t=6: covered by a pending summary
     assert len(run.calls) == 2 and n.pending_count() == 1
-    sched.advance(3.9)  # t=9.9 < last_sent(3) + 10
+    sched.advance(3.9)  # t=9.9 < last yellow (0) + 10; the red does not move the window (S1)
     assert len(run.calls) == 2
-    sched.advance(3.2)  # t=13.1
+    sched.advance(0.2)  # t=10.1
     assert len(run.calls) == 3 and n.pending_count() == 0
     assert run.texts()[1] == "Second"  # one pending capture gets its own banner
 
@@ -314,7 +314,7 @@ def test_n22_fallback_terminal_notifier():
     assert r(n, title="-x clip") is True
     assert [a[0] for a in calls] == [OSASCRIPT, "/opt/homebrew/bin/terminal-notifier"]
     tn = calls[1]
-    assert tn[tn.index("-subtitle") + 1] == "-x clip"
+    assert tn[tn.index("-subtitle") + 1] == "\u200b-x clip"  # S3: never read as an option
 
 
 def test_n22_fallback_both_fail():
@@ -585,3 +585,133 @@ def test_n75_real_timer_thread_flushes_and_stops():
     time.sleep(0.4)
     assert len(run.calls) == 3
     assert not [t for t in threading.enumerate() if t.name == "alerts-summary" and t.is_alive()]
+
+
+# -- review fixes S1-S4 -------------------------------------------------------------------------------------
+
+
+def test_s1_reds_every_9s_never_starve_the_yellow_summary():
+    n, run, sched = make()
+    y(n, "y0")  # t=0 immediate
+    sched.advance(1)
+    assert y(n, "y1", title="Pending") is True  # t=1 pending, hard deadline t=10
+    for _ in range(29):  # the review's repro: a red every 9 s for 261 s
+        sched.advance(9)
+        assert r(n) is True
+    assert n.pending_count() == 0
+    subs = [a[5] for a in run.calls]
+    assert subs.count("Pending") == 1
+    assert len(run.calls) == 2 + 29
+
+
+def test_s1_summary_deadline_fixed_from_first_pending():
+    n, run, sched = make()
+    y(n, "y0")  # t=0
+    sched.advance(2)
+    y(n, "y1")  # t=2 pending; deadline = 0 + 10
+    sent_at = None
+    for _ in range(8):  # t=3..10: reds and yellows never extend it
+        sched.advance(1)
+        if sent_at is None and n.pending_count() == 0:
+            sent_at = sched.clock.t
+        r(n)
+        y(n, "yx")
+    assert sent_at == 1010.0  # exactly first yellow (t=1000) + 10 s
+    assert any(a[5].endswith("captures need review") for a in run.calls)
+
+
+def test_s2_shutdown_waits_for_inflight_summary_failure():
+    gate, entered = threading.Event(), threading.Event()
+    sink: list[str] = []
+
+    def runner(argv, timeout):
+        if argv[5].endswith("need review"):
+            entered.set()
+            gate.wait(5)
+            return 1, "boom"
+        return 0, ""
+
+    n = Notifier(runner, platform="darwin", window_s=0.05, which=lambda _n: None)
+    n.sink = lambda code, msg, cid: sink.append(cid)
+    y(n, "a")
+    y(n, "b")
+    y(n, "c")
+    assert entered.wait(3)  # the timer thread is inside osascript
+    done = threading.Event()
+    seen_at_return: list[list[str]] = []
+
+    def stop():
+        n.shutdown()
+        seen_at_return.append(list(sink))
+        done.set()
+
+    threading.Thread(target=stop).start()
+    assert not done.wait(0.2)  # shutdown waits for the in-flight summary
+    gate.set()
+    assert done.wait(3)
+    assert seen_at_return == [["b", "c"]]  # recorded before shutdown returned
+    assert n.sink is None
+
+
+def test_s2_shutdown_wait_is_bounded(caplog):
+    gate = threading.Event()
+
+    def runner(argv, timeout):
+        if argv[5].endswith("need review"):
+            gate.wait(5)
+        return 0, ""
+
+    n = Notifier(runner, platform="darwin", window_s=0.05, which=lambda _n: None)
+    y(n, "a")
+    y(n, "b")
+    y(n, "c")
+    time.sleep(0.2)
+    t0 = time.monotonic()
+    with caplog.at_level(logging.ERROR, logger="crate_capture.alerts"):
+        n.shutdown(wait_s=0.2)
+    assert time.monotonic() - t0 < 1
+    assert any("still sending" in x.message for x in caplog.records)
+    gate.set()
+
+
+def test_n1_send_pending_crash_reports_capture_ids():
+    n, run, sched = make()
+    sink = []
+    n.sink = lambda code, msg, cid: sink.append(cid)
+    y(n, "a")
+    y(n, "b")
+    y(n, "c")
+    n._deliver = lambda *a, **k: 1 / 0  # type: ignore[method-assign]
+    sched.advance(10)
+    assert sink == ["b", "c"] and n.status()["ok"] is False
+
+
+@pytest.mark.parametrize("title", ["-execute", "-open", "(a, b)", "{x = 1;}", '"q"', "<plist/>"])
+def test_s3_terminal_notifier_values_neutralised(title):
+    m = alerts.capture_message("red", title, [title])
+    argv = m.terminal_notifier_argv("/opt/homebrew/bin/terminal-notifier")
+    sub = argv[argv.index("-subtitle") + 1]
+    assert sub == "\u200b" + title
+    values = argv[2::2]
+    assert all(v[:1] not in '-({"<' for v in values)
+    assert argv[1::2] == ["-title", "-subtitle", "-message"]
+
+
+def test_s3_plain_values_untouched():
+    m = alerts.Message("Crate Capture: test", "Björk", "ok")
+    assert m.terminal_notifier_argv("tn")[2:] == [
+        "Crate Capture: test",
+        "-subtitle",
+        "Björk",
+        "-message",
+        "ok",
+    ]
+
+
+def test_s4_mac_tests_are_opt_in(pytester_or_subprocess=None):
+    """A bare ``pytest`` on the Mac deselects the real-osascript test; ``-m mac`` selects it."""
+    base = [sys.executable, "-m", "pytest", "--collect-only", "-q", "tests/unit/alerts/test_alerts_mac.py"]
+    bare = subprocess.run(base, capture_output=True, text=True)
+    assert "1 deselected" in bare.stdout and "test_n32" not in bare.stdout.split("deselected")[0]
+    opted = subprocess.run([*base, "-m", "mac"], capture_output=True, text=True)
+    assert "test_n32_n36_real_osascript" in opted.stdout

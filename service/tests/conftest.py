@@ -27,3 +27,15 @@ def _alerts_sandbox(monkeypatch):
     n = alerts.reset(runner=_NoOsascript(), platform="linux", which=lambda _name: None)
     yield n
     alerts.reset(runner=_NoOsascript(), platform="linux", which=lambda _name: None)
+
+
+def pytest_collection_modifyitems(config, items):
+    """S4: the real-osascript test shows a banner, so it is opt-in: deselected unless ``-m`` names ``mac``."""
+    if "mac" in (config.option.markexpr or "").replace("not mac", ""):
+        return
+    keep, drop = [], []
+    for item in items:
+        (drop if "alerts" in item.nodeid and item.get_closest_marker("mac") else keep).append(item)
+    if drop:
+        config.hook.pytest_deselected(items=drop)
+        items[:] = keep
