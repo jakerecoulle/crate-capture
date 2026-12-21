@@ -22,7 +22,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import __version__, alerts, events, sync
+from . import __version__, alerts, events, sync, web
 from .config import Config, load_config
 from .library import Library
 from .logging import get_logger
@@ -215,16 +215,10 @@ def create_app(
         host = request.headers.get("host", "")
         if host not in cfg.allowed_hosts:
             return error_response(421, "MISDIRECTED", f"Host {host!r} not accepted", False)
-        if request.url.path.startswith("/v1/events") and request.headers.get("sec-fetch-site") in (
-            "cross-site",
-            "same-site",
-        ):
-            # review N3: a web page's no-cors GET (<img src=...>) carries no Origin; browsers add Sec-Fetch-*.
-            # The device (Node) sends none, the extension never calls /events.
-            return error_response(403, "FORBIDDEN_ORIGIN", "cross-site request to the event log", False)
-        origin = request.headers.get("origin")
-        if origin is not None and origin not in cfg.allowed_origins:
-            return error_response(403, "FORBIDDEN_ORIGIN", f"Origin {origin!r} not allowed", False)
+        # Origin allow-list + Sec-Fetch-Site (review N3, F17): rules in crate_capture/web/__init__.py.
+        denied = web.guard(cfg, request.method, request.url.path, request.headers)
+        if denied:
+            return error_response(403, "FORBIDDEN_ORIGIN", denied, False)
         return await call_next(request)
 
     @app.exception_handler(ApiError)

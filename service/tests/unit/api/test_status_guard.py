@@ -136,6 +136,7 @@ def test_n06_n07_last_errors_and_audit(client):
                 "source": "audit",
                 "bpm_verdict": verdict,
                 "key_verdict": "correct",
+                "_shown": {"level": "green"},  # F17 stores what the user judged
             }
             conn.execute(
                 "INSERT INTO reviews VALUES (?, ?, NULL, 'audit', ?, 0)", (f"r{i}", cid, json.dumps(body))
@@ -144,7 +145,7 @@ def test_n06_n07_last_errors_and_audit(client):
         ctx.record_error("X_TEST", f"e{i}")
     st = client.get("/v1/status").json()
     contracts.validate("status", st)
-    assert st["audit"] == {"n": 3, "wrong_green": 1}
+    assert st["audit"] == {"n": 1, "wrong_green": 1}  # F17: counted per capture, not per review row
     assert len(st["last_errors"]) == 10 and st["last_errors"][0]["message"] == "e14"
     assert st["sync_backlog"] == 0
 
@@ -183,6 +184,11 @@ def test_o01_o02_allowed(client):
 @pytest.mark.parametrize("method,path", ROUTES)
 def test_o03_o04_o08_bad_origin_403_everywhere(client, origin, method, path):
     r = getattr(client, method)(path, headers={"Origin": origin})
+    if origin == "http://127.0.0.1:47823" and path == "/v1/reviews":
+        # F17 origin allow-list: the /label page's own origin may post reviews (and nothing else here)
+        assert r.status_code != 403
+        assert "access-control-allow-origin" not in r.headers
+        return
     assert r.status_code == 403
     assert r.json()["error"]["code"] == "FORBIDDEN_ORIGIN"
     assert "access-control-allow-origin" not in r.headers
