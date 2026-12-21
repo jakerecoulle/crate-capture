@@ -9,10 +9,11 @@ a synthetic click track its beats are the true click times in the coordinates th
 - ``c_es``: Essentia confidence; ``tick_scale``: Essentia ticks spacing factor (2 = half tempo)
 - ``raise_beat``, ``raise_key``, ``raise_rhythm``: that estimator raises
 - ``nan_beats``: Beat This returns NaN beats; ``empty_beats``: no beats
-- ``crash``: ``segv`` | ``exit`` (the child dies mid-job); ``sleep_s``: hang per job
+- ``crash``: ``segv`` | ``sigkill`` | ``exit`` (the child dies mid-job); ``sleep_s``: hang per job
+- ``trigger_peak``: crash/sleep only on audio whose peak is above this (a "poison file")
 - ``print_noise``: write to Python stdout and C-level fd 1 during the job (T27)
 - ``boot_error``: raise at load (A4); ``boot_sleep_s``
-- ``count_file``: append one line per model call (``beat``/``key``/``rhythm``) - the call counter
+- ``count_file``: append one line per model call (``beat <seconds>``/``key``/``rhythm``) - the call counter
 """
 
 from __future__ import annotations
@@ -79,6 +80,7 @@ def clicks(
     empty_beats: bool = False,
     crash: str | None = None,
     sleep_s: float = 0.0,
+    trigger_peak: float | None = None,
     print_noise: bool = False,
     boot_error: str | None = None,
     boot_sleep_s: float = 0.0,
@@ -92,20 +94,24 @@ def clicks(
     load_count += 1
     es_name = key if es_key == "same" else es_key
 
-    def misbehave() -> None:
+    def misbehave(y: np.ndarray) -> None:
         if print_noise:
             print("fake model chatter on stdout")
             os.write(1, b"fake C-level chatter on fd 1\n")
+        if trigger_peak is not None and not (len(y) and float(np.max(np.abs(y))) > trigger_peak):
+            return
         if sleep_s:
             time.sleep(sleep_s)
         if crash == "segv":
             os.kill(os.getpid(), signal.SIGSEGV)
+        if crash == "sigkill":
+            os.kill(os.getpid(), signal.SIGKILL)
         if crash == "exit":
             os._exit(7)
 
     def beat(y22k: np.ndarray):
-        _count(count_file, "beat")
-        misbehave()
+        _count(count_file, f"beat {len(y22k) / 22050:.2f}")
+        misbehave(y22k)
         if raise_beat:
             raise RuntimeError("fake beat model failure")
         if empty_beats:
