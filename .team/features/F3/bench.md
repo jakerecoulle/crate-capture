@@ -56,3 +56,8 @@ Branded Chrome 159 (load unpacked, popup Arm, ⌘⇧9 global from another app): 
 - `CI_AUDIO_EXACT=1 npx playwright test`: 12/12 (53.7 s). `--grep-invert @local-only`: 11/11 (48.2 s).
 - Mark latency: applied 32 ms (`outputLatency`/`baseLatency`). The region starts 61 ms before the media clock at mark in: 32 ms compensation plus 29 ms tab-capture delay. `mark_offset_ms=200` moves it by 203 ms.
 - `navigator.storage.persist()` returns false on the extension page even with `unlimitedStorage`; the quota is 1.3 TB (unlimited, exempt from eviction).
+
+## CI round (2026-12-21)
+- GitHub Actions run **50746719951** (draft PR #91, head 8b7e1e1-era branch tip): `capture-e2e` green (13/13, 1.4 min), `extension` green (vitest 100/100), `ci-ok` green.
+- Runner capture delay: 60–164 ms beyond the reported 32 ms latency, varying between launches. The relative offset check (same session) measured 191.6 ms for 208 ms applied.
+- Locally, `CI_AUDIO_EXACT=1` passes all 15 tests (including the 2 @local-only tests).
