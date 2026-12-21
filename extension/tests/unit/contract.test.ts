@@ -1,5 +1,5 @@
 // capture-meta/1 against F0's JSON Schema (contracts/ at the repo root, or CONTRACTS_DIR).
-// Skipped until F0's contracts/ is merged into the branch.
+// Fails loudly if contracts/ is missing (F0 is merged).
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -8,14 +8,13 @@ import { buildCaptureMeta } from '../../lib/meta';
 import { uuidv7 } from '../../lib/uuidv7';
 
 const DIR = process.env.CONTRACTS_DIR ?? resolve(import.meta.dirname, '../../../contracts');
-const have = existsSync(join(DIR, 'schemas/capture-meta.v1.json'));
+if (!existsSync(join(DIR, 'schemas/capture-meta.v1.json'))) throw new Error(`contracts not found at ${DIR}`);
 
-describe.skipIf(!have)('capture-meta/1 contract', () => {
+describe('capture-meta/1 contract', () => {
   const load = (p: string) => JSON.parse(readFileSync(join(DIR, p), 'utf8'));
   const ajv = new Ajv2020({ allErrors: true, strict: false });
-  // describe bodies run even when skipped: only touch the files when they exist.
-  if (have) ajv.addSchema(load('schemas/common.v1.json'));
-  const validate = have ? ajv.compile(load('schemas/capture-meta.v1.json')) : Object.assign(() => false, { errors: null });
+  ajv.addSchema(load('schemas/common.v1.json'));
+  const validate = ajv.compile(load('schemas/capture-meta.v1.json'));
   const SR = 44100;
   const base = {
     captureId: uuidv7(),

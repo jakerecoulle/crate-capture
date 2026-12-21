@@ -36,9 +36,10 @@ The offscreen document is the source of truth for armed tab, in-mark and timelin
 ## Contract assumptions (checked against team/f0-scaffold capture-meta.v1 + leader clarifications 0034f53)
 - Multipart fields: `meta` = JSON text, `audio` = file `buffer.wav` (`audio/wav`).
 - `audio.sha256` = SHA-256 hex of the whole uploaded WAV file (header included).
-- `region` frames are relative to frame 0 of the uploaded buffer (schema). `timeline[].frame` is absolute since arming (clarification); extra `capture_health.buffer_start_frame` relates the two, extra `capture_health.clamped_start` flags a clamped in mark.
+- `region` frames are relative to frame 0 of the uploaded buffer (schema). `timeline[].frame` is absolute since arming (clarification); `capture_health.buffer_start_frame` relates the two and `capture_health.clamped_start` flags a clamped in mark (both in capture-meta.v1 since 1038614).
 - `samplette` is omitted (not null) on a non-Samplette tab; `timeline` may be `[]`.
-- SILENT_CAPTURE: uploaded with `capture_health.peak` (region) and `tab_muted` (the service turns it red and skips analysis), plus red badge `SIL`, a Chrome notification and a red popup line.
+- SILENT_CAPTURE = region peak exactly 0 (peak-only, main 1038614): uploaded with `capture_health.peak = 0` (the service turns it red and skips analysis), plus red badge `SIL`, a Chrome notification and a red popup line. `tab_muted` is informational.
+- Error codes are UPPER_SNAKE (main e7f404c); extension-local codes `NETWORK`, `AUDIO_MISSING`, `HTTP_<n>`.
 
 ## Edge cases
 Span > 180 s → clamp in to ring oldest. Zero-length region → ignored. Out with no in → last 30 s (or what the ring holds). Hotkey on unarmed tab → arm + mark in. Global hotkey unarmed → notification "press ⌥⇧S first" (global commands cannot grant tab capture). Armed tab closed → stop. Re-arm another tab → old capture stops. Tab muted while armed → immediate warning. SW restart mid-capture → state recovered from offscreen. Upload in flight > 2 min → back to pending.

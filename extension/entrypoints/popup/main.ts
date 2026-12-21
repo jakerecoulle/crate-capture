@@ -31,7 +31,7 @@ async function refresh() {
   const st = r.status;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   $('armed').innerHTML = st.armed
-    ? `Armed${st.tabId === tab?.id ? ' (this tab)' : ' (another tab)'}${st.inMark ? ', <b>in mark set</b>' : ''}${st.tabMuted ? ' <span class="bad">TAB MUTED</span>' : ''}`
+    ? `Armed${st.tabId === tab?.id ? ' (this tab)' : ' (another tab)'}${st.inMark ? ', <b>in mark set</b>' : ''}${st.tabMuted ? ' (tab muted: still recorded)' : ''}`
     : 'Not armed.';
   ($('arm') as HTMLButtonElement).textContent = st.armed && st.tabId === tab?.id ? 'Re-arm this tab' : 'Arm this tab';
   ($('last30') as HTMLButtonElement).disabled = !st.armed;

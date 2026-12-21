@@ -6,10 +6,9 @@ Branch `team/f3-capture`.
 ## Commands
 ```bash
 cd extension && npm ci
-npx vitest run                                                     # 54 pass, 4 skipped (contract, until F0 merges)
-CONTRACTS_DIR=<team/f0-scaffold contracts/> npx vitest run         # 58 pass (capture-meta.v1 via ajv, all F0 examples)
+npx vitest run                                                     # 58 pass (incl. capture-meta.v1 via ajv on main's contracts/)
 npx tsc --noEmit -p .                                              # clean
-npx wxt build && npx playwright test                               # 8 pass, 37 s
+npx wxt build && npx playwright test                               # 8 pass, 37 s (after merging main 1038614)
 npx playwright test -g lossless --repeat-each 5                    # 5 pass
 MARK_SECONDS=30  npx playwright test -g lossless                   # pass
 MARK_SECONDS=200 npx playwright test -g lossless                   # pass, 3.6 min (ring wrap)
@@ -33,7 +32,7 @@ JSON per run: `extension/test-results/f3/`.
 | Record in IndexedDB before upload | service down (503) at mark out → record `pending`, `attempts 1`, nothing accepted; service up → `drain` → `done`, exactly 1 POST; second drain → no POST |
 | SW killed mid-capture | CDP `ServiceWorker.stopAllWorkers` after mark in; fresh worker (marker gone) still sees armed + in mark; out → 1 upload |
 | Download WAV | equals the byte-exact region slice of the uploaded buffer |
-| SILENT_CAPTURE | muted tab, `/silent` page (peak 0), and `--mute-audio` (peak 0): all red `SIL` badge + notification + popup alert; uploaded once with `capture_health.peak` / `tab_muted` |
+| SILENT_CAPTURE (peak-only, 1038614) | `/silent` page and `--mute-audio` (peak 0): red `SIL` badge + notification + popup alert; uploaded once with `capture_health.peak = 0`. Muted tab: peak 0.50, NOT silent, uploaded normally with `tab_muted: true` |
 | LNA | see `docs/capture-notes.md`: with host permission both POSTs work, no prompt; without it the fetch fails but the server still receives the multipart POST |
 
 ## Cost of a capture (offscreen, mark out → committed to IndexedDB)
@@ -45,8 +44,8 @@ JSON per run: `extension/test-results/f3/`.
 | 180 s (47.6 MB) | 85 ms | 18 ms | 56 ms | 159 ms |
 
 ## Findings for the leader
-1. **Tab mute does not silence tab capture** (peak 0.50 headless and headed), and the user still hears the tab via the offscreen playback. The specified rule "tab muted ⇒ SILENT_CAPTURE" therefore marks good audio red. Implemented as specified; recommend peak-only.
-2. Region frames are buffer-relative (schema), timeline frames absolute (clarification). The service needs `capture_health.buffer_start_frame` (extra field, not in capture-meta.v1) to relate them; F0 should add it, or timeline should be buffer-relative.
+1. **Tab mute does not silence tab capture** (peak 0.50 headless and headed). Accepted: SILENT_CAPTURE is peak-only; `tab_muted` is informational.
+2. Region frames are buffer-relative, timeline frames absolute; `capture_health.buffer_start_frame` and `clamped_start` are now in capture-meta.v1 (accepted).
 3. Without the host permission the service still receives the POST (simple request); the Origin check is the real guard.
 
 ## Not proven

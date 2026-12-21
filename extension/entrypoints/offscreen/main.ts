@@ -168,8 +168,8 @@ async function capture(im: InMark | undefined, outFrame: number, via: MarkedWith
     tabMuted: muted,
     samplette,
   });
-  // SILENT_CAPTURE: still uploaded (capture_health.peak / tab_muted tell the service to go red and
-  // skip analysis), and raised loudly here as well. Never a normal capture.
+  // SILENT_CAPTURE (peak 0): still uploaded (capture_health.peak tells the service to go red and skip
+  // analysis), and raised loudly here as well. Never a normal capture.
   const silent = isSilentCapture(meta.capture_health);
   const now = Date.now();
   const rec: OutboxRecord = {
@@ -186,9 +186,7 @@ async function capture(im: InMark | undefined, outFrame: number, via: MarkedWith
   if (silent) {
     rec.alert = {
       code: 'SILENT_CAPTURE',
-      message: muted
-        ? 'The tab was muted: the capture is digital silence. Unmute the tab and capture again.'
-        : 'The marked region is pure digital silence (peak 0). Nothing was playing, or the tab audio is muted.',
+      message: 'The marked region is pure digital silence (peak 0): nothing was playing, or Chrome audio is muted.',
     };
   }
   await putCapture(rec, wav); // durable BEFORE any upload is attempted

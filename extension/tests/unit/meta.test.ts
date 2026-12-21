@@ -115,10 +115,10 @@ describe('isTimelineMessage', () => {
   });
 });
 
-describe('isSilentCapture (S3 rule)', () => {
-  it('peak exactly 0 or a muted tab is silent; 1 LSB is not', () => {
-    expect(isSilentCapture({ peak: 0, tab_muted: false })).toBe(true);
-    expect(isSilentCapture({ peak: 0.5, tab_muted: true })).toBe(true);
-    expect(isSilentCapture({ peak: 1 / 8388608, tab_muted: false })).toBe(false);
+describe('isSilentCapture (peak-only rule, 1038614)', () => {
+  it('only a region peak of exactly 0 is silent; 1 LSB and a muted-but-audible tab are not', () => {
+    expect(isSilentCapture({ peak: 0 })).toBe(true);
+    expect(isSilentCapture({ peak: 0.5, tab_muted: true } as any)).toBe(false);
+    expect(isSilentCapture({ peak: 1 / 8388608 })).toBe(false);
   });
 });

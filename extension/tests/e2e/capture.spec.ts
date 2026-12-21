@@ -66,7 +66,7 @@ test.beforeAll(async () => {
       req.on('end', async () => {
         if (!serviceUp) {
           res.writeHead(503, { 'content-type': 'application/json' });
-          return res.end(JSON.stringify({ error: { code: 'not_ready', message: 'test: down', retryable: true } }));
+          return res.end(JSON.stringify({ error: { code: 'NOT_READY', message: 'test: down', retryable: true } }));
         }
         const form = await new Request('http://x/', {
           method: 'POST',
@@ -383,23 +383,32 @@ async function expectSilent(sw: Worker, out: any, muted: boolean) {
   expect(last.alert.code).toBe('SILENT_CAPTURE');
   expect(received).toHaveLength(1);
   const h = received[0].meta.capture_health;
-  expect(h.peak === 0 || h.tab_muted === true).toBe(true);
+  expect(h.peak).toBe(0);
   expect(h.tab_muted).toBe(muted);
   return { badge, health: h };
 }
 
-test('muted tab → SILENT_CAPTURE: red badge + alert, uploaded flagged (R1, F3-R01)', async () => {
+test('muted tab is still recorded: NOT silent, uploaded normally, tab_muted recorded (peak-only rule)', async () => {
   const { ctx, sw } = await launch();
   try {
     const { page: p, tabId } = await open(ctx, sw, '/tone440');
     expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
     await cc(sw, 'setMuted', tabId, true);
-    await waitFor(async () => ((await sw.evaluate(() => chrome.action.getBadgeText({}))) === 'MUTE' ? true : undefined));
+    await waitFor(async () => ((await cc(sw, 'status')).tabMuted ? true : undefined));
     expect((await cc(sw, 'mark', 'hotkey')).phase).toBe('in');
     await p.waitForTimeout(1500);
     const out = await cc(sw, 'mark', 'hotkey');
-    const r = await expectSilent(sw, out, true);
-    writeFileSync(join(OUT, 'muted.json'), JSON.stringify({ out, ...r }, null, 2));
+    await cc(sw, 'drain');
+    const badge = await sw.evaluate(() => chrome.action.getBadgeText({}));
+    writeFileSync(join(OUT, 'muted.json'), JSON.stringify({ out, badge }, null, 2));
+    expect(out.peak).toBeGreaterThan(0.1); // tab mute does not silence tab capture (F3 bench)
+    expect(out.tabMuted).toBe(true);
+    expect(out.alert).toBeUndefined();
+    expect(badge).not.toBe('SIL');
+    expect(received).toHaveLength(1);
+    expect(received[0].meta.capture_health.tab_muted).toBe(true);
+    const { ch, sr } = regionOf(received[0]);
+    expect(Math.abs(peakFrequency(ch[0], sr) - 440)).toBeLessThanOrEqual(1);
   } finally {
     await ctx.close();
   }

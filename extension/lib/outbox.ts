@@ -7,7 +7,7 @@ import type { CaptureMeta } from './meta';
 export type OutboxState = 'pending' | 'uploading' | 'done' | 'dead';
 
 export interface OutboxError {
-  code: string; // service error.code, 'network', 'audio_missing' or 'SILENT_CAPTURE' (alert only)
+  code: string; // service error.code (UPPER_SNAKE), 'NETWORK', 'AUDIO_MISSING', 'HTTP_<n>', or 'SILENT_CAPTURE' (alert only)
   message: string;
   status?: number;
 }
@@ -165,10 +165,10 @@ export function classifyResponse(
   status: number | 'network',
   body?: unknown,
 ): { state: 'done' | 'dead' | 'pending'; error?: OutboxError } {
-  if (status === 'network') return { state: 'pending', error: { code: 'network', message: String(body ?? 'fetch failed') } };
+  if (status === 'network') return { state: 'pending', error: { code: 'NETWORK', message: String(body ?? 'fetch failed') } };
   if (status >= 200 && status < 300) return { state: 'done' };
   const e = (body as { error?: { code?: string; message?: string; retryable?: boolean } } | undefined)?.error;
-  const error: OutboxError = { code: e?.code ?? `http_${status}`, message: e?.message ?? `HTTP ${status}`, status };
+  const error: OutboxError = { code: e?.code ?? `HTTP_${status}`, message: e?.message ?? `HTTP ${status}`, status };
   if (e?.retryable === false || (e?.retryable === undefined && NON_RETRYABLE.has(status))) return { state: 'dead', error };
   return { state: 'pending', error };
 }

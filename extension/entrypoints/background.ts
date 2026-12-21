@@ -2,8 +2,9 @@
 // - Arm: popup "Arm" button, or ⌥⇧S on an unarmed tab (arms and marks in).
 // - Marks: ⌥⇧S toggles in/out; the global ⌘⇧9 / Ctrl+Shift+9 toggles on the armed tab; "last-30".
 // - Upload: drains the IndexedDB outbox in order to POST /v1/captures; retries on a 1-min alarm.
-// - SILENT_CAPTURE (region peak 0 or tab muted): red badge + system notification here; uploaded with
-//   capture_health.peak / tab_muted so the service inserts it red and never analyses it.
+// - SILENT_CAPTURE (region peak exactly 0): red badge + system notification here; uploaded with
+//   capture_health.peak so the service inserts it red and never analyses it. tab_muted is only recorded:
+//   muting a tab does not silence tab capture (F3 bench).
 // All capture state lives in the offscreen document; this worker may be killed at any time.
 import { classifyResponse, claimNext, getAudio, listRecords, sweep, transition, type OutboxRecord } from '../lib/outbox';
 import { isTimelineMessage, type TimelineMessage } from '../lib/meta';
@@ -112,8 +113,7 @@ export default defineBackground(() => {
       const info = await toOffscreen({ type: 'start', streamId, tabId, muted: !!tab.mutedInfo?.muted, lastTrack });
       if (!info.ok) throw new Error(info.error);
       await setBadge('ON', '#555555');
-      await log('info', `armed via ${via}`, { tabId, ms: Date.now() - t0, sampleRate: info.sampleRate });
-      if (tab.mutedInfo?.muted) await warnMuted(tabId);
+      await log('info', `armed via ${via}`, { tabId, ms: Date.now() - t0, sampleRate: info.sampleRate, muted: !!tab.mutedInfo?.muted });
       return { ok: true, ...info, ms: Date.now() - t0 };
     } catch (e) {
       const error = String((e as Error)?.message ?? e);
@@ -126,15 +126,6 @@ export default defineBackground(() => {
     if (await hasOffscreen()) await toOffscreen({ type: 'stop' });
     await setBadge('');
     await log('info', 'disarmed', { reason });
-  }
-
-  async function warnMuted(tabId: number) {
-    await setBadge('MUTE', RED);
-    await notify(
-      `muted-${tabId}`,
-      'crate-capture: armed tab is MUTED',
-      'A muted tab records pure silence. Unmute it before you capture.',
-    );
   }
 
   async function afterOut(r: any) {
@@ -197,7 +188,7 @@ export default defineBackground(() => {
   async function upload(rec: OutboxRecord) {
     const wav = await getAudio(rec.capture_id);
     if (!wav) {
-      await transition(rec.capture_id, 'uploading', 'dead', { last_error: { code: 'audio_missing', message: 'audio not in IndexedDB' } });
+      await transition(rec.capture_id, 'uploading', 'dead', { last_error: { code: 'AUDIO_MISSING', message: 'audio not in IndexedDB' } });
       return;
     }
     const form = new FormData();
@@ -303,9 +294,8 @@ export default defineBackground(() => {
     if (!change.mutedInfo) return;
     const st = await status();
     if (!st.armed || st.tabId !== tabId) return;
+    // Recorded as capture_health.tab_muted (informational); it does not silence the capture.
     await toOffscreen({ type: 'muted', muted: change.mutedInfo.muted });
-    if (change.mutedInfo.muted) await warnMuted(tabId);
-    else await setBadge(st.inMark ? 'IN' : 'ON', st.inMark ? '#3DC300' : '#555555');
   });
 
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {

@@ -61,20 +61,22 @@ export interface CaptureMeta {
     dropped_quanta: number;
     buffer_filled_s: number;
     playback_rate: number | null;
-    /** max |sample| over the marked REGION; 0 => SILENT_CAPTURE */
+    /** max |sample| over the marked REGION; exactly 0 => SILENT_CAPTURE */
     peak: number;
-    /** the tab was muted at some point during the region => SILENT_CAPTURE */
+    /** the tab was muted at some point during the region (informational only) */
     tab_muted: boolean;
-    /** extension extras (not in capture-meta.v1 yet; readers ignore unknown fields) */
     clamped_start: boolean;
     buffer_start_frame: number;
   };
   samplette?: SampletteMeta;
 }
 
-/** SILENT_CAPTURE rule (S3, leader clarification): region peak 0, or the tab was muted. */
-export function isSilentCapture(h: Pick<CaptureMeta['capture_health'], 'peak' | 'tab_muted'>): boolean {
-  return h.peak === 0 || h.tab_muted;
+/**
+ * SILENT_CAPTURE rule (leader decision 1038614): region peak exactly 0. tab_muted is recorded but never
+ * decides it: muting a tab does not silence tab capture (F3 bench).
+ */
+export function isSilentCapture(h: Pick<CaptureMeta['capture_health'], 'peak'>): boolean {
+  return h.peak === 0;
 }
 
 export function isTimelineMessage(m: unknown): m is TimelineMessage {

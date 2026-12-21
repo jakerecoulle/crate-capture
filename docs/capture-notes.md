@@ -31,13 +31,11 @@ The offscreen document holds all capture state (armed tab, in mark, timeline). T
 
 ## SILENT_CAPTURE (R1)
 
-If the region peak is exactly 0, or the tab was muted at any point during the region:
+Decided by **peak only** (leader decision, main 1038614). If the marked region's peak is exactly 0:
 - the badge turns red `SIL`, a persistent system notification is shown, the popup shows the cause in red;
-- the capture is still uploaded with `capture_health.peak` / `tab_muted` set, so the service inserts it red and never analyses it.
+- the capture is still uploaded with `capture_health.peak = 0`, so the service inserts it red and never analyses it.
 
-A muted tab at arm time shows a red `MUTE` badge and a notification immediately.
-
-**Finding (F3, Chromium 161, headless and headed):** muting the tab with Chrome's tab mute does **not** silence the capture (peak 0.50 on a 0.5 sine), and the user still hears it through the offscreen playback. Only the browser-wide `--mute-audio` flag gives digital silence. So the "muted tab" rule raises a red on audio that is actually fine. Kept as specified; leader to decide whether `tab_muted` alone should stay red.
+`capture_health.tab_muted` is recorded but never sets the level. Measured in Chromium 161 (headless and headed): muting the tab does **not** silence tab capture (peak 0.50 on a 0.5 sine), and the user still hears it through the offscreen playback. Only the browser-wide `--mute-audio` flag (or a silent source) gives peak 0.
 
 ## Local network access (LNA) and CORS
 
@@ -61,8 +59,7 @@ No LNA prompt or `Access-Control-Request-Private-Network` header in Chromium 161
 ```bash
 cd extension && npm ci && npx playwright install chromium
 npm test                                  # vitest
-CONTRACTS_DIR=../contracts npm test       # + capture-meta schema (automatic once contracts/ is merged)
-npm run e2e                               # wxt build + Playwright (7 tests, ~26 s, plays tones quietly)
+npm run e2e                               # wxt build + Playwright (8 tests, ~37 s, plays tones quietly)
 MARK_SECONDS=200 npx playwright test -g lossless   # ring wrap (~4 min)
 node scripts/hotkey-probe.mjs 120         # manual: press ⌥⇧S in the window
 S3_NO_HOST=1 npx wxt build && node scripts/lna-probe.mjs .output-nohost/chrome-mv3

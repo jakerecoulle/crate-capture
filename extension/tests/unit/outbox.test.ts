@@ -92,14 +92,14 @@ describe('classifyResponse (spec §3.1)', () => {
   it.each([200, 202])('%i → done', (s) => expect(classifyResponse(s).state).toBe('done'));
   it.each([400, 409, 413, 415])('%i → dead', (s) => expect(classifyResponse(s).state).toBe('dead'));
   it.each([422, 503, 507, 500, 404])('%i → pending (retry)', (s) => expect(classifyResponse(s).state).toBe('pending'));
-  it('network error → pending', () => expect(classifyResponse('network', 'TypeError: Failed to fetch')).toMatchObject({ state: 'pending', error: { code: 'network' } }));
+  it('network error → pending', () => expect(classifyResponse('network', 'TypeError: Failed to fetch')).toMatchObject({ state: 'pending', error: { code: 'NETWORK' } }));
   it('the body retryable flag wins over the status', () => {
-    expect(classifyResponse(422, { error: { code: 'audio_mismatch', message: 'm', retryable: false } }).state).toBe('dead');
-    expect(classifyResponse(409, { error: { code: 'x', message: 'm', retryable: true } }).state).toBe('pending');
+    expect(classifyResponse(422, { error: { code: 'AUDIO_MISMATCH', message: 'm', retryable: false } }).state).toBe('dead');
+    expect(classifyResponse(409, { error: { code: 'X', message: 'm', retryable: true } }).state).toBe('pending');
   });
   it('keeps the service error code', () => {
-    expect(classifyResponse(409, { error: { code: 'id_conflict', message: 'sha differs', retryable: false } }).error).toEqual({
-      code: 'id_conflict',
+    expect(classifyResponse(409, { error: { code: 'ID_CONFLICT', message: 'sha differs', retryable: false } }).error).toEqual({
+      code: 'ID_CONFLICT',
       message: 'sha differs',
       status: 409,
     });
