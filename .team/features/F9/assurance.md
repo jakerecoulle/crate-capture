@@ -1,7 +1,7 @@
 # F9 assurance: uploader + badge + popup (PR #94, branch team/f9-uploader)
 
 Verdict: **SHIP WITH FOLLOW-UPS** (no blocker, no major; two minors, one coverage gap).
-Date 2026-12-21. Tested a throwaway merge of branch 5aaf00c + main 2779197 (clean, no conflicts; main untouched).
+Date 2026-12-21. Tested a throwaway merge of branch 5aaf00c (the branch tip moved to 19783a6 "R10 ALERT_FAILED, N3 lastAlert migration" while I was testing; that commit was NOT in my run, so rerun `it/` once on the final tip) + main 2779197 (clean, no conflicts; main untouched).
 Service under test: the real F6 (`python -m crate_capture.cli serve`) on a temp port with a temp HOME/library. Browser: Playwright Chromium (not branded Chrome), built extension (`wxt build`), real tab-audio capture (arm + mark in/out on a page playing a 440 Hz tone), not injected captures, except where noted.
 
 ## Existing suites on the merge
