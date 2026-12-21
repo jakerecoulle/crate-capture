@@ -50,4 +50,9 @@ Each fixture checks: `inserted`; exactly one new track; readback of the track na
 | 12 | Legacy `js` parity (`--engine js`): ALL PASS, or differences noted | deferred, v8 only in production | | | | |
 | 13 | Node for Max boots (F8) | N/A until F8 | | | | |
 | 14 | Events queued while Node is down are delivered (F8) | N/A until F8 | | | | |
-| 15 | Apply on a selected clip (F14) | N/A until F14 | | | | |
+| 15 | Apply on a selected clip (F14, L15-L16): see `device/tools/f14_fixture_set.md`; set: new, unsaved | not run | | | | |
+| 16 | Analyze a 4-min file within 60 s; drop; MIDI -> cannot analyze (F14, L17-L19) | not run | | | | |
+| 17 | Apply confirm on > 2 markers (F14, L20) | not run | | | | |
+| 18 | Needs review / Audit / Inbox / legend (F14, L21-L23, L28) | not run | | | | |
+| 19 | Node supervisor restart (F14, L24) | not run | | | | |
+| 20 | Guardrails + disk safety after F14 rows (L26-L27) | not run | | | | |

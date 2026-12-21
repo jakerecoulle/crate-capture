@@ -17,4 +17,5 @@ dist/
 build/
 service/models/cache/
 device/lom.js
+device/observe.js
 device/selftest-results.log
