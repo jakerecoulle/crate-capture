@@ -68,3 +68,30 @@ Not applied (key tuning stays an F5 change; `thresholds.toml` was restored).
 | C7 | Minor | A fresh 60-clip slice has key wrong-green 4/29 = 13.8% (CP95 upper 28.8%), BPM 0/23. Too small to say anything; consistent with the 6.7% pooled rate | fresh_report | none |
 
 Scratch (not committed): `/tmp/scratch/scratchpad/f11out` (fresh slice, attack corpora, scripts).
+
+## Re-check at 5139013 (base-branch comparison + golden-signoff label)
+
+Verdict: **SHIP WITH FOLLOW-UPS**. C1 and C4 are closed. C2 is closed for the gate itself; what is left is who may apply the label.
+
+Method: throwaway worktree, a base commit holding a real 28-label gold corpus (from the fresh GiantSteps slice) with its BASELINE.sha256 counts. Each attack was committed on top, then run three ways: PR with no label (`--base-ref B --require-unchanged`), PR with label (`--base-ref B`), and push to main (`--base-ref HEAD^`).
+
+| Attack | PR no label | PR with label | push |
+|---|---|---|---|
+| Drop all labels, rehash (honest counts) | exit 2 LABELS_DECREASED + BASELINE_CHANGED | exit 2 LABELS_DECREASED | exit 2 LABELS_DECREASED |
+| Drop all labels, rehash with the old counts forged into the file | exit 2 | exit 2 | exit 2 (counts are recomputed, never read from the PR) |
+| Drop 5 labels | exit 2 (28 -> 23) | exit 2 | exit 2 |
+| Forge baseline accuracy, re-hash everything | exit 2 BASELINE_CHANGED | exit 0 (a human signed off) | exit 0 (HEAD^ has same counts) |
+| Delete BASELINE.sha256 | exit 2 | exit 2 | exit 2 |
+| Control: unrelated change | exit 0 | exit 0 | exit 0 |
+
+ci_ok with crafted event payloads (corpus changed): no label fails; `golden-signoff` passes; `golden-signoff-not` and `Golden-Signoff` fail; `null` fails. `snapshot` is refused under `CRATE_CI`, `GITHUB_ACTIONS` and `CI`. `test_ci_ok.py` passes.
+The label check is enforced twice, in the golden job (`--require-unchanged`) and in ci-ok, so a path-filter miss alone cannot skip it. The label is read from the runner's own event file, not from anything the PR supplies.
+
+Remaining concerns:
+
+| # | Sev | Scenario | Owner |
+|---|---|---|---|
+| C8 | Minor | The label is not independent sign-off. There is no CODEOWNERS and branch protection requires 0 approvals, and PRs run their own copy of `ci.yml`, `golden.yml` and `ci_ok.py`. A PR can therefore remove the check, or whoever holds the owner token (agents included) can label their own PR. It stops accidents, not a deliberate bypass. Mitigate with CODEOWNERS on `.github/`, `scripts/ci/` and `service/golden/` plus a required review once there is a second reviewer | leader |
+| C9 | Minor | LABELS_DECREASED is fatal even with the label, so a legitimately removed bad label has no PR path. The fix is to re-baseline on main by hand | F11 dev (document in the golden README) |
+| C10 | Minor | The push check compares only with HEAD^, so a multi-commit direct push to main is checked on its last commit only. PR-based flow is unaffected | none |
+| C11 | Info | CI red on this PR is expected: main has no BASELINE.sha256, so it counts as BASELINE_CHANGED and needs the label | leader |
