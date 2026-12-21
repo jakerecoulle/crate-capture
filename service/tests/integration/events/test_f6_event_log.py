@@ -264,45 +264,79 @@ def test_e13_e14_first_start_offline_then_inboxed(c):
 
 
 def test_offline_survives_restart(home, clock):
+    inst = str(uuid.uuid4())
     with make_client(home, clock=clock) as c:
-        Device(c).poll()
+        Device(c, instance=inst).poll()
     clock.advance(30)
     with make_client(home, clock=clock) as c:
         cid = post_ok(c)[0]
         wait_state(c, cid, "delivering")
-        [ev] = Device(c).poll()["events"]
+        [ev] = Device(c, instance=inst).poll()["events"]
         assert ev["created_offline"] is False
 
 
 # --- lease -----------------------------------------------------------------------------------------------
 
 
-def test_e15_newer_inserter_takes_lease_older_gets_409(c, clock):
+def test_e15_sticky_lease_second_inserter_is_observer_and_409(c, clock):
     _captures(c, 1)
     a, b = Device(c), Device(c)
     [ev] = a.poll()["events"]
     clock.advance(1)
-    assert b.poll()["lease"] == "inserter"
-    assert a.poll()["lease"] == "observer"  # no ping-pong: the older stays observer
-    assert a.poll()["events"] == []
-    _err(a.ack(ev["seq"]), 409, "NOT_LEASE_HOLDER")
-    assert b.ack(ev["seq"]).status_code == 200
-    st = c.get("/v1/status").json()
-    assert st["inserter"]["instance"] == b.instance
+    rb = b.poll()
+    assert rb["lease"] == "observer" and rb["events"] == []  # the holder keeps it
+    assert a.poll()["lease"] == "inserter"
+    _err(b.ack(ev["seq"]), 409, "NOT_LEASE_HOLDER")
+    assert a.ack(ev["seq"]).status_code == 200
+    assert c.get("/v1/status").json()["inserter"]["instance"] == a.instance
 
 
 def test_e16_lease_expiry(c, clock):
     a, b = Device(c), Device(c)
     a.poll()
     clock.advance(1)
-    b.poll()
-    clock.advance(59)
-    assert a.poll()["lease"] == "observer"  # holder silent 59 s keeps it
-    clock.advance(1.5)  # holder silent 60.5 s
-    assert a.poll()["lease"] == "inserter"
-    assert c.get("/v1/status").json()["inserter"]["instance"] == a.instance
+    assert b.poll()["lease"] == "observer"
+    clock.advance(58.5)  # holder silent 59.5 s: keeps it
+    assert b.poll()["lease"] == "observer"
+    clock.advance(1)  # holder silent 60.5 s: lost
+    assert b.poll()["lease"] == "inserter"
+    assert a.poll()["lease"] == "observer"
+    assert c.get("/v1/status").json()["inserter"]["instance"] == b.instance
     clock.advance(61)
     assert c.get("/v1/status").json()["inserter"] is None
+
+
+def test_two_live_devices_race_20_captures_exactly_20_inserts(home):
+    """F8 bench 8b: two Live instances (two separate sets, no shared dedupe) polling as inserter at once."""
+    with make_client(home) as c:
+        ids = _captures(c, 20)
+        devs = [Device(c), Device(c)]
+        tracks: dict[str, list[str]] = {d.instance: [] for d in devs}  # each Live set's own tracks
+        stop = threading.Event()
+
+        def run(d):
+            while not stop.is_set():
+                b = d.poll(timeout=0.2)
+                for e in b["events"]:
+                    if e["type"] != "capture.insert":
+                        continue
+                    if b["lease"] != "inserter":
+                        raise AssertionError("an observer received an insert")
+                    tracks[d.instance].append(e["capture_id"])  # inserted into this set
+                    r = d.ack(e["seq"], "inserted")
+                    assert r.status_code == 200, r.text
+
+        ths = [threading.Thread(target=run, args=(d,)) for d in devs]
+        [t.start() for t in ths]
+        deadline = time.monotonic() + 20
+        while c.get("/v1/status").json()["counts"].get("inserted", 0) < 20 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        stop.set()
+        [t.join() for t in ths]
+        all_tracks = [x for v in tracks.values() for x in v]
+        assert len(all_tracks) == 20 and sorted(all_tracks) == sorted(ids)
+        assert sum(1 for v in tracks.values() if v) == 1  # one set got every insert
+        assert c.get("/v1/status").json()["counts"] == {"inserted": 20}
 
 
 def test_e17_flapping_never_loses_or_duplicates(c, clock):
@@ -311,7 +345,7 @@ def test_e17_flapping_never_loses_or_duplicates(c, clock):
     acked: dict[int, str] = {}
     for i in range(50):
         d = devs[i % 2]
-        clock.advance(61 if i % 5 == 0 else 1)
+        clock.advance(61 if i % 5 == 0 else 1)  # a holder silent > 60 s loses the lease
         b = d.poll()
         for e in b["events"]:
             if e["type"] == "capture.insert":

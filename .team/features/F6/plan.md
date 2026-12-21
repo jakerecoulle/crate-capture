@@ -36,7 +36,7 @@ Device: GET /events (lease) ──► ack ──► CAS delivering → inserted 
 
 - **Persist-before-ack**: the order above, ruling A2 (dir fsync). Any failure → tmp removed, no row, 500 `INTERNAL` (r=true) or the specific code. Retry after a crash between rename and commit: the final file exists with no row → it is replaced (a row-less file is never a conflict), test plan C03.
 - **Cursor** (ruling A4): covers every event type. On each ack, `cursor = (first unacked insert seq − 1)` if any, else the max seq. Inserter gets `seq > max(after, cursor)` but `after` is ignored for any unacked insert ≤ after (E08: never skipped). Non-insert events are passed over.
-- **Lease** (C13): the newest *live* instance (by first-seen time) holds it; a holder silent > 60 s loses it. No ping-pong between two live devices: the older one stays observer and gets 409 on ack.
+- **Lease** (sticky, cross-feature ruling): the holder keeps it until silent > 60 s; any other inserter poll is an observer and gets 409 on ack.
 - **Offline/stale**: `created_offline` = no inserter poll within 60 s before the append (last poll time persisted, survives restarts). `stale` computed at delivery; redelivered events are never stale.
 - **Ack** (A5): first ack wins; same status again → 200; different → 409 `ACK_CONFLICT`. Ack of an old event whose capture has moved on records the ack and leaves the state alone. `failed` → `insert_failed`, system red `INSERT_FAILED` (or `WARP_FAILED`), `needs_review` true, `last_error`, alert hook.
 - **Redeliver** (A7): from `inboxed`, `insert_failed`, `inserted`; if an unacked insert for the capture exists, return its seq (same event). `inserted` needs `force:true` (D3).

@@ -8,8 +8,9 @@ Cursor (ruling A4): ``cursors.seq`` = every event at or below it is done. It cov
 highest seq ever returned to the lease holder. An unacked insert is returned to the holder on every poll
 whatever ``after`` says (the hint can only skip ``review.changed``), so no insert is ever lost.
 
-Lease: the newest live instance (by first-seen time) polling as ``role=inserter`` holds it; a holder silent
-for more than ``lease_timeout_s`` loses it. Two live devices do not ping-pong: the older stays observer.
+Lease (sticky): the first instance polling as ``role=inserter`` holds it until it is silent for more than
+``lease_timeout_s``; any other inserter poll meanwhile gets ``observer`` (409 on ack).
+Latest-wins made two Live instances insert one capture twice (F8 bench 8b).
 """
 
 from __future__ import annotations
@@ -155,17 +156,9 @@ def touch(conn: sqlite3.Connection, cfg: Config, instance: str, role: str, now: 
         return "observer"
     c = _cursor_row(conn)
     holder, seen = c["lease_instance"], c["lease_seen_at"]
-    take = False
-    if holder == instance:
-        take = True
-    elif holder is None or seen is None or now - seen > cfg.lease_timeout_s:
-        take = True
-    else:
-        mine, theirs = (
-            conn.execute("SELECT first_seen_at FROM instances WHERE instance=?", (i,)).fetchone()
-            for i in (instance, holder)
-        )
-        take = theirs is None or mine[0] > theirs[0]
+    # Sticky (wave-2 cross-feature ruling): the holder keeps the lease until it is silent for longer than
+    # lease_timeout_s. Any other instance polling as inserter meanwhile is an observer.
+    take = holder == instance or holder is None or seen is None or now - seen > cfg.lease_timeout_s
     if take:
         if holder != instance:
             log.info("lease taken", extra={"instance": instance, "previous": holder})

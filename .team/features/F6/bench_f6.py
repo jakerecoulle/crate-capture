@@ -284,17 +284,17 @@ def bench_transcript():
     ra = svc.get("/v1/events", params={"role": "inserter", "instance": a, "timeout": 0})
     ev = step("device A polls", ra)["events"][0]
     rb = svc.get("/v1/events", params={"role": "inserter", "instance": b, "timeout": 0})
-    step("device B (newer) polls as inserter", rb)
-    step("device A acks -> 409", svc.post(f"/v1/events/{ev['seq']}/ack", json={"instance": a, "status": "inboxed"}))
-    step("device B acks the stale event inboxed",
-         svc.post(f"/v1/events/{ev['seq']}/ack", json={"instance": b, "status": "inboxed"}))
+    step("device B polls as inserter -> observer (sticky lease)", rb)
+    step("device B acks -> 409", svc.post(f"/v1/events/{ev['seq']}/ack", json={"instance": b, "status": "inboxed"}))
+    step("device A acks the stale event inboxed",
+         svc.post(f"/v1/events/{ev['seq']}/ack", json={"instance": a, "status": "inboxed"}))
     step("GET /v1/captures?state=inboxed", svc.get("/v1/captures", params={"state": "inboxed"}))
     r = step("Inbox -> Insert (redeliver force)",
              svc.post(f"/v1/captures/{meta['capture_id']}/redeliver", json={"force": True}))
-    ev2 = step("device B polls", svc.get("/v1/events", params={"role": "inserter", "instance": b,
+    ev2 = step("device A polls", svc.get("/v1/events", params={"role": "inserter", "instance": a,
                                                                 "after": ev["seq"], "timeout": 0}))["events"][0]
     assert ev2["seq"] == r["seq"]
-    step("device B acks inserted", svc.post(f"/v1/events/{ev2['seq']}/ack", json={"instance": b, "status": "inserted"}))
+    step("device A acks inserted", svc.post(f"/v1/events/{ev2['seq']}/ack", json={"instance": a, "status": "inserted"}))
     step("GET /v1/status (after)", svc.get("/v1/status"))
     svc.stop()
     for entry in log:  # keep the transcript readable

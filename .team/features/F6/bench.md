@@ -7,7 +7,7 @@ Every run uses a fresh tmp `HOME` (the real `~/Music` and `~/Library` are never 
 
 | Command (from `service/`) | Result |
 |---|---|
-| `CRATE_CI=1 uv run --frozen pytest -q tests/unit/api tests/integration/events` | **271 passed** (229 unit/api + 42 integration/events), 35 s |
+| `CRATE_CI=1 uv run --frozen pytest -q tests/unit/api tests/integration/events` | **272 passed** (229 unit/api + 43 integration/events), 35 s |
 | `CRATE_CI=1 make test` (whole service, `-m "not slow and not mac"`) | 963 passed, 22 deselected |
 | `make lint` | ruff check + format clean |
 
@@ -103,14 +103,14 @@ GET  /v1/status                      200 counts {}, needs_review {red 0, yellow 
 GET  /v1/ready                       200 ok, pipeline "stub", checks db/library/disk/models/worker
 POST /v1/captures (no device yet)    202 received
 A    GET /v1/events?role=inserter    200 lease inserter; seq 1 "?? BPM · ?? key !" red, created_offline true, stale true
-B    GET /v1/events?role=inserter    200 lease inserter (newer instance takes it)
-A    POST /v1/events/1/ack inboxed   409 NOT_LEASE_HOLDER
-B    POST /v1/events/1/ack inboxed   200
+B    GET /v1/events?role=inserter    200 lease observer, no events (sticky lease: A keeps it)
+B    POST /v1/events/1/ack inboxed   409 NOT_LEASE_HOLDER
+A    POST /v1/events/1/ack inboxed   200
 GET  /v1/captures?state=inboxed      200 [state inboxed, level red, needs_review true]
 POST /v1/captures/{id}/redeliver     202 {seq 2}  (force true)
-B    GET /v1/events                  200 seq 2, created_offline false, stale false, clip_len_s 4.0
-B    POST /v1/events/2/ack inserted  200
-GET  /v1/status                      200 counts {inserted 1}, needs_review {red 1}, inserter B,
+A    GET /v1/events                  200 seq 2, created_offline false, stale false, clip_len_s 4.0
+A    POST /v1/events/2/ack inserted  200
+GET  /v1/status                      200 counts {inserted 1}, needs_review {red 1}, inserter A,
                                          last_errors [ALERT_FAILED "red capture not notified: ?? BPM · ?? key !"]
 ```
 
@@ -148,7 +148,7 @@ GET  /v1/status                      200 counts {inserted 1}, needs_review {red 
 | D5 | Meta whose only schema error is `audio.format` → 415 (docs/contract.md) |
 | D6 | Allowed Origin = the extension only. Same-origin POSTs from `/label` (F17) will need F17 to add its origin |
 | D7 | On macOS, fsync = `F_FULLFSYNC` and SQLite `fullfsync=ON`: plain `fsync` stops at the drive cache, so a power cut could lose an acked capture. Cost ≈ 30 ms per upload |
-| D8 | Lease: the newest *live* instance (by first-seen) holds it, so two live devices do not ping-pong; a returning older instance stays observer until the newer one is silent 60 s. Poll timeout is capped at 30 s (< the 60 s lease) |
+| D8 | Lease is **sticky** (cross-feature ruling, after F8 bench 8b showed 21 tracks for 20 captures with latest-wins): the holder keeps it until silent > 60 s; any other inserter poll is an observer and gets 409 on ack. Test `test_two_live_devices_race_20_captures_exactly_20_inserts`: two devices polling concurrently, 20 captures → exactly 20 inserts, all in one set (5/5 runs). Poll timeout is capped at 30 s (< the 60 s lease). There is no release call: a closed device frees the lease after 60 s |
 | D9 | `ack` on a `review.changed` seq → 404 (`NOT_FOUND`: no insert with that seq) |
 | D10 | The `reviews` table is created by F6's migration so F17 needs none |
 
