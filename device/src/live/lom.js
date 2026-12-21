@@ -627,15 +627,17 @@ function ping() {
     log(line);
 }
 
-function devDir() {
+// `self` is the jsthis of a message handler (as in the S2 spike, which worked in Live).
+function devDir(self) {
     if (DEVICE_DIR) { return DEVICE_DIR; }
-    try { DEVICE_DIR = deviceDir(posixFromMax(SELF.patcher.filepath)); } catch (e) { DEVICE_DIR = null; }
+    var o = (self && self.patcher) ? self : SELF;
+    try { DEVICE_DIR = deviceDir(posixFromMax(o.patcher.filepath)); } catch (e) { DEVICE_DIR = null; }
     return DEVICE_DIR;
 }
 
 function loadready() {
     DEVICE_DIR = null;
-    log("device ready; dir " + devDir());
+    log("device ready; dir " + devDir(this));
     ping();
 }
 
@@ -643,7 +645,7 @@ function loadready() {
 var ST = null;
 
 function selftest() {
-    var dir = devDir();
+    var dir = devDir(this);
     var path = dir + "/fixtures/manifest.json";
     var m = null;
     try {
@@ -657,7 +659,7 @@ function selftest() {
 function selftest_with(json) {
     var m = null;
     try { m = JSON.parse(String(json)); } catch (e) { m = null; }
-    startSelftest(m, devDir(), "(inline)");
+    startSelftest(m, devDir(this), "(inline)");
 }
 
 function stLog(s) { log("SELFTEST " + s); }
