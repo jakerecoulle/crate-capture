@@ -2,7 +2,9 @@
 
 Integration test, 2026-12-21. Branch `team/f17-reviews` @ b59cb0b (PR #103), real service on port 47895 (tmp HOME, tmp library, stub pipeline, fake notifier runner so no sound or banner), Playwright Chromium headless. 17 seeded captures: 4 green-unlabelled, 3 audit green, 6 yellow, 2 red, 1 `analysis_failed`. Nothing touched Ableton folders or the user's Chrome.
 
-## Verdict: DO NOT SHIP until B1 is fixed
+## Verdict (re-test @ 22ab9a0): SHIP
+
+See Re-test at the end. B1 and M1 are fixed. The original verdict below is kept for history: DO NOT SHIP until B1 is fixed.
 
 F17 itself behaves correctly in every scenario. But the branch does not merge cleanly with current main (13 commits behind): `service/src/crate_capture/app.py` conflicts with F6b, which replaced the `@app.middleware("http")` guard with a pure-ASGI `_Guard`. Taking main's side silently drops the F17 Origin allow-list and Sec-Fetch-Site rules (`web.guard`). I resolved it in a scratch merge only (call `web.guard` from `_Guard`): ruff clean, **1727 passed**.
 
@@ -40,3 +42,25 @@ F17 itself behaves correctly in every scenario. But the branch does not merge cl
 
 ## Not done
 Human-timed labelling (T72, 10 clips under 5 minutes) is local-only with ears; the click count is 4-5 per clip.
+
+## Re-test @ 22ab9a0 (main merged, `web.guard` inside F6b `_Guard`)
+
+Full app, temp HOME, port 47895, fake notifier, headless Chromium, 17 seeded captures. Same drive as above.
+
+| Case | Result | Evidence |
+|---|---|---|
+| Label 10 clips on /label | PASS | actions `[5,4,4,4,4,4,4,4,4,4]`, 0 external requests, 0 dialogs |
+| Concurrent same-id reviews | PASS | 3 x 201 (same body), 5 x 409, one row |
+| Failed analysis | PASS | 409 BAD_STATE, no rows, not in gold |
+| Cross-origin evil.example / other local port / `Origin: null` | PASS | 403 / 403 / 403 |
+| text/plain POST | PASS | 415 |
+| Bad Host on reviews and /label | PASS | 421 |
+| Sec-Fetch-Site cross-site/same-site on queue, audio, events | PASS | 403 each |
+| Self-origin POST /v1/captures; preflight | PASS | 403; 403. Self-origin POST /v1/reviews 201 (1 row, as intended) |
+| Another local page: no-cors text/plain fetch, CORS fetch, text/plain form POST, queue read, iframe | PASS | 0 rows written, reads blocked, iframe blocked |
+| XSS title via `/label?capture_id=` | PASS | text only, 0 injected elements, no dialog; CSP and X-Frame-Options present |
+| F6b disconnect | PASS | Holder A parked a 120 s poll and kept the lease (10 s). After its socket closed, B took the lease after 35.5 s (TTL 30 s + 5 s renew), not 120 s. Server stayed responsive |
+| M1 export fallback | PASS | the clip shared by Audit green, Red 0, Red 1 and the failed re-capture now exports `gold/7e3acb13a952adbc, audit, 120, C major`; `failed analyses: 0` listed as lost |
+| Export rows | PASS | 10 gold rows, all matching answers, nothing for unanswered clips |
+
+Concerns: M2 (S1 stale-row carry-forward, N1-N5) stay as logged follow-ups. B1 and M1 closed. Human-timed labelling (T72) is still local-only.
