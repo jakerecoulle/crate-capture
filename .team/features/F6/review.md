@@ -124,3 +124,40 @@ Keep R1-5's visibility either way. This matters after F13 too: a broken osascrip
 | Leader | Done | `/health.library_root` is the absolute, resolved library path (F8, A13). No contract schema covers `/health`, so no contract change. |
 
 **For the leader:** register `BUFFER_UNREADABLE` as a red system reason in F5's `scoring/rules.py` REASONS and in `docs/confidence.md`. Meaning: "buffer.wav missing or unreadable; finalised red without analysis". Once that row lands, F6's test checks for it automatically.
+
+## Re-review (R2) at f3c0f22
+
+**Verdict: APPROVE.**
+
+### What I ran
+
+- `CRATE_CI=1 uv run --frozen pytest -q tests/unit/api tests/integration/events tests/unit/scoring`: **687 passed**, including the SIGKILL chaos tests.
+- The B1 probe again, in three modes. Each mode used captures A and B, with the worker parked, A's `buffer.wav` damaged, then the worker restarted.
+
+| A's buffer | A | B | Events (event.v1-valid) | needs_review |
+|---|---|---|---|---|
+| deleted | `delivering`, red `BUFFER_UNREADABLE` | `delivering`, red `ANALYZER_UNAVAILABLE` | 2 | red 2 |
+| corrupt RIFF header | same | same | 2 | red 2 |
+| truncated to half | same | same | 2 | red 2 |
+
+### Status of each finding
+
+- **B1: fixed.**
+  - `_finalize` no longer reads the audio: `clip_len_s` comes from the meta region, and a failed analysis-file write doesn't stop the commit.
+  - An unreadable buffer finalises at once.
+  - A DB error is recorded as `PIPELINE_ERROR`.
+  - `/ready` has a `queue` check that reports degraded when the queue has made no progress for longer than `stuck_after_s`.
+  - Covered by `test_review_fixes.py`.
+- **S1: fixed.** `ingest_reasons(meta)` is stored at ingest (migration 002 is additive), and the stub and F12 both read it.
+- **S2: fixed.** `place_buffer` fsyncs the parent of every folder it creates.
+- **S3: fixed.** `ALERT_FAILED` is coalesced into one row with `count` and `first_at`. These are extra fields; status.v1 doesn't forbid them.
+- **N1–N6: done.**
+  - N1: `payload_for` raises when there is no `clip_len_s`.
+  - N3: `Sec-Fetch-Site` cross-site or same-site on `/v1/events` gets 403.
+  - N4: a `flock` is taken before the sweep and the requeue.
+  - N5: DB work is moved off the event loop with `to_thread`.
+  - N6: `/ready` now has `warnings`.
+
+### Residual nit (no change needed now)
+
+When `buffer.wav` is missing and no `clip.wav` exists, the `BUFFER_UNREADABLE` event's `clip_path` points at a file that doesn't exist. The device's insert then fails, so the capture ends `insert_failed`. It stays red and counted, which is correct, but it costs one round-trip. F12 could send such captures straight to the Inbox.
