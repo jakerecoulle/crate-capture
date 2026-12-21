@@ -68,15 +68,25 @@ def _store(ctx: AppContext, body: dict[str, Any]) -> tuple[int, dict[str, Any], 
                 raise ApiError(409, "BAD_STATE", "an audit reviews a green result")
             rv.check_consistent(body, shown)
         cid = row["capture_id"] if row is not None else None
+        # S2/B3: a re-send is a duplicate only of the LATEST review of this capture (or path), with the same
+        # answer AND the same shown result. double -> correct -> double stores the third one (latest wins in
+        # export), and an answer given after a re-analysis is stored with the new _shown.
         if cid is not None:
-            same = conn.execute("SELECT review_id, body FROM reviews WHERE capture_id=?", (cid,)).fetchall()
+            last = conn.execute(
+                "SELECT review_id, body FROM reviews WHERE capture_id=?"
+                " ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (cid,),
+            ).fetchone()
         else:
-            same = conn.execute(
-                "SELECT review_id, body FROM reviews WHERE capture_id IS NULL AND path=?", (body["path"],)
-            ).fetchall()
-        for rid, raw in same:  # S2: the same answer re-sent with a new review_id is one review, one event
-            if rv.content_key(json.loads(raw)) == rv.content_key(body):
-                resp = {"review_id": rid, "duplicate": True}
+            last = conn.execute(
+                "SELECT review_id, body FROM reviews WHERE capture_id IS NULL AND path=?"
+                " ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (body["path"],),
+            ).fetchone()
+        if last is not None:
+            prev = json.loads(last[1])
+            if rv.content_key(prev) == rv.content_key(body) and prev.get("_shown") == shown:
+                resp = {"review_id": last[0], "duplicate": True}
                 return 201, ({**resp, "capture_id": cid} if cid else resp), None
         stored = {**body, "_shown": shown}
         alert = None

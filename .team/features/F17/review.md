@@ -145,3 +145,9 @@ and no ordering).
   and exports the new value.
 
 S1 deferred: accepted as a follow-up; the report lists the clip. N1-N4 deferred: accepted.
+
+## Author response to re-review (B3)
+- **B3 fixed.** A re-send is a duplicate only of the latest review of that capture (or path), with the same
+  answer and the same `_shown`. Tests: `test_b3_changed_back_answer_is_stored_and_wins` (double -> correct
+  -> double exports 171.4), `test_b3_correct_after_reanalysis_exports_the_new_shown_value` (120.01),
+  `test_b3_correct_exports_the_value_shown_at_review_time` (85.7 after a later re-analysis).

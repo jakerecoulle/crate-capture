@@ -18,7 +18,7 @@ from crate_capture.golden import snapshot as sn
 from crate_capture.golden.cli import main as golden_main
 from crate_capture.scoring.keys import TONICS, Key, parse_key
 
-from .helpers import PINNED, audit_id, post, repo_golden, review, seed
+from .helpers import PINNED, audit_id, make_result, post, repo_golden, review, seed
 
 KEYS = [f"{t} {m}" for t in TONICS for m in ("major", "minor")]
 
@@ -489,3 +489,43 @@ def test_repeats_one_gold_row_per_clip_dimension_value(client, app, out):
     assert rep.gold_rows == 1 and not rep.conflicts
     g = read_csv(out / "labels.csv")
     assert [(x["bpm_true"], x["key_true"]) for x in g] == [("171.4", "D minor")]
+
+
+def test_b3_changed_back_answer_is_stored_and_wins(client, app, out, clock_step):
+    """double -> correct -> double: the third answer is a new review and export gives 171.4, not 85.7."""
+    cid = seed(app, "octave")
+    first = post(client, review(cid, "double", "skip")).json()["review_id"]
+    clock_step()
+    post(client, review(cid, "correct", "skip"))
+    clock_step()
+    third = post(client, review(cid, "double", "skip")).json()
+    assert third["review_id"] != first and not third.get("duplicate")
+    export(app, out)
+    assert read_csv(out / "labels.csv")[0]["bpm_true"] == "171.4"
+
+
+def test_b3_correct_after_reanalysis_exports_the_new_shown_value(client, app, out, clock_step):
+    cid = seed(app, "octave")  # shown 85.7
+    post(client, review(cid, "correct", "skip"))
+    new = make_result("green", cid)  # re-analysis: shown 120.01
+    with app.state.ctx.store.tx() as conn:
+        conn.execute(
+            "UPDATE captures SET result=?, level=? WHERE capture_id=?", (json.dumps(new), "green", cid)
+        )
+    clock_step()
+    r = post(client, review(cid, "correct", "skip")).json()
+    assert not r.get("duplicate")
+    export(app, out)
+    assert read_csv(out / "labels.csv")[0]["bpm_true"] == "120.01"
+
+
+def test_b3_correct_exports_the_value_shown_at_review_time(client, app, out):
+    cid = seed(app, "octave")
+    post(client, review(cid, "correct", "skip"))
+    new = make_result("green", cid)
+    with app.state.ctx.store.tx() as conn:
+        conn.execute(
+            "UPDATE captures SET result=?, level=? WHERE capture_id=?", (json.dumps(new), "green", cid)
+        )
+    export(app, out)
+    assert read_csv(out / "labels.csv")[0]["bpm_true"] == "85.7"
