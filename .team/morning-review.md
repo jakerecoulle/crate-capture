@@ -19,6 +19,7 @@ Change anything here and I'll adjust. Newest first.
 | 11 | Key 🟢 bar: real-song test shows **6.7% of green keys wrong** (limit 5%). Proposal: raise the bar so ~2–3% are wrong; more keys become 🟡. I'll apply it once the calibration tool is reviewed | R1 | Low, one number |
 | 12 | ⚠️ **My mistake:** main's GitHub tests were red from the F4 merge until now (one test skipped itself on GitHub's machines, and CI counts any skip as a failure). Local tests always passed. Fixed (4d16c85); main is green. From now on I merge only after I've checked the PR's GitHub run is green | Honest log | Low, nothing was wrong in the code |
 | 13 | Key 🟢 bar test on real songs (held-out half): wrong 🟢 keys fall **6.7% → 1.8%**, but songs with a 🟢 key fall **64% → 46%** (more 🟡). I'll apply it after F11 merges; you can loosen it later once your 100 labelled songs exist | R1 first | Medium: more 🟡 keys |
+| 14 | The "golden-signoff" GitHub label is how a change to your labelled songs gets approved. Right now only you and I can add it, so it isn't a fully independent check (no second reviewer on a free private repo). I added it once, to introduce the first baseline | Honest limit | Low |
 
 ## Small decisions
 - Contract: the device now receives the clip length (`clip_len_s`) so it can check the last warp marker.
