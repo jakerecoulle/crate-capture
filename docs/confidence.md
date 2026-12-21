@@ -71,7 +71,7 @@ value = Samplette. Else if Samplette equals the edma key (M4): value = Samplette
 |---|---|
 | active ≥ 30 s | `AUDIO_SHORT` |
 | S-KEY `same` as edma | `EST_RELATIVE`, `EST_PARALLEL`, `EST_FIFTH`, `KEY_META_RESOLVED`, `MODEL_FALLBACK` |
-| margin known and ≥ 0.08 | `LOW_MARGIN` |
+| margin known and ≥ `margin_min` (0.5, interim) | `LOW_MARGIN` |
 | vote known and ≥ 0.6 | `LOW_VOTE`, `KEY_SINGLE_WINDOW` |
 | no Samplette key, or `same` as `A` | `META_RELATIVE`, `KEY_META_RESOLVED`, `META_DISAGREE` |
 
@@ -136,6 +136,11 @@ captures only.
 Only `c_es_min`, `drift_max` and `margin_min` are tuned while there are fewer than 150 gold labels; every other
 constant is a fixed rule.
 
+**Interim key threshold (2026-12-22, thresholds `2026-12-22a`).** `[key] margin_min = 0.5` (was 0.08), `vote_min`
+stays 0.6, from F11's calibration on GiantSteps Key (`docs/calibration-report.md`, key): held-out half 1.8 %
+wrong-green, 46 % green. EDM-only secondary data, so the value is **interim until about 100 user labels exist**;
+then it is re-tuned on gold labels. Rule semantics are unchanged: green still needs every check.
+
 ## Reason registry
 
 | Code | Dimension | Severity | Meaning |
@@ -162,7 +167,7 @@ constant is a fixed rule.
 | `EST_PARALLEL` | key | yellow | S-KEY and edma give parallel keys (same tonic, other mode) |
 | `EST_FIFTH` | key | yellow | S-KEY and edma are a fifth apart |
 | `KEY_META_RESOLVED` | key | yellow | Key estimators disagree; metadata equals one of them and sets the value (M4) |
-| `LOW_MARGIN` | key | yellow | S-KEY top-2 margin under 0.08 (or unknown) |
+| `LOW_MARGIN` | key | yellow | S-KEY top-2 margin under margin_min (0.5, interim) or unknown |
 | `VERY_LOW_MARGIN` | key | red | S-KEY top-2 margin under 0.03 |
 | `LOW_VOTE` | key | yellow | Under 60 % of S-KEY windows vote for the top key |
 | `KEY_SINGLE_WINDOW` | key | yellow | Clip too short for more than one S-KEY window: no vote |

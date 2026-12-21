@@ -110,7 +110,7 @@ REASONS: dict[str, Reason] = dict(
             "yellow",
             "Key estimators disagree; metadata equals one of them and sets the value (M4)",
         ),
-        _r("LOW_MARGIN", "key", "yellow", "S-KEY top-2 margin under 0.08 (or unknown)"),
+        _r("LOW_MARGIN", "key", "yellow", "S-KEY top-2 margin under margin_min (0.5, interim) or unknown"),
         _r("VERY_LOW_MARGIN", "key", "red", "S-KEY top-2 margin under 0.03"),
         _r("LOW_VOTE", "key", "yellow", "Under 60 % of S-KEY windows vote for the top key"),
         _r("KEY_SINGLE_WINDOW", "key", "yellow", "Clip too short for more than one S-KEY window: no vote"),
