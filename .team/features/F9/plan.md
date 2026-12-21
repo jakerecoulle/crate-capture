@@ -48,9 +48,10 @@ every outcome → uploadHealth (F3 reducer, red SERVICE_UNREACHABLE after 3) →
 - **D7 status mapping (G6).** F3 `classifyResponse` stays: 400/409/413/415/422 and any body with `retryable:false` (incl. F6's 403 `FORBIDDEN_ORIGIN`, 421 `MISDIRECTED`) are dead; 5xx/429/network retry. Dead 403/421 get a message naming the likely cause (extension id / service URL).
 - **D8 settings (U54).** Service URL must be `http://127.0.0.1:<port>` (the manifest's host permission covers only 127.0.0.1, so `localhost` would fail as CORS); anything else is refused in settings. Mark offset: integer -500..500 ms.
 - **D9 calibrating (G9).** Source: `GET /v1/health.calibrating`, polled with `/status`. Unknown (service down) shows "calibration state unknown", never "calibrated".
-- **D10 e2e file.** Ownership lists `tests/unit/uploader/**` only; the brief asks for e2e. I add a new file `tests/e2e/uploader.spec.ts` (no F3 file touched).
+- **D10 e2e files.** Ownership lists `tests/unit/uploader/**` only; the brief asks for e2e. New files only: `tests/e2e/uploader.spec.ts` (CI), `uploader.bench.spec.ts` (BENCH=1) and `uploader.f6.spec.ts` (real F6, env-gated). No F3 file touched.
 - **D11 fetch timeouts.** Upload 4 min (below Chrome's 5-min event limit), status/health 5 s.
 - **D12 review list (G14).** Popup lists up to 20 `needs_review` captures (level, name, reasons) from `GET /v1/captures?needs_review=true&limit=20`. Clicking opens `/label`. Unreachable → "service unreachable", never "nothing to review".
+- **D14 F3 alert bug fixed.** F3 cleared every `lastAlert` on re-arm and on a good capture, which silently hid an active `SERVICE_UNREACHABLE` (and `uploadHealth.alerted` then blocked a new one). Now only a good answer from the service clears it (test-plan R02).
 - **D13 persist().** Popup requests `persist()` once per open; `estimate()` on refresh (F3 follow-up). Popup refreshes every 1 s from SW storage only; the service is hit by the SW poll, never per tick.
 
 ## Tests
