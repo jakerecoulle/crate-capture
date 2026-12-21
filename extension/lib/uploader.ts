@@ -21,17 +21,26 @@ export interface UploaderDeps {
   kv: KV;
   base(): Promise<string>;
   post?: (base: string, meta: unknown, wav: ArrayBuffer) => Promise<PostResult>;
-  raiseAlert(code: string, message: string): Promise<void>;
-  /** Remove lastAlert if (and only if) it carries this code. */
-  clearAlert(code: string): Promise<void>;
-  /** After every upload outcome (lastCapture mirror, badge, status refresh on done). */
+  /** Hold an alert condition (lib/alerts) from this source; notifies only when it becomes active. */
+  raise(code: string, message: string, source: 'upload' | 'outbox'): Promise<void>;
+  /** Drop this source's hold on a condition (real recovery). */
+  resolve(code: string, source: 'upload' | 'outbox'): Promise<void>;
+  /** Notification only, for a dead letter: the badge shows it as N! (review S5), not as an alert condition. */
+  notify(code: string, message: string): Promise<void>;
+  /** After every upload outcome (lastCapture mirror, badge). */
   changed(rec: OutboxRecord, outcome: Outcome): Promise<void>;
+  /** After a drain run that delivered at least one capture (B1: refresh /status once, not per capture). */
+  drained?(delivered: number): Promise<void>;
   log(level: 'info' | 'warn' | 'error', msg: string, data?: unknown): Promise<void>;
   now?: () => number;
 }
 
 export const DEAD_ACKED = 'deadAcked';
+export const OUTBOX_FAILED = 'OUTBOX_FAILED';
+/** Consecutive drain runs that threw before OUTBOX_FAILED is raised (review S1). */
+export const DRAIN_FAILURES_ALERT = 3;
 export const UPLOAD_HEALTH = 'uploadHealth';
+const DRAIN_FAILURES = 'drainFailures';
 
 export interface OutboxSummary {
   pending: number; // pending + uploading
@@ -61,7 +70,7 @@ export function explain(e: OutboxError | undefined): string {
     case 'FORBIDDEN_ORIGIN':
       return `${e.message}. The service does not accept this extension id: check extension_id in the service config.`;
     case 'MISDIRECTED':
-      return `${e.message}. Check the service URL in the popup settings (use 127.0.0.1 or localhost).`;
+      return `${e.message}. Check the service URL in the popup settings (it must be http://127.0.0.1:<port>).`;
     case 'ID_CONFLICT':
       return `${e.message}. The capture id was already used with different audio.`;
     case 'AUDIO_MISSING':
@@ -87,18 +96,21 @@ export function createUploader(d: UploaderDeps) {
     return (await d.kv.get<string[]>(DEAD_ACKED)) ?? [];
   }
 
-  async function trackHealth(outcome: Outcome) {
+  async function trackHealth(outcome: Outcome, error?: OutboxError) {
     const cur = (await d.kv.get<UploadHealth>(UPLOAD_HEALTH)) ?? HEALTHY;
-    const { health, action } = nextUploadHealth(cur, outcome);
+    const { health } = nextUploadHealth(cur, outcome);
     await d.kv.set(UPLOAD_HEALTH, health);
-    if (action === 'alert') {
-      await d.raiseAlert(
+    if (outcome === 'pending' && health.failures >= UNREACHABLE_AFTER) {
+      // Re-asserted on every failure past the threshold: a dismiss or an overwrite can never hide it (review B1).
+      const last = error ? ` Last error: ${error.code}${error.status ? ` (HTTP ${error.status})` : ''}.` : '';
+      await d.raise(
         SERVICE_UNREACHABLE,
-        `The crate-capture service did not accept uploads ${UNREACHABLE_AFTER} times in a row. Captures are kept and retried every minute. Is the service running?`,
+        `The crate-capture service did not accept uploads ${health.failures} times in a row.${last} Captures are kept and retried every minute. Is the service running and healthy?`,
+        'upload',
       );
-    } else if (action === 'clear') {
-      await d.clearAlert(SERVICE_UNREACHABLE);
-      await d.log('info', 'service reachable again');
+    } else if (outcome !== 'pending') {
+      // The service answered (2xx or a final 4xx): the upload side has recovered.
+      await d.resolve(SERVICE_UNREACHABLE, 'upload');
     }
   }
 
@@ -120,14 +132,14 @@ export function createUploader(d: UploaderDeps) {
       error: outcome.error,
     });
     if (outcome.state === 'dead') {
-      // Final (incl. 422): red alert + notification; the popup lists it with Download WAV and Retry.
-      await d.raiseAlert(
+      // Final (incl. 422): notification; the badge shows N! and the popup lists it with Download WAV and Retry.
+      await d.notify(
         outcome.error?.code ?? 'UPLOAD_REJECTED',
         `Capture rejected by the service: ${explain(outcome.error)} The WAV stays available (popup: Download WAV / Retry).`,
       );
     }
     // A missing WAV says nothing about the service.
-    if (wav) await trackHealth(outcome.state);
+    if (wav) await trackHealth(outcome.state, outcome.error);
     await d.changed(next ?? { ...rec, state: outcome.state, last_error: outcome.error }, outcome.state);
     return outcome.state;
   }
@@ -140,14 +152,18 @@ export function createUploader(d: UploaderDeps) {
     }
   }
 
-  async function runOnce() {
+  async function runOnce(): Promise<number> {
     await recoverOrphans();
     await sweep(now());
+    let delivered = 0;
     for (;;) {
       const rec = await claimNext(now());
       if (!rec) break;
-      if ((await upload(rec)) === 'pending') break;
+      const o = await upload(rec);
+      if (o === 'done') delivered++;
+      if (o === 'pending') break;
     }
+    return delivered;
   }
 
   /** Upload every pending record, oldest first. Concurrent calls share one run (plus one rerun). */
@@ -157,16 +173,27 @@ export function createUploader(d: UploaderDeps) {
       return draining;
     }
     draining = (async () => {
+      let delivered = 0;
       try {
         do {
           again = false;
-          await runOnce();
+          delivered += await runOnce();
         } while (again);
+        await d.kv.set(DRAIN_FAILURES, 0);
+        await d.resolve(OUTBOX_FAILED, 'outbox');
       } catch (e) {
-        await d.log('error', 'drain failed', { error: String((e as Error)?.message ?? e) });
+        // Review S1: an IndexedDB error on every run must not stay a log line.
+        const error = String((e as Error)?.message ?? e);
+        const n = ((await d.kv.get<number>(DRAIN_FAILURES)) ?? 0) + 1;
+        await d.kv.set(DRAIN_FAILURES, n);
+        await d.log('error', 'drain failed', { error, consecutive: n });
+        if (n >= DRAIN_FAILURES_ALERT) {
+          await d.raise(OUTBOX_FAILED, `The outbox could not be read or updated ${n} times in a row (${error}). Captures are kept but not sent.`, 'outbox');
+        }
       } finally {
         draining = undefined;
       }
+      if (delivered && d.drained) await d.drained(delivered);
     })();
     return draining;
   }

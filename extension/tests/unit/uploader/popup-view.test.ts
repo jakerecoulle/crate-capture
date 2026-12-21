@@ -1,6 +1,6 @@
 // F9 popup view: dead letters with Download WAV + Retry, escaping (P12), calibrating (P20/P21), unknown != empty (P24).
 import { describe, expect, it } from 'vitest';
-import { alertHtml, esc, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from '../../../entrypoints/popup/view';
+import { alertsHtml, esc, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from '../../../entrypoints/popup/view';
 import type { OutboxSummary } from '../../../lib/uploader';
 
 const XSS = '<img src=x onerror=alert(1)>';
@@ -52,33 +52,47 @@ describe('F9-P12 escaping', () => {
   it('no raw service or storage text reaches innerHTML', () => {
     const outs = [
       outboxHtml(sum({ dead: 1, deadList: [dl(`"><b ${XSS}`, XSS)] })),
-      alertHtml({ code: XSS, message: XSS }),
+      alertsHtml([{ code: XSS, message: XSS }]),
       lastCaptureHtml({ capture_id: 'a', state: 'dead', seconds: 1, peak: 0.5, at: 1, error: { code: XSS, message: XSS }, alert: { code: XSS, message: XSS } }),
       reviewsHtml({ ok: true, items: [{ capture_id: XSS, name: XSS, level: XSS, reasons: [XSS] }] }, 'http://127.0.0.1:47823'),
       reviewsHtml({ ok: false, error: XSS }, ''),
-      serviceHtml({ ok: false, at: 1, error: XSS }),
+      serviceHtml({ ok: false, reachable: false, failures: 1, at: 1, error: XSS }),
     ];
     for (const h of outs) expect(h).not.toMatch(/<img/);
     expect(esc(`'"<>&`)).toBe('&#39;&quot;&lt;&gt;&amp;');
   });
 });
 
+describe('alerts (review B1)', () => {
+  it('lists every active condition; a dismissed one says it stays red', () => {
+    const h = alertsHtml([
+      { code: 'SERVICE_UNREACHABLE', message: 'down', dismissed: true },
+      { code: 'CAPTURE_STREAM_ENDED', message: 'ended' },
+    ]);
+    expect(h).toContain('SERVICE_UNREACHABLE');
+    expect(h).toMatch(/stays red until it is fixed/);
+    expect(h).toContain('data-act="dismissAlert" data-code="CAPTURE_STREAM_ENDED"');
+    expect(h).not.toContain('data-code="SERVICE_UNREACHABLE"');
+    expect(alertsHtml([])).toBe('');
+  });
+});
+
 describe('service line', () => {
   it('F9-P20 calibrating shown prominently', () =>
-    expect(serviceHtml({ ok: true, at: 1, needs_review: { red: 0, yellow: 0 }, calibrating: true })).toMatch(/calibrating: green is not yet verified/));
+    expect(serviceHtml({ ok: true, reachable: true, failures: 0, at: 1, needs_review: { red: 0, yellow: 0 }, calibrating: true })).toMatch(/calibrating: green is not yet verified/));
   it('F9-P21 unknown calibration is "unknown", never "calibrated"', () => {
-    const h = serviceHtml({ ok: false, at: 1, error: 'down' });
+    const h = serviceHtml({ ok: false, reachable: false, failures: 1, at: 1, error: 'down' });
     expect(h).toMatch(/Calibration state unknown/);
     expect(h).not.toMatch(/Calibrated\./);
   });
   it('F9-P24/R05 service down: "not answering", review count unknown, last known shown as such', () => {
-    const h = serviceHtml({ ok: false, at: 1, failingSince: 1, error: 'Failed to fetch', needs_review: { red: 2, yellow: 1 } });
+    const h = serviceHtml({ ok: false, reachable: false, failures: 2, at: 1, failingSince: 1, error: 'Failed to fetch', needs_review: { red: 2, yellow: 1 } });
     expect(h).toMatch(/not answering/);
     expect(h).toMatch(/Review count unknown; last known 2 red, 1 yellow/);
     expect(h).not.toMatch(/Nothing to review/);
   });
   it('counts and the stub warning (F9-I05)', () => {
-    const h = serviceHtml({ ok: true, at: 1, needs_review: { red: 1, yellow: 2 }, calibrating: false, warnings: ['STUB_PIPELINE'] });
+    const h = serviceHtml({ ok: true, reachable: true, failures: 0, at: 1, needs_review: { red: 1, yellow: 2 }, calibrating: false, warnings: ['STUB_PIPELINE'] });
     expect(h).toMatch(/1 red/);
     expect(h).toMatch(/2 yellow/);
     expect(h).toMatch(/stub pipeline/);

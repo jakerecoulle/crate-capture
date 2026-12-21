@@ -103,3 +103,22 @@ B1 slipped through because of this gap. Add an e2e test or a wiring unit test wi
 ## Verdict
 
 **CHANGES REQUESTED** (fix B1, B2 and B3; S1 and S2 are strongly recommended because they are R1 alert paths).
+
+## Author response (R1 → R2)
+
+| Item | Status | What changed |
+|---|---|---|
+| **B1** single `lastAlert` slot | **fixed** (leader ruling) | New `lib/alerts.ts`: a set of active conditions keyed by code, each held by sources (`poll`, `upload`, `capture`, `outbox`). SERVICE_UNREACHABLE clears only on real recovery: `/health` answering clears `poll`, an upload answer (2xx or final 4xx) clears `upload`. A re-arm, a good capture or a tab ending resolve only `capture` conditions. Dismiss hides the notification and keeps the red badge. Both paths re-assert the condition on every failure past the threshold, so it can't be lost. `lastAlert` remains as a mirror of the newest active condition (popup + F3 tests). |
+| **B2** failed/slow poll drops the count | **fixed** (leader ruling) | `pollService` checks `/health` first: that decides reachability and counts consecutive failures. It then reads `/status` for the counts. A failed or slow poll keeps the last known counts and calibrating value. The badge shows the last known count (the title says "last known"). If no count was ever known and the service isn't answering, the badge shows a grey `?`, never ON/OFF. After 3 unreachable polls, SERVICE_UNREACHABLE takes over. The time-based `pollAlertAction` is removed. The E05 assertion now expects `4` → `4` → `ERR`. |
+| **B3** no wiring tests | **fixed** | 4 e2e tests on the real worker (`uploader.spec.ts` B3-1..4): outage → stream ended → re-arm, still red; dismiss during the outage, still red, one notification; `/status` slower than the timeout with a red count, still red; upload and poll both failing, then recovery: one notification, cleared exactly once. Also new unit tests for `lib/alerts.ts`. |
+| S1 drain failure only logged | **fixed** | 3 consecutive failed drain runs raise `OUTBOX_FAILED` (source `outbox`). A good run resolves it. Unit-tested. |
+| S2 two notifications per outage | **fixed** | A condition notifies once, when it becomes active (`notify SERVICE_UNREACHABLE` is logged once in B3-4). |
+| S3 poison 5xx blocks the queue | **partly fixed; rest logged** | The alert text now includes the last error code and HTTP status, and no longer assumes the service is down. Deferred: moving a record to dead after N attempts, skipping a poisoned head, and backoff while `/status` is OK. Each one either breaks the "exactly once, in order" acceptance or risks an R9 loss, so the leader or user should decide. The user is told within about 3 min (red, with the code). |
+| S4 ERR title omits counts | **fixed** | The title always lists dead letters, review counts (marked "last known" when stale), pending count and arm state. |
+| S5 two dismissals per dead letter | **fixed** | A dead letter sends a notification and shows as `N!`. It no longer creates an alert condition, so "Dismiss from badge" is the only action. |
+| Nit MISDIRECTED hint | fixed | It now says `http://127.0.0.1:<port>`. |
+| Nit poll per capture | fixed | `/status` is refreshed once per drain that delivered something (`drained` hook). |
+| Nit early return without render | fixed | It renders on the early return. |
+| Nit "has not answered" for invalid status | fixed | Reachability comes from `/health`. The popup says "answered with an invalid status" when `/health` answers but `/status` is invalid. |
+
+Runs: vitest 336 passed (2 skipped); tsc clean; Playwright CI set 23 passed, 4 skipped (env-gated bench/F6 specs); `uploader.spec.ts` ×2 repeat 20/20.

@@ -2,7 +2,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DB_NAME, _resetOutboxConnection, getRecord, listRecords, putCapture, sweep, transition, type OutboxRecord } from '../../../lib/outbox';
-import { createUploader, DEAD_ACKED, type KV, type UploaderDeps } from '../../../lib/uploader';
+import { createUploader, DEAD_ACKED, OUTBOX_FAILED, type KV, type UploaderDeps } from '../../../lib/uploader';
 import type { PostResult } from '../../../lib/api';
 import type { CaptureMeta } from '../../../lib/meta';
 import { SERVICE_UNREACHABLE } from '../../../lib/upload-health';
@@ -41,20 +41,24 @@ class FakeService {
 function harness(svc = new FakeService(), clock = { t: 1_000_000 }) {
   const store = new Map<string, unknown>();
   const kv: KV = { get: async (k) => store.get(k) as any, set: async (k, v) => void store.set(k, v) };
-  const alerts: { code: string; message: string }[] = [];
+  const alerts: { code: string; message: string; source: string }[] = []; // raise() calls
+  const notes: { code: string; message: string }[] = []; // dead-letter notifications
   const cleared: string[] = [];
+  const drained: number[] = [];
   const changes: [string, string][] = [];
   const deps: UploaderDeps = {
     kv,
     base: async () => 'http://127.0.0.1:47823',
     post: (b, m, w) => svc.post(b, m, w),
-    raiseAlert: async (code, message) => void alerts.push({ code, message }),
-    clearAlert: async (code) => void cleared.push(code),
+    raise: async (code, message, source) => void alerts.push({ code, message, source }),
+    resolve: async (code, source) => void cleared.push(`${code}/${source}`),
+    notify: async (code, message) => void notes.push({ code, message }),
     changed: async (r, o) => void changes.push([r.capture_id, o]),
+    drained: async (n) => void drained.push(n),
     log: async () => {},
     now: () => clock.t,
   };
-  return { up: createUploader(deps), svc, store, alerts, cleared, changes, clock };
+  return { up: createUploader(deps), svc, store, alerts, notes, cleared, changes, drained, clock, deps };
 }
 
 const states = async () => Object.fromEntries((await listRecords()).map((r) => [r.capture_id, r.state]));
@@ -78,14 +82,17 @@ describe('order and exactly-once', () => {
     }
     expect(await states()).toEqual({ c0: 'pending', c1: 'pending', c2: 'pending', c3: 'pending', c4: 'pending' });
     expect(new Set(h.svc.posts)).toEqual(new Set(['c0'])); // the head blocks; later ones are never sent out of order
-    expect(h.alerts.filter((a) => a.code === SERVICE_UNREACHABLE)).toHaveLength(1);
+    // re-asserted on every failure past the threshold (8 of 10 drains); the alert layer notifies once
+    expect(h.alerts.filter((a) => a.code === SERVICE_UNREACHABLE && a.source === 'upload')).toHaveLength(8);
+    expect(h.alerts[0].message).toMatch(/Last error: NETWORK/);
     h.svc.up = true;
     h.svc.posts.length = 0;
     await h.up.drain();
     expect(h.svc.posts).toEqual(['c0', 'c1', 'c2', 'c3', 'c4']);
     expect([...h.svc.stored.keys()]).toEqual(['c0', 'c1', 'c2', 'c3', 'c4']);
     expect(Object.values(await states()).every((s) => s === 'done')).toBe(true);
-    expect(h.cleared).toContain(SERVICE_UNREACHABLE);
+    expect(h.cleared).toContain(`${SERVICE_UNREACHABLE}/upload`);
+    expect(h.drained).toEqual([5]); // one /status refresh per drain, not per capture
   });
 
   it('F9-U12: a retryable failure (503) stops the drain; the next record waits', async () => {
@@ -200,6 +207,26 @@ describe('restart and killed worker', () => {
   });
 });
 
+describe('drain failures (review S1)', () => {
+  it('3 consecutive failed drain runs raise OUTBOX_FAILED; a good run resolves it', async () => {
+    const h = harness();
+    await putCapture(rec('a', 1), wav(1));
+    let broken = true;
+    const realBase = h.deps.base;
+    h.deps.base = async () => {
+      if (broken) throw new Error('IDB exploded');
+      return realBase();
+    };
+    for (let i = 0; i < 3; i++) await h.up.drain();
+    expect(h.alerts.map((a) => [a.code, a.source])).toEqual([[OUTBOX_FAILED, 'outbox']]);
+    expect(h.alerts[0].message).toMatch(/3 times/);
+    broken = false;
+    await h.up.drain();
+    expect(h.cleared).toContain(`${OUTBOX_FAILED}/outbox`);
+    expect((await getRecord('a'))!.state).toBe('done');
+  });
+});
+
 describe('dead letters', () => {
   for (const [status, code] of [
     [400, 'INVALID_META'],
@@ -218,9 +245,12 @@ describe('dead letters', () => {
       const r = (await getRecord('a'))!;
       expect(r.state).toBe('dead');
       expect(r.last_error).toMatchObject({ code, status });
-      expect(h.alerts).toHaveLength(1);
-      expect(h.alerts[0].code).toBe(code);
-      expect(h.alerts[0].message).toMatch(/Download WAV/);
+      // review S5: a dead letter notifies and shows as N!; it is not an alert condition
+      expect(h.alerts).toEqual([]);
+      expect(h.notes).toHaveLength(1);
+      expect(h.notes[0].code).toBe(code);
+      expect(h.notes[0].message).toMatch(/Download WAV/);
+      expect(h.cleared).toContain(`${SERVICE_UNREACHABLE}/upload`); // the service answered
       // a dead letter is the service answering: it never counts toward SERVICE_UNREACHABLE
       expect(h.store.get('uploadHealth')).toEqual({ failures: 0, alerted: false });
     });
@@ -259,7 +289,7 @@ describe('dead letters', () => {
     await h.up.drain();
     expect(h.svc.posts).toEqual([]);
     expect((await getRecord('a'))!.last_error?.code).toBe('AUDIO_MISSING');
-    expect(h.alerts[0].code).toBe('AUDIO_MISSING');
+    expect(h.notes[0].code).toBe('AUDIO_MISSING');
     const s = await h.up.summary();
     expect(s.deadList[0].audioLost).toBe(true);
   });
@@ -288,7 +318,7 @@ describe('dead letters', () => {
     const r = await h.up.retry('a');
     expect(r.ok).toBe(false);
     expect(h.svc.posts).toEqual(['a', 'a']);
-    expect(h.alerts).toHaveLength(2);
+    expect(h.notes).toHaveLength(2);
   });
 
   it('F9-U37: Retry is refused for pending, uploading and done records', async () => {

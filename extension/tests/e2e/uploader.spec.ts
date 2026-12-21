@@ -21,6 +21,7 @@ const svc = {
   needsReview: { red: 0, yellow: 0 },
   calibrating: true,
   statusUp: true,
+  statusSlowMs: 0, // delay /v1/status only (health stays fast)
 };
 let server: Server;
 let base = '';
@@ -41,6 +42,7 @@ test.beforeAll(async () => {
     if (req.url === '/v1/status' || req.url === '/v1/health') {
       if (!svc.statusUp || svc.mode === 'down') return req.socket.destroy();
       if (req.url === '/v1/health') return send(res, 200, { ok: true, version: 'fake', calibrating: svc.calibrating });
+      if (svc.statusSlowMs) await new Promise((r) => setTimeout(r, svc.statusSlowMs));
       return send(res, 200, {
         counts: {},
         oldest_non_final_age_s: null,
@@ -64,22 +66,22 @@ test.beforeAll(async () => {
       if (svc.mode === 'slow') await new Promise((r) => setTimeout(r, svc.slowMs));
       return send(res, dup ? 200 : 202, { capture_id: id, state: 'received', ...(dup ? { duplicate: true } : {}) });
     }
-    res.writeHead(404);
-    res.end();
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<!doctype html><title>crate-capture f9 test tab</title><p>tab</p>');
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as any).port}`;
 });
 test.afterAll(() => server?.close());
 test.beforeEach(() => {
-  Object.assign(svc, { mode: 'up', rejectStatus: 413, stored: [], posts: [], needsReview: { red: 0, yellow: 0 }, calibrating: true, statusUp: true });
+  Object.assign(svc, { mode: 'up', rejectStatus: 413, stored: [], posts: [], needsReview: { red: 0, yellow: 0 }, calibrating: true, statusUp: true, statusSlowMs: 0 });
 });
 
 async function launch(userDir = mkdtempSync(join(tmpdir(), 'f9-profile-'))): Promise<{ ctx: BrowserContext; sw: Worker; userDir: string }> {
   const ctx = await chromium.launchPersistentContext(userDir, {
     channel: 'chromium',
     headless: HEADLESS,
-    args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
+    args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, `--allowlisted-extension-id=${EXT_ID}`],
     acceptDownloads: true,
   });
   const sw = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent('serviceworker'));
@@ -186,7 +188,7 @@ test('F9-E04 413 → dead: popup lists it with Download WAV (a valid WAV) and Re
     const id = await cc(sw, 'injectCapture', { seconds: 2 });
     await cc(sw, 'drain');
     expect(await states(sw)).toEqual(['dead']);
-    expect((await badge(sw)).text).toBe('ERR');
+    expect((await badge(sw)).text).toBe('1!'); // review S5: a dead letter is N!, not a second alert to dismiss
     const popup = await ctx.newPage();
     await popup.goto(`chrome-extension://${EXT_ID}/popup.html`);
     const row = popup.locator(`.dead[data-id="${id}"]`);
@@ -204,9 +206,7 @@ test('F9-E04 413 → dead: popup lists it with Download WAV (a valid WAV) and Re
     const h = readHeader(readFileSync(item.filename));
     expect(h.sampleRate).toBe(8000);
     expect(h.frames).toBe(16000);
-    // Dismiss the alert → dead letter count; dismiss the letter → idle.
-    await popup.getByRole('button', { name: 'Dismiss', exact: true }).click();
-    await waitFor(async () => ((await badge(sw)).text === '1!' ? true : undefined));
+    // Dismiss the letter from the badge → idle (the record and its WAV stay).
     await row.getByRole('button', { name: 'Dismiss from badge' }).click();
     await waitFor(async () => ((await badge(sw)).text === 'OFF•' ? true : undefined));
     // Retry once the service accepts it.
@@ -238,14 +238,18 @@ test('F9-E05 badge follows /v1/status: red count, amber count, calibrating dot; 
     svc.calibrating = false;
     await check('OFF');
     svc.needsReview = { red: 4, yellow: 0 };
+    await check('4', [255, 54, 54, 255]);
+    // Review B2: the service stops answering. The last known count stays (never OFF) …
     svc.statusUp = false;
-    await check('OFF');
-    const title = await sw.evaluate(() => chrome.action.getTitle({}));
-    expect(title).toMatch(/review count unknown/);
-    // Popup says so too.
+    await check('4', [255, 54, 54, 255]);
+    expect(await sw.evaluate(() => chrome.action.getTitle({}))).toMatch(/last known/);
+    await check('4');
+    // … and the third failed poll in a row turns it into a red SERVICE_UNREACHABLE.
+    await check('ERR', [255, 54, 54, 255]);
     const popup = await ctx.newPage();
     await popup.goto(`chrome-extension://${EXT_ID}/popup.html`);
-    await expect(popup.locator('#service')).toContainText('Review count unknown');
+    await expect(popup.locator('#service')).toContainText('last known 4 red');
+    await expect(popup.locator('#alert')).toContainText('SERVICE_UNREACHABLE');
     await expect(popup.locator('#reviews')).toContainText('unreachable');
   } finally {
     await ctx.close();
@@ -269,6 +273,110 @@ test('F9-R09 alarms are recreated at every worker start', async () => {
     await page.goto(`chrome-extension://${EXT_ID}/popup.html`);
     const sw2 = (await woke) ?? ctx.serviceWorkers()[0];
     expect(await waitFor(async () => ((await alarms(sw2)).length === 2 ? alarms(sw2) : undefined))).toHaveLength(2);
+  } finally {
+    await ctx.close();
+  }
+});
+
+// ---- Review B3: how the poll and upload alerts interact in background.ts (real worker, real storage) ----
+
+const alertsOf = async (sw: Worker) =>
+  ((await sw.evaluate(async () => (await chrome.storage.local.get('alerts')).alerts)) ?? {}) as Record<string, any>;
+const logCount = async (sw: Worker, msg: string) =>
+  (((await sw.evaluate(async () => (await chrome.storage.local.get('log')).log)) ?? []) as any[]).filter((l) => l.msg === msg).length;
+
+async function outage(sw: Worker) {
+  svc.mode = 'down';
+  for (let i = 0; i < 3; i++) await cc(sw, 'poll', true);
+  await waitFor(async () => ((await badge(sw)).text === 'ERR' ? true : undefined));
+  expect(Object.keys(await alertsOf(sw))).toEqual(['SERVICE_UNREACHABLE']);
+}
+
+test('B3-1 outage, then the tab capture ends, then re-arm: still red SERVICE_UNREACHABLE', async () => {
+  const { ctx, sw } = await launch();
+  try {
+    const page = await ctx.newPage();
+    await page.goto(`${base}/tab`);
+    const tabId = (await sw.evaluate(async (u) => (await chrome.tabs.query({ url: u + '/*' }))[0]?.id, base)) as number;
+    expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
+    await outage(sw);
+    // The offscreen document reports the end of the stream (same message as F3's M4 path).
+    const popup = await ctx.newPage();
+    await popup.goto(`chrome-extension://${EXT_ID}/popup.html`);
+    await popup.evaluate(() => chrome.runtime.sendMessage({ target: 'background', type: 'stream-ended', reason: 'test' }));
+    await waitFor(async () => ('CAPTURE_STREAM_ENDED' in (await alertsOf(sw)) ? true : undefined));
+    expect((await badge(sw)).text).toBe('ERR');
+    // Re-arm resolves the capture alert only.
+    expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
+    expect(Object.keys(await alertsOf(sw))).toEqual(['SERVICE_UNREACHABLE']);
+    expect((await badge(sw)).text).toBe('ERR');
+    const last: any = await sw.evaluate(async () => (await chrome.storage.local.get('lastAlert')).lastAlert);
+    expect(last.code).toBe('SERVICE_UNREACHABLE');
+    await cc(sw, 'poll', true); // still down: re-asserted, not re-notified
+    expect((await badge(sw)).text).toBe('ERR');
+    expect(await logCount(sw, 'notify SERVICE_UNREACHABLE')).toBe(1);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('B3-2 dismiss during the outage: notification gone, badge still red, no re-notify', async () => {
+  const { ctx, sw } = await launch();
+  try {
+    await outage(sw);
+    expect(Object.keys(await sw.evaluate(() => chrome.notifications.getAll()))).toContain('alert-SERVICE_UNREACHABLE');
+    const popup = await ctx.newPage();
+    await popup.goto(`chrome-extension://${EXT_ID}/popup.html`);
+    await popup.getByRole('button', { name: 'Dismiss notification' }).click();
+    await waitFor(async () => ((await alertsOf(sw)).SERVICE_UNREACHABLE?.dismissed ? true : undefined));
+    await expect(popup.locator('#alert')).toContainText('stays red until it is fixed');
+    expect(Object.keys(await sw.evaluate(() => chrome.notifications.getAll()))).not.toContain('alert-SERVICE_UNREACHABLE');
+    await cc(sw, 'poll', true);
+    expect((await badge(sw)).text).toBe('ERR');
+    expect(await logCount(sw, 'notify SERVICE_UNREACHABLE')).toBe(1);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('B3-3 a slow /status (beyond the 5 s timeout) while there is a red count: still red', async () => {
+  const { ctx, sw } = await launch();
+  try {
+    svc.needsReview = { red: 2, yellow: 0 };
+    await cc(sw, 'poll', true);
+    expect((await badge(sw)).text).toBe('2');
+    svc.statusSlowMs = 6000;
+    await cc(sw, 'poll', true);
+    const b = await badge(sw);
+    expect(b).toEqual({ text: '2', color: [255, 54, 54, 255] });
+    expect(await alertsOf(sw)).toEqual({}); // /health answered: slow, not unreachable
+  } finally {
+    svc.statusSlowMs = 0;
+    await ctx.close();
+  }
+});
+
+test('B3-4 upload and poll both fail, then recovery: one notification, cleared exactly once', async () => {
+  const { ctx, sw } = await launch();
+  try {
+    svc.mode = 'down';
+    const id = await cc(sw, 'injectCapture');
+    for (let i = 0; i < 3; i++) {
+      await cc(sw, 'drain');
+      await cc(sw, 'poll', true);
+    }
+    expect((await alertsOf(sw)).SERVICE_UNREACHABLE.sources.sort()).toEqual(['poll', 'upload']);
+    expect(await logCount(sw, 'notify SERVICE_UNREACHABLE')).toBe(1);
+    svc.mode = 'up';
+    await cc(sw, 'poll', true); // /health answers → poll source resolved, drain → upload source resolved
+    await waitFor(async () => (svc.stored.length === 1 ? true : undefined));
+    await waitFor(async () => (Object.keys(await alertsOf(sw)).length === 0 ? true : undefined));
+    expect(svc.stored).toEqual([id]);
+    await cc(sw, 'poll', true);
+    await cc(sw, 'drain');
+    expect(await logCount(sw, 'alert cleared SERVICE_UNREACHABLE')).toBe(1);
+    expect(await sw.evaluate(async () => (await chrome.storage.local.get('lastAlert')).lastAlert)).toBeUndefined();
+    await waitFor(async () => ((await badge(sw)).text === 'OFF•' ? true : undefined));
   } finally {
     await ctx.close();
   }

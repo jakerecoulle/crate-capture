@@ -10,15 +10,17 @@ export interface NeedsReview {
   yellow: number;
 }
 
-/** What the SW keeps from GET /v1/status + /v1/health. */
+/** What the SW keeps from GET /v1/health + /v1/status. */
 export interface ServiceStatus {
-  ok: boolean; // last poll succeeded (status valid)
+  ok: boolean; // last /status poll gave valid counts
+  reachable: boolean; // last /health answered 2xx (the service is up, even if slow to count)
+  failures: number; // consecutive polls with /health unreachable (network, timeout, non-2xx)
   at: number; // time of the last poll
-  okAt?: number; // time of the last good poll
-  failingSince?: number; // first failed poll of the current failure run
+  okAt?: number; // time of the last good /status
+  failingSince?: number; // first unreachable poll of the current run
   error?: string;
-  needs_review?: NeedsReview; // last known good counts (stale when !ok)
-  calibrating?: boolean; // undefined = unknown
+  needs_review?: NeedsReview; // last known good counts; kept through failed polls (review B2)
+  calibrating?: boolean; // last known; undefined = never known
   warnings?: string[];
   pipeline?: string;
 }
@@ -100,8 +102,8 @@ async function getJson(url: string, timeoutMs: number, fetchImpl: typeof fetch):
 }
 
 /**
- * Poll GET /v1/status (and /v1/health for `calibrating`). Returns the next ServiceStatus given the
- * previous one: a failure keeps the last known counts (flagged by ok=false) and the failure start.
+ * Poll /v1/health (reachability, calibrating) then /v1/status (counts). Leader ruling on review B2: a failed
+ * or slow poll never drops what is known; the last good counts stay until a good poll replaces them.
  */
 export async function pollService(
   base: string,
@@ -110,24 +112,41 @@ export async function pollService(
   timeoutMs = POLL_TIMEOUT_MS,
   fetchImpl: typeof fetch = fetch,
 ): Promise<ServiceStatus> {
+  const kept: ServiceStatus = {
+    ok: false,
+    reachable: false,
+    failures: prev?.failures ?? 0,
+    at: now,
+    okAt: prev?.okAt,
+    needs_review: prev?.needs_review,
+    calibrating: prev?.calibrating,
+    warnings: prev?.warnings,
+    pipeline: prev?.pipeline,
+  };
+  let health: Response;
   try {
-    const s = parseStatus(await getJson(`${base}/v1/status`, timeoutMs, fetchImpl));
-    let calibrating: boolean | undefined;
-    try {
-      const h = (await getJson(`${base}/v1/health`, timeoutMs, fetchImpl)) as { calibrating?: unknown };
-      calibrating = typeof h?.calibrating === 'boolean' ? h.calibrating : undefined;
-    } catch {
-      calibrating = undefined;
-    }
-    return { ok: true, at: now, okAt: now, needs_review: s.needs_review, warnings: s.warnings, pipeline: s.pipeline, calibrating };
+    health = await withTimeout(timeoutMs, (signal) => fetchImpl(`${base}/v1/health`, { signal }));
+    if (!health.ok) throw new Error(`/health HTTP ${health.status}`);
   } catch (e) {
     return {
-      ...prev,
-      ok: false,
-      at: now,
-      failingSince: prev && !prev.ok && prev.failingSince ? prev.failingSince : now,
+      ...kept,
+      failures: kept.failures + 1,
+      failingSince: prev && !prev.reachable && prev.failingSince ? prev.failingSince : now,
       error: String((e as Error)?.message ?? e),
     };
+  }
+  let calibrating = kept.calibrating;
+  try {
+    const h = (await health.json()) as { calibrating?: unknown };
+    if (typeof h?.calibrating === 'boolean') calibrating = h.calibrating;
+  } catch {
+    /* reachable, but not a crate-capture /health body: keep the last known value */
+  }
+  try {
+    const st = parseStatus(await getJson(`${base}/v1/status`, timeoutMs, fetchImpl));
+    return { ...kept, ok: true, reachable: true, failures: 0, okAt: now, needs_review: st.needs_review, warnings: st.warnings, pipeline: st.pipeline, calibrating };
+  } catch (e) {
+    return { ...kept, reachable: true, failures: 0, calibrating, error: `/status: ${String((e as Error)?.message ?? e)}` };
   }
 }
 
@@ -165,16 +184,5 @@ export async function listReviews(base: string, limit = 20, fetchImpl: typeof fe
   });
 }
 
-/** /status failing this long raises SERVICE_UNREACHABLE even with nothing to upload (plan D3). */
-export const POLL_UNREACHABLE_MS = 3 * 60_000;
-
-/**
- * Poll-side reachability alert. `alerted` = the poll path raised the alert and it is still showing.
- * Returns the action and the next `alerted` flag.
- */
-export function pollAlertAction(s: ServiceStatus, alerted: boolean): { action: 'alert' | 'clear' | null; alerted: boolean } {
-  if (s.ok) return { action: alerted ? 'clear' : null, alerted: false };
-  const down = s.failingSince !== undefined && s.at - s.failingSince >= POLL_UNREACHABLE_MS;
-  if (down && !alerted) return { action: 'alert', alerted: true };
-  return { action: null, alerted };
-}
+/** Consecutive unreachable polls (30 s apart) before SERVICE_UNREACHABLE (leader ruling on review B2). */
+export const POLL_UNREACHABLE_AFTER = 3;

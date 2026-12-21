@@ -35,9 +35,19 @@ export function lastCaptureHtml(last: LastCaptureView | undefined): string {
   return html;
 }
 
-export function alertHtml(a: { code: string; message: string; at?: number } | undefined): string {
-  if (!a) return '';
-  return `<div class="bad">${esc(a.code)}: ${esc(a.message)}<button class="link" data-act="dismissAlert">Dismiss</button></div>`;
+/** Every active alert condition. Dismiss only silences the notification; the alert stays until fixed. */
+export function alertsHtml(list: { code: string; message: string; dismissed?: boolean }[] | undefined): string {
+  if (!list?.length) return '';
+  return list
+    .map(
+      (a) =>
+        `<div class="bad">${esc(a.code)}: ${esc(a.message)}` +
+        (a.dismissed
+          ? '<div class="small">Notification dismissed. This stays red until it is fixed.</div>'
+          : `<button class="link" data-act="dismissAlert" data-code="${esc(a.code)}">Dismiss notification</button>`) +
+        '</div>',
+    )
+    .join('');
 }
 
 /** Service line: review counts, calibrating, stub warning. Never shows "0 to review" when unknown (R05, P24). */
@@ -45,8 +55,9 @@ export function serviceHtml(s: ServiceStatus | undefined): string {
   if (!s) return '<div class="muted">Service: not checked yet.</div>';
   const parts: string[] = [];
   if (!s.ok) {
-    const since = s.failingSince ? ` since ${esc(time(s.failingSince))}` : '';
-    parts.push(`<div class="warn">Service not answering${since} (${esc(s.error ?? 'error')}). Review count unknown${s.needs_review ? `; last known ${s.needs_review.red} red, ${s.needs_review.yellow} yellow` : ''}.</div>`);
+    const since = !s.reachable && s.failingSince ? ` since ${esc(time(s.failingSince))}` : '';
+    const what = s.reachable ? 'Service answered with an invalid status' : 'Service not answering';
+    parts.push(`<div class="warn">${what}${since} (${esc(s.error ?? 'error')}). Review count unknown${s.needs_review ? `; last known ${s.needs_review.red} red, ${s.needs_review.yellow} yellow` : ''}.</div>`);
   } else {
     const nr = s.needs_review!;
     parts.push(

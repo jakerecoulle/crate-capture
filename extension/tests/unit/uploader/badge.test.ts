@@ -10,10 +10,20 @@ describe('B1 four states against a mocked /status', () => {
   it('F9-B02 yellows only → amber count', () => expect(b({ review: { red: 0, yellow: 3 } })).toMatchObject({ text: '3', color: COLORS.amber }));
   it('F9-B07 reds and yellows → red count only', () => expect(b({ review: { red: 2, yellow: 5 } })).toMatchObject({ text: '2', color: COLORS.red }));
   it('nothing to review, armed → ON grey', () => expect(b({})).toMatchObject({ text: 'ON', color: COLORS.grey }));
-  it('unreachable (status failed) → counts hidden, title says unknown, never a zero count', () => {
-    const r = b({ statusOk: false, review: { red: 3, yellow: 0 } });
-    expect(r.text).toBe('ON');
-    expect(r.title).toMatch(/review count unknown/);
+  it('review B2: a failed or slow poll keeps the last known red count (title says last known)', () => {
+    const r = b({ statusOk: false, unreachable: true, review: { red: 3, yellow: 0 } });
+    expect(r).toMatchObject({ text: '3', color: COLORS.red });
+    expect(r.title).toMatch(/last known/);
+    expect(b({ statusOk: false, review: { red: 0, yellow: 2 } })).toMatchObject({ text: '2', color: COLORS.amber });
+  });
+  it('review B2: counts never known and the service not answering → grey ?, never OFF/ON', () => {
+    expect(b({ armed: false, statusOk: false, unreachable: true, review: undefined }).text).toBe('?');
+    expect(b({ armed: true, statusOk: false, unreachable: true, review: undefined }).text).toBe('?');
+  });
+  it('S4: the ERR title also names dead letters and review counts', () => {
+    const t = b({ alert: { code: 'X' }, dead: 2, review: { red: 4, yellow: 1 } }).title;
+    expect(t).toMatch(/2 captures rejected/);
+    expect(t).toMatch(/4 red, 1 yellow to review/);
   });
 });
 
@@ -75,13 +85,13 @@ describe('F9-B09 table: every combination', () => {
                           ? 2
                           : armed && inMark
                             ? 3
-                            : statusOk && (red || yellow)
+                            : red || yellow
                               ? 4
-                              : statusOk && calibrating
+                              : calibrating
                                 ? 5
                                 : 6;
                       expect(r.level).toBe(expected);
-                      if (alert || dead || (statusOk && red && !(armed && inMark))) expect(r.color).toBe(COLORS.red);
+                      if (alert || dead || (red && !(armed && inMark))) expect(r.color).toBe(COLORS.red);
                       if (!alert && !dead && armed && inMark) expect(r.text).toBe('IN');
                       if (pending && r.level >= 5) expect(r.text.startsWith('↑')).toBe(true);
                       expect(r.text.replace('•', '').length).toBeLessThanOrEqual(4);

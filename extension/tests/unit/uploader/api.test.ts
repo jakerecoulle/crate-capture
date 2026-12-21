@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { listReviews, parseStatus, pollAlertAction, pollService, POLL_UNREACHABLE_MS, validServiceBase, type ServiceStatus } from '../../../lib/api';
+import { listReviews, parseStatus, pollService, validServiceBase, type ServiceStatus } from '../../../lib/api';
 
 const EX = resolve(import.meta.dirname, '../../../../contracts/examples/valid');
 const example = (f: string) => JSON.parse(readFileSync(resolve(EX, f), 'utf8'));
@@ -48,52 +48,57 @@ describe('parseStatus', () => {
 });
 
 describe('pollService', () => {
-  it('good poll: counts + calibrating from /health', async () => {
+  const H = () => json({ ok: true, version: '0.1.0', calibrating: true });
+  it('good poll: /health then /status; counts + calibrating', async () => {
     const { f, calls } = fakeFetch({
       '/v1/status': () => json({ ...example('status.typical.json'), needs_review: { red: 1, yellow: 2 } }),
-      '/v1/health': () => json({ ok: true, version: '0.1.0', calibrating: true }),
+      '/v1/health': H,
     });
     const s = await pollService('http://127.0.0.1:47823', undefined, 5000, 1000, f);
-    expect(s).toMatchObject({ ok: true, at: 5000, okAt: 5000, needs_review: { red: 1, yellow: 2 }, calibrating: true });
-    expect(calls).toEqual(['http://127.0.0.1:47823/v1/status', 'http://127.0.0.1:47823/v1/health']);
+    expect(s).toMatchObject({ ok: true, reachable: true, failures: 0, at: 5000, okAt: 5000, needs_review: { red: 1, yellow: 2 }, calibrating: true });
+    expect(calls).toEqual(['http://127.0.0.1:47823/v1/health', 'http://127.0.0.1:47823/v1/status']);
   });
-  it('F9-P21 /health failing → calibrating unknown, never false', async () => {
-    const { f } = fakeFetch({ '/v1/status': () => json(example('status.fresh-install.json')) });
+  it('F9-P21 /health body without calibrating → keeps the last known value (undefined if never known)', async () => {
+    const { f } = fakeFetch({ '/v1/status': () => json(example('status.fresh-install.json')), '/v1/health': () => new Response('<html>') });
     expect((await pollService('http://x', undefined, 1, 1000, f)).calibrating).toBeUndefined();
+    const prev: ServiceStatus = { ok: true, reachable: true, failures: 0, at: 0, calibrating: false };
+    expect((await pollService('http://x', prev, 1, 1000, f)).calibrating).toBe(false);
   });
-  it('failure keeps last known counts (flagged !ok) and the start of the failure run', async () => {
-    const prev: ServiceStatus = { ok: true, at: 1, okAt: 1, needs_review: { red: 2, yellow: 0 }, calibrating: true };
+  it('review B2: unreachable polls keep the last known counts and count consecutive failures', async () => {
+    const prev: ServiceStatus = { ok: true, reachable: true, failures: 0, at: 1, okAt: 1, needs_review: { red: 2, yellow: 0 }, calibrating: true };
     const down = fakeFetch({}).f;
     const s1 = await pollService('http://x', prev, 100, 1000, down);
-    expect(s1).toMatchObject({ ok: false, failingSince: 100, needs_review: { red: 2, yellow: 0 }, okAt: 1 });
+    expect(s1).toMatchObject({ ok: false, reachable: false, failures: 1, failingSince: 100, needs_review: { red: 2, yellow: 0 }, calibrating: true, okAt: 1 });
     const s2 = await pollService('http://x', s1, 200, 1000, down);
-    expect(s2.failingSince).toBe(100);
+    expect(s2).toMatchObject({ failures: 2, failingSince: 100, needs_review: { red: 2, yellow: 0 } });
+    const up = await pollService('http://x', s2, 300, 1000, fakeFetch({ '/v1/health': H, '/v1/status': () => json(example('status.fresh-install.json')) }).f);
+    expect(up).toMatchObject({ ok: true, reachable: true, failures: 0, needs_review: { red: 0, yellow: 0 } });
+    expect(up.failingSince).toBeUndefined();
   });
-  it('HTTP 500, HTML body and schema-invalid body all count as failures', async () => {
+  it('health answers but /status is 500, HTML or schema-invalid: reachable, counts kept, failures reset', async () => {
+    const prev: ServiceStatus = { ok: true, reachable: true, failures: 0, at: 1, needs_review: { red: 3, yellow: 1 } };
     for (const r of [() => new Response('oops', { status: 500 }), () => new Response('<html>', { status: 200 }), () => json({ needs_review: {} })]) {
-      const s = await pollService('http://x', undefined, 1, 1000, fakeFetch({ '/v1/status': r }).f);
-      expect(s.ok).toBe(false);
+      const s = await pollService('http://x', prev, 2, 1000, fakeFetch({ '/v1/health': H, '/v1/status': r }).f);
+      expect(s).toMatchObject({ ok: false, reachable: true, failures: 0, needs_review: { red: 3, yellow: 1 } });
+      expect(s.error).toMatch(/\/status/);
     }
   });
-  it('F9-B13 a hung /status times out', async () => {
+  it('/health 503 counts as unreachable', async () => {
+    const s = await pollService('http://x', undefined, 1, 1000, fakeFetch({ '/v1/health': () => new Response('', { status: 503 }) }).f);
+    expect(s).toMatchObject({ reachable: false, failures: 1 });
+  });
+  it('F9-B13 a hung /health or /status times out; a slow /status keeps the counts (review B2)', async () => {
     const hang = ((_u: string, init: RequestInit) =>
       new Promise((_r, rej) => init.signal!.addEventListener('abort', () => rej(init.signal!.reason)))) as unknown as typeof fetch;
     const t0 = Date.now();
     const s = await pollService('http://x', undefined, 1, 30, hang);
-    expect(s.ok).toBe(false);
+    expect(s).toMatchObject({ ok: false, reachable: false, failures: 1 });
     expect(s.error).toMatch(/timeout/);
     expect(Date.now() - t0).toBeLessThan(1000);
-  });
-});
-
-describe('pollAlertAction (D3)', () => {
-  const failing = (ms: number): ServiceStatus => ({ ok: false, at: 1_000_000 + ms, failingSince: 1_000_000 });
-  it('alerts once after 3 min of failed polls, clears on the next good poll', () => {
-    expect(pollAlertAction(failing(POLL_UNREACHABLE_MS - 1), false)).toEqual({ action: null, alerted: false });
-    expect(pollAlertAction(failing(POLL_UNREACHABLE_MS), false)).toEqual({ action: 'alert', alerted: true });
-    expect(pollAlertAction(failing(POLL_UNREACHABLE_MS * 3), true)).toEqual({ action: null, alerted: true });
-    expect(pollAlertAction({ ok: true, at: 1 }, true)).toEqual({ action: 'clear', alerted: false });
-    expect(pollAlertAction({ ok: true, at: 1 }, false)).toEqual({ action: null, alerted: false });
+    const slowStatus = (async (u: string, init: RequestInit) =>
+      u.endsWith('/health') ? H() : hang(u, init)) as unknown as typeof fetch;
+    const prev: ServiceStatus = { ok: true, reachable: true, failures: 0, at: 1, needs_review: { red: 2, yellow: 0 } };
+    expect(await pollService('http://x', prev, 2, 30, slowStatus)).toMatchObject({ ok: false, reachable: true, needs_review: { red: 2, yellow: 0 } });
   });
 });
 

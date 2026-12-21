@@ -14,7 +14,8 @@ import { isNewer } from '../lib/timeline-send';
 import type { MarkedWith } from '../lib/mark';
 import { log } from '../lib/log';
 import { SERVICE_UNREACHABLE } from '../lib/upload-health';
-import { DEFAULT_SERVICE, listReviews, pollAlertAction, pollService, validServiceBase, type ServiceStatus } from '../lib/api';
+import { DEFAULT_SERVICE, listReviews, POLL_UNREACHABLE_AFTER, pollService, validServiceBase, type ServiceStatus } from '../lib/api';
+import * as A from '../lib/alerts';
 import { badgeFor, type Badge } from '../lib/badge';
 import { createUploader, type KV, type Outcome } from '../lib/uploader';
 import { encodeWav, sha256Hex } from '../lib/wav';
@@ -24,8 +25,6 @@ import type { CaptureMeta } from '../lib/meta';
 const ALARM = 'outbox'; // upload retry, 1 min
 const STATUS_ALARM = 'status'; // B1: /v1/status every 30 s (Chrome's minimum alarm period)
 const POLL_MIN_GAP_MS = 10_000; // a worker wake-up polls at most this often
-/** Alerts that only a good answer from the service clears (not a re-arm or a new capture). */
-const STICKY_ALERTS = new Set([SERVICE_UNREACHABLE]);
 const timelineChains = new Map<number, Promise<unknown>>();
 
 type ArmVia = 'popup' | 'hotkey' | 'action' | 'test';
@@ -112,18 +111,21 @@ export default defineBackground(() => {
 
   async function badgeState() {
     const st = await status().catch(() => ({ ok: false, armed: false }) as Status);
-    const got = await chrome.storage.local.get(['lastAlert', 'lastCapture', 'serviceStatus']);
+    const got = await chrome.storage.local.get(['alerts', 'lastCapture', 'serviceStatus']);
     const ss = got.serviceStatus as ServiceStatus | undefined;
     const sum = await uploader.summary();
+    const act = A.active(got.alerts as A.AlertSet | undefined);
     return badgeFor({
       armed: st.armed,
       inMark: !!st.inMark,
       pending: sum.pending,
       dead: sum.deadUnacked,
-      alert: got.lastAlert as LastAlert | undefined,
+      alert: act[0],
+      alerts: act.length,
       silent: (got.lastCapture as LastCapture | undefined)?.alert?.code === 'SILENT_CAPTURE',
       review: ss?.needs_review,
       statusOk: !!ss?.ok,
+      unreachable: !!ss && !ss.reachable && ss.failures > 0,
       calibrating: ss?.calibrating,
     });
   }
@@ -146,15 +148,68 @@ export default defineBackground(() => {
     return run;
   }
 
-  /** A re-arm or a good capture resolves capture-path alerts, never SERVICE_UNREACHABLE (test-plan R02). */
-  async function clearCaptureAlert() {
-    const la = (await chrome.storage.local.get('lastAlert')).lastAlert as LastAlert | undefined;
-    if (la && !STICKY_ALERTS.has(la.code)) await chrome.storage.local.remove('lastAlert');
+  // ---- alert conditions (lib/alerts; review B1 ruling). Read-modify-write is serialized. ----
+  let alertChain: Promise<unknown> = Promise.resolve();
+  function withAlerts<T>(f: (set: A.AlertSet) => Promise<{ set: A.AlertSet; out: T }>): Promise<T> {
+    const run = alertChain.then(async () => {
+      const cur = ((await chrome.storage.local.get('alerts')).alerts as A.AlertSet | undefined) ?? {};
+      const { set, out } = await f(cur);
+      // 'lastAlert' mirrors the newest active condition (F3 shape, read by the popup and F3 tests).
+      const m = A.mirror(set);
+      await chrome.storage.local.set({ alerts: set });
+      if (m) await chrome.storage.local.set({ lastAlert: m });
+      else await chrome.storage.local.remove('lastAlert');
+      return out;
+    });
+    alertChain = run.catch(() => undefined);
+    return run;
   }
 
-  async function clearAlert(code: string) {
-    const la = (await chrome.storage.local.get('lastAlert')).lastAlert as LastAlert | undefined;
-    if (la?.code === code) await chrome.storage.local.remove('lastAlert');
+  /** Hold a condition. The notification goes out once, when it becomes active. */
+  async function raise(code: string, message: string, source: A.AlertSource) {
+    const notifyNow = await withAlerts(async (set) => {
+      const r = A.raise(set, code, message, source, Date.now());
+      return { set: r.set, out: r.notify };
+    });
+    if (notifyNow) {
+      await notify(`alert-${code}`, `crate-capture: ${code}`, message);
+      await log('error', code, { message, source });
+      await log('info', `notify ${code}`, { source });
+    }
+    await renderBadge();
+  }
+
+  async function resolveAlert(code: string, source: A.AlertSource) {
+    const cleared = await withAlerts(async (set) => {
+      const r = A.resolve(set, code, source);
+      return { set: r.set, out: r.cleared };
+    });
+    if (cleared) {
+      await chrome.notifications.clear(`alert-${code}`).catch(() => undefined);
+      await log('info', `alert cleared ${code}`, { source });
+      await renderBadge();
+    }
+  }
+
+  /** A re-arm or a good capture resolves capture-path alerts only (never SERVICE_UNREACHABLE: test-plan R02). */
+  async function clearCaptureAlert() {
+    const cleared = await withAlerts(async (set) => {
+      const r = A.resolveSource(set, 'capture');
+      return { set: r.set, out: r.cleared };
+    });
+    for (const code of cleared) await chrome.notifications.clear(`alert-${code}`).catch(() => undefined);
+  }
+
+  /** Dismiss hides the notification; the condition and the red badge stay until real recovery. */
+  async function dismissAlert(code?: string) {
+    await withAlerts(async (set) => {
+      let s = set;
+      for (const c of code ? [code] : Object.keys(set)) s = A.dismiss(s, c);
+      return { set: s, out: undefined };
+    });
+    for (const c of code ? [code] : Object.keys(((await chrome.storage.local.get('alerts')).alerts as A.AlertSet) ?? {}))
+      await chrome.notifications.clear(`alert-${c}`).catch(() => undefined);
+    await renderBadge();
   }
 
   async function notify(id: string, title: string, message: string) {
@@ -204,13 +259,9 @@ export default defineBackground(() => {
     await log('info', 'disarmed', { reason });
   }
 
-  /** R1: every capture-path failure is red, named by a code, and notified. */
+  /** R1: every capture-path failure is red, named by a code, and notified (until a re-arm or a good capture). */
   async function raiseAlert(code: string, message: string) {
-    const alert: LastAlert = { code, message, at: Date.now() };
-    await chrome.storage.local.set({ lastAlert: alert });
-    await renderBadge();
-    await notify(`alert-${code}-${alert.at}`, `crate-capture: ${code}`, message);
-    await log('error', code, { message });
+    await raise(code, message, 'capture');
   }
 
   async function markOffsetMs(): Promise<number> {
@@ -290,17 +341,21 @@ export default defineBackground(() => {
     if (last?.capture_id === rec.capture_id) {
       await chrome.storage.local.set({ lastCapture: { ...last, state: rec.state, error: rec.last_error } });
     }
-    // B1: refresh the review count after every upload ack.
-    if (outcome === 'done') await poll(true);
     await renderBadge();
   }
 
   const uploader = createUploader({
     kv,
     base: serviceBase,
-    raiseAlert,
-    clearAlert,
+    raise,
+    resolve: resolveAlert,
+    notify: async (code, message) => {
+      await notify(`dead-${code}-${Date.now()}`, `crate-capture: capture rejected (${code})`, message);
+      await log('error', code, { message });
+    },
     changed,
+    // B1: refresh the review count after the uploads are acked (once per drain, review nit).
+    drained: async () => void (await poll(true)),
     log: async (level, msg, data) => void (await log(level, msg, data as Record<string, unknown>)),
   });
   const drain = () => uploader.drain();
@@ -314,20 +369,21 @@ export default defineBackground(() => {
     polling = (async () => {
       try {
         const prev = (await chrome.storage.local.get('serviceStatus')).serviceStatus as ServiceStatus | undefined;
-        if (!force && prev && Date.now() - prev.at < POLL_MIN_GAP_MS) return prev;
+        if (!force && prev && Date.now() - prev.at < POLL_MIN_GAP_MS) {
+          await renderBadge();
+          return prev;
+        }
         const next = await pollService(await serviceBase(), prev);
-        const alerted = !!(await kv.get<boolean>('pollAlerted'));
-        const { action, alerted: nextAlerted } = pollAlertAction(next, alerted);
-        await chrome.storage.local.set({ serviceStatus: next, pollAlerted: nextAlerted });
-        if (action === 'alert') {
-          await raiseAlert(
+        await chrome.storage.local.set({ serviceStatus: next });
+        if (next.reachable) {
+          await resolveAlert(SERVICE_UNREACHABLE, 'poll'); // real recovery: /health answered
+        } else if (next.failures >= POLL_UNREACHABLE_AFTER) {
+          // Re-asserted on every failed poll: an overwrite, a re-arm or a dismiss never hides it (review B1).
+          await raise(
             SERVICE_UNREACHABLE,
-            `The crate-capture service has not answered for ${Math.round((next.at - (next.failingSince ?? next.at)) / 60_000)} min (${next.error}). Review counts are unknown. Is the service running?`,
+            `The crate-capture service has not answered ${next.failures} health checks in a row (${next.error}). Review counts shown are the last known. Is the service running?`,
+            'poll',
           );
-        } else if (action === 'clear') {
-          // Only clear what the poll raised; an upload-side alert waits for a good upload.
-          const uh = await kv.get<{ alerted?: boolean }>('uploadHealth');
-          if (!uh?.alerted) await clearAlert(SERVICE_UNREACHABLE);
         }
         // D2: the service answers again → deliver what is waiting now, not at the next 1-min alarm.
         if (next.ok && !uploader.isDraining() && (await uploader.summary()).pending > 0) void uploader.drain();
@@ -487,12 +543,13 @@ export default defineBackground(() => {
         case 'download':
           return download(msg.capture_id, !!msg.whole);
         case 'status': {
-          const g = await chrome.storage.local.get(['lastCapture', 'lastAlert', 'durability', 'serviceStatus']);
+          const g = await chrome.storage.local.get(['lastCapture', 'lastAlert', 'alerts', 'durability', 'serviceStatus']);
           return {
             ok: true,
             status: await status(),
             lastCapture: g.lastCapture,
             lastAlert: g.lastAlert,
+            alerts: A.active(g.alerts as A.AlertSet | undefined),
             durability: g.durability,
             service: g.serviceStatus,
             outbox: await uploader.summary(),
@@ -507,8 +564,7 @@ export default defineBackground(() => {
           await renderBadge();
           return { ok: true };
         case 'dismissAlert':
-          await chrome.storage.local.remove('lastAlert');
-          await renderBadge();
+          await dismissAlert(msg.code);
           return { ok: true };
         case 'retryNow':
           await drain();

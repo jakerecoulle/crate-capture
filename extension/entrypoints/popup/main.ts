@@ -2,7 +2,7 @@
 // (Download WAV / Retry / Dismiss), service state (review counts, calibrating, stub warning), review list, settings.
 // It reads state from the service worker only; the worker is the one that talks to the service.
 import { checkDurability, durabilityWarning } from '../../lib/storage';
-import { alertHtml, esc, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from './view';
+import { alertsHtml, esc, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from './view';
 
 const $ = (id: string) => document.getElementById(id)!;
 
@@ -28,7 +28,7 @@ async function refresh() {
   if (!r?.ok) return;
   const st = r.status;
   base = r.settings?.serviceBase ?? base;
-  put('alert', alertHtml(r.lastAlert));
+  put('alert', alertsHtml(r.alerts));
   const warn = durabilityWarning(await checkDurability(navigator.storage, askPersist));
   askPersist = false;
   put('persist', warn ? `<div class="bad">${esc(warn)}</div>` : '');
@@ -91,7 +91,7 @@ document.body.addEventListener('click', async (ev) => {
     if (act === 'download') show(await send({ type: 'download', capture_id: id, whole: false }));
     else if (act === 'retry') show(await send({ type: 'retry', capture_id: id }));
     else if (act === 'acknowledge') show(await send({ type: 'acknowledge', capture_id: id }));
-    else if (act === 'dismissAlert') show(await send({ type: 'dismissAlert' }));
+    else if (act === 'dismissAlert') show(await send({ type: 'dismissAlert', code: b.dataset.code }));
     else if (act === 'retryNow') show(await send({ type: 'retryNow' }));
   } finally {
     b.disabled = false;
