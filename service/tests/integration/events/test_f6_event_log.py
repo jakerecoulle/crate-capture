@@ -125,7 +125,15 @@ def _park_signal(n: int = 1):
         yield parked
 
 
+def _hold_lease(c) -> None:
+    """F14 C1: an observer poll returns at once while the lease is free; park it behind a live holder
+    (the fake clock never lets the holder's TTL run out)."""
+    Device(c).poll()
+
+
 def _wake_latencies(c, role) -> list[float]:
+    if role == "observer":
+        _hold_lease(c)
     lat = []
     for _ in range(20):
         out: list = []
@@ -162,6 +170,7 @@ def test_e04_wake_well_before_timeout(c, role):
 
 
 def test_e04_ten_parked_waiters_all_wake(c):
+    _hold_lease(c)
     out: list = []
     ths = [threading.Thread(target=_parked_poll, args=(c, "observer", out)) for _ in range(10)]
     with _park_signal(10) as parked:
@@ -179,6 +188,7 @@ def test_e04_ten_parked_waiters_all_wake(c):
 
 
 def test_e05_append_between_query_and_park_is_not_missed(c, monkeypatch):
+    _hold_lease(c)
     real = events.fetch
     fired = threading.Event()
 
