@@ -14,6 +14,8 @@ SPLIT_RATIO = 0.35
 MIN_PIECE = 4
 MIN_BEATS = 8
 DRIFT_WINDOW = 8
+BPM_MIN = 20.0
+BPM_MAX = 400.0
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,7 @@ class TempoSignals:
     ibi_cv: float | None
     fit: LsFit | None
     pieces: tuple[Piece, ...]
+    implausible: bool = False  # a fit existed but fell outside [bpm_min, bpm_max]; reported as null
 
 
 def split_pieces(
@@ -118,10 +121,17 @@ def ibi_cv(beats: np.ndarray) -> float | None:
     return float(1.4826 * np.median(np.abs(ibi - med)) / med)
 
 
-def tempo_signals(beats: np.ndarray, min_beats: int = MIN_BEATS) -> TempoSignals:
+def tempo_signals(
+    beats: np.ndarray, min_beats: int = MIN_BEATS, bpm_min: float = BPM_MIN, bpm_max: float = BPM_MAX
+) -> TempoSignals:
+    """Tempo signals. A fit outside ``[bpm_min, bpm_max]`` is garbage (e.g. Essentia ticking at 738 BPM
+    over silence): it becomes null with ``implausible = True``, never a number (R1, F4-B09)."""
     b = np.sort(np.asarray(beats, dtype=np.float64))
     pieces, jumps = split_pieces(b)
     fit = ls_fit(pieces) if len(b) >= min_beats else None
+    implausible = fit is not None and not (bpm_min <= fit.bpm <= bpm_max)
+    if implausible:
+        fit = None
     return TempoSignals(
         n_beats=len(b),
         bpm=fit.bpm if fit is not None else None,
@@ -130,4 +140,5 @@ def tempo_signals(beats: np.ndarray, min_beats: int = MIN_BEATS) -> TempoSignals
         ibi_cv=ibi_cv(b),
         fit=fit,
         pieces=tuple(pieces),
+        implausible=implausible,
     )

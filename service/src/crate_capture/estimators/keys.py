@@ -61,15 +61,16 @@ def parse_key(text: str) -> str:
 
 def window_starts(duration_s: float, window_s: float = WINDOW_S, hop_s: float = HOP_S) -> list[float]:
     """Window start times. Hop ``hop_s`` while the window fits, plus one window aligned to the end
-    if the last one stops short of it. Shorter than one window -> a single window at 0.
+    if it uncovers at least ``hop_s / 2`` of new audio (a near-duplicate tail would double-vote).
+    Shorter than one window -> a single window at 0.
 
-    90 s -> 8 (0..70), 25 s -> 2 (0, 5), 20 s -> 1, 5 s -> 1.
+    90 s -> 8 (0..70), 25 s -> 2 (0, 5), 20.1 s -> 1, 31 s -> 2, 20 s -> 1, 5 s -> 1.
     """
     if duration_s <= window_s + 1e-9:
         return [0.0]
     n = int(math.floor((duration_s - window_s) / hop_s + 1e-9)) + 1
     starts = [k * hop_s for k in range(n)]
-    if starts[-1] + window_s < duration_s - 1e-6:
+    if duration_s - (starts[-1] + window_s) >= hop_s / 2 - 1e-9:
         starts.append(duration_s - window_s)
     return starts
 

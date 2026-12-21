@@ -87,3 +87,18 @@ Gaps: M1, M2, m3. `test_k16` monkeypatches `_models`, so the real load path is o
 ## For the leader (agree with bench.md)
 
 The 171.43 and 174 octave cases and pink-noise S-KEY margin 0.14 / vote 0.6 are real and belong to F5/F11, not F4.
+
+## Author response (2026-12-21)
+
+| Finding | Status |
+|---|---|
+| M1 t_es bound | **Fixed.** `tempo_signals` nulls any fit outside `[bpm_min, bpm_max]` = [20, 400] (`estimators/params.py`, overridable from `thresholds.toml [bpm]`). It sets `implausible`, which drops `lsfit` and `drift`. `c_es` is nulled with an implausible `t_es`. New `signals.notes` (UPPER_SNAKE): `T_ES_IMPLAUSIBLE` / `T_BT_IMPLAUSIBLE`, so F5 treats the value as missing. Tests: bound edges (19/20/400/738.3), injected 738 BPM ticks, and **the real-Essentia single-click-then-silence repro** (122 ticks → `t_es` null + note; CI-safe, no S-KEY). |
+| M2 near-silent windows | **Fixed.** A window votes only if ≥ `window_min_active` (0.5, `thresholds.toml [key]`) of its 50 ms frames are above −50 dBFS. Tests: 30 s tone + 30 s 1e-5 noise → 3 windows vote, not 5; all-noise → no key. `run_models` stays on `peak > 0` (F5 owns `SILENT_INPUT`; the window gate already removes the key side). |
+| m1 tail duplicate | **Fixed.** The tail window is added only if it uncovers ≥ hop/2 of new audio (20.1 s → 1, 31 s → 2). |
+| m2 CI guard | **Fixed** per followups F1 m4. Vendored `load_checkpoint` raises when `CRATE_CI=1` (patch P2 in `vendor/skey/PATCHES.md`), with a test. F1 still has to set `CRATE_CI=1` in the CI job. |
+| m3 cross-process determinism | **Fixed.** A slow test runs 2 child processes and compares the JSON byte for byte. |
+| m4 hard-coded window/hop | **Fixed.** Read through `params.py` (toml overrides, defaults tested against the spec). The downbeat constants are still duplicated (F5 owns the rule). |
+| m5 integer PCM | **Fixed.** Signed ints are scaled by `iinfo`; non-numeric input raises. |
+| m9 fetch `.part` | **Fixed.** `mkstemp` gives a unique part per attempt. |
+| m6 stdout | Agreed, doc only: F12 must not use stdout for IPC (C-level writes bypass the redirect). |
+| m7 anchor past clip end, m8 antiphase | Deferred. F12/F5 know the clip length; antiphase is rare. Both are noted for follow-ups. |

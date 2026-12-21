@@ -1,6 +1,6 @@
 """Fetch and verify model files listed in ``service/models/manifest.toml`` (story #18).
 
-``fetch-models`` is the only code that touches the network. It writes ``<file>.part`` next to the
+``fetch-models`` is the only code that touches the network. It writes a unique ``.<file>.*.part`` next to the
 target, hashes while downloading, and renames only after the sha256 matches; a bad or partial
 file is deleted, never loaded. Analysis calls ``verify_file`` and fails rather than downloading.
 
@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import sys
+import tempfile
 import tomllib
 import urllib.request
 from collections.abc import Callable
@@ -157,7 +158,6 @@ def ensure_model(
             return target
         log.warning("model file corrupt; re-fetching", extra={"path": str(target)})
         target.unlink()
-    part = target.with_name(target.name + ".part")
     errors: list[str] = []
 
     sources: list[tuple[str, Callable[[], BinaryIO]]] = []
@@ -168,6 +168,10 @@ def ensure_model(
     sources += [(u, lambda u=u: opener(u)) for u in spec.urls]
 
     for label, open_src in sources:
+        # unique part file: two concurrent fetch-models runs never truncate each other's download
+        fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".part")
+        os.close(fd)
+        part = Path(tmp)
         try:
             with open_src() as src:
                 digest = _stream_to(part, src, spec)

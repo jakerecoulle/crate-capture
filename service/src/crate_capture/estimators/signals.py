@@ -26,6 +26,7 @@ import numpy as np
 from crate_capture.audio.io import active_seconds, peak, resample, sanitize, to_mono
 from crate_capture.estimators import downbeat as dbm
 from crate_capture.estimators import keys as km
+from crate_capture.estimators import params as prm
 from crate_capture.estimators import tempo as tm
 
 log = logging.getLogger(__name__)
@@ -139,15 +140,21 @@ def _attempt(what: str, fn, *args):
 
 
 def skey_vote(y22k: np.ndarray, model: KeyModel) -> km.KeyVote | None:
-    """Windowed S-KEY: 20 s windows, 10 s hop, each peak-normalised and run alone (RSS bound)."""
+    """Windowed S-KEY: 20 s windows, 10 s hop, each peak-normalised and run alone (RSS bound).
+
+    A window votes only if at least ``window_min_active`` of its 50 ms frames are above -50 dBFS:
+    peak normalisation would otherwise blow a noise floor up to full scale and let it vote.
+    """
+    window_s, hop_s = prm.get("key", "window_s"), prm.get("key", "hop_s")
+    min_active = prm.get("key", "window_min_active")
     dur = len(y22k) / SR_SKEY
     probs: list[np.ndarray] = []
-    for start in km.window_starts(dur):
+    for start in km.window_starts(dur, window_s, hop_s):
         a = int(round(start * SR_SKEY))
-        w = y22k[a : a + int(round(km.WINDOW_S * SR_SKEY))]
+        w = y22k[a : a + int(round(window_s * SR_SKEY))]
         pk = peak(w)
-        if pk <= 0.0:
-            continue  # a silent window has no key; it must not vote
+        if pk <= 0.0 or active_seconds(w, SR_SKEY) < min_active * len(w) / SR_SKEY - 1e-9:
+            continue  # silent or near-silent window: no key, no vote
         p = _attempt("skey", model.probs, (w / pk).astype(np.float32))
         if p is not None:
             probs.append(np.asarray(p))
@@ -211,8 +218,14 @@ def extract_signals(
 
     beats_clip = np.sort(beats) - clip_offset_s
     downs_clip = np.sort(downs) - clip_offset_s
-    ts = tm.tempo_signals(beats_clip)
-    te = tm.tempo_signals(ticks)
+    lo, hi = prm.get("bpm", "bpm_min"), prm.get("bpm", "bpm_max")
+    ts = tm.tempo_signals(beats_clip, bpm_min=lo, bpm_max=hi)
+    te = tm.tempo_signals(ticks, bpm_min=lo, bpm_max=hi)
+    notes = [
+        code
+        for code, bad in (("T_BT_IMPLAUSIBLE", ts.implausible), ("T_ES_IMPLAUSIBLE", te.implausible))
+        if bad
+    ]
     db = dbm.downbeat_signals(beats_clip, downs_clip)
     edma = es.get("edma")
 
@@ -222,7 +235,9 @@ def extract_signals(
         "n_beats": ts.n_beats,
         "t_bt": ts.bpm,
         "t_es": te.bpm,
-        "c_es": c_es if (c_es is not None and np.isfinite(c_es) and c_es >= 0) else None,
+        "c_es": c_es
+        if (c_es is not None and np.isfinite(c_es) and c_es >= 0 and not te.implausible)
+        else None,
         "drift": ts.drift,
         "ibi_cv": ts.ibi_cv,
         "phase_jumps": ts.phase_jumps,
@@ -234,6 +249,9 @@ def extract_signals(
         "es_key": [edma[0], edma[1]] if edma else None,
         "es_key_alt": {k: ([v[0], v[1]] if v else None) for k, v in es.items() if k != "edma"},
         "t_es_n": te.n_beats,
+        # Estimator notes (UPPER_SNAKE). T_*_IMPLAUSIBLE: a fit outside [bpm_min, bpm_max] was nulled;
+        # F5 treats the value as missing (as it does any null estimator).
+        "notes": notes,
         "t_meta": t_meta,
         "k_meta": k_meta,
         "health": health if health is not None else neutral_health(),

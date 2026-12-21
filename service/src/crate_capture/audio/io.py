@@ -45,6 +45,10 @@ class Audio:
 def to_mono(y: np.ndarray) -> np.ndarray:
     """(n,) or (n, ch) -> float32 (n,). Plain channel mean: a silent channel halves the level only."""
     y = np.asarray(y)
+    if np.issubdtype(y.dtype, np.signedinteger):  # raw PCM ints: scale to [-1, 1)
+        y = y.astype(np.float64) / float(-np.iinfo(y.dtype).min)
+    elif not np.issubdtype(y.dtype, np.floating):
+        raise ValueError(f"audio must be float or integer PCM, got {y.dtype}")
     if y.ndim == 2:
         y = y.mean(axis=1)
     elif y.ndim != 1:

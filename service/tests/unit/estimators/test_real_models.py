@@ -161,3 +161,28 @@ def test_t13_rss_under_2gb_on_180s(tmp_path, make_mod):
     assert out.returncode == 0, out.stderr[-2000:]
     r = json.loads(out.stdout.strip().splitlines()[-1])
     assert r["peak_rss_mb"] < 2048 and r["sk_windows"] == 17
+
+
+_DUMP = r"""
+import json, sys
+from crate_capture.audio.io import load_audio
+from crate_capture.estimators.signals import extract_signals
+a = load_audio(sys.argv[1])
+sys.stderr.write(json.dumps(extract_signals(a.samples, a.sr), sort_keys=True))
+"""
+
+
+def test_g04_deterministic_across_processes(fx):
+    """G1 snapshots need byte-identical signals from separate child processes (review m3)."""
+    outs = [
+        subprocess.run(
+            [sys.executable, "-c", _DUMP, str(fx / "click_128_Cmaj.wav")],
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )  # fmt: skip
+        for _ in range(2)
+    ]
+    assert all(o.returncode == 0 for o in outs)
+    a, b = (o.stderr.strip().splitlines()[-1] for o in outs)
+    assert a == b and json.loads(a)["t_bt"] is not None
