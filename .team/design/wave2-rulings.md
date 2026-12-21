@@ -67,3 +67,25 @@ The new codes `META_INCOMPLETE`, `TRACK_BOUNDARY_NEAR`, `REGION_HAS_GAP`, `REGIO
 - **A18.** F11 proposes threshold values in its report, and the leader commits them. F11 may add the `[estimators]` namespace to thresholds.toml (the F4/F5 key follow-up), since F5 is merged.
 - **A19.** Snapshots are keyed by analyzer version, and history is kept.
 - **A20.** Yes: add `golden` to `ci-ok`'s needs. F11 may make that one-line change in ci.yml.
+
+## F9 uploader + badge
+- **Service unreachable:** keep F3's behaviour: a red `SERVICE_UNREACHABLE` badge after 3 failed attempts (about 3 min) and one notification. The spec's grey `!` after 2 min is replaced, because a louder alert serves R1.
+- **Badge precedence, highest first:**
+  1. unresolved red alert;
+  2. dead letters;
+  3. the `needs_review` count;
+  4. the calibrating dot;
+  5. idle.
+- **Other gaps:** take the R1-safer reading, and log each choice in plan.md.
+
+## F10 scraper
+- **Hosts:** `samplette.io` and its subdomains only. The content script runs in the top frame. YouTube iframes are not touched; frame-level seek events are F21 (deferred).
+- **Fixtures:** the agent builds them. Five real saved pages are a user follow-up (morning review). Mark tests made from synthetic fixtures.
+- **Other gaps:** take the R1-safer reading, and log each choice in plan.md.
+
+## Cross-feature (from builds)
+- **F8 A14:** ack.v1 has no `ignored` status. Unknown event types are logged, never acked, and the cursor moves past them on the device. There is no contract change.
+- **Lease:** sticky, not latest-wins. F8's bench showed 21 tracks for 20 captures when two Live instances raced. F6 makes the lease sticky: a holder keeps the lease until it expires, and a second device becomes the observer.
+- **F_FULLFSYNC:** accepted, about 30 ms per upload.
+- **F17 `/label` origin allow-list:** a follow-up for F17.
+- **F7's 5 new reason codes:** they need rows in F5's REASONS table and docs/confidence.md. This is a small task done now, before F12.
