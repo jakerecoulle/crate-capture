@@ -66,6 +66,23 @@ R10: `background.ts` `notify()` does catch, log at error level, and the badge an
 
 Not a gap: the missing assurance.md. The R1 gate is not touched by F9 (it transports and surfaces results; the silent-error rate belongs to F5/F11).
 
-## Verdict: BLOCK
+## Verdict (first pass, 1751ece): BLOCK
 
 Reasons: R10 (an R1 alert-delivery path) has no proving test, and the minors are not logged (DoD 7). Both are small. Re-check after items 1 and 2 land; item 3 can follow with the release docs if the leader accepts it as a logged minor.
+
+## Re-check at 19783a6 (+ assurance 290cc34)
+
+Runs: vitest 341 passed/2 skipped; tsc exit 0; wxt build OK; Playwright CI set 25 passed, 4 skipped (new R10 e2e green); `gh pr checks 94` extension, capture-e2e, ci-ok pass (run 50855371025).
+
+| Gap | Result |
+|---|---|
+| R10 | Fixed. `notify()` no longer throws: logs ALERT_FAILED, holds an ALERT_FAILED condition (source `notify`, red badge, popup), does not log "notify" as delivered, clears on a later good notification. e2e `F9-R10` covers a sync throw and a rejected promise, the badge, popup and log counts. Code is in `alert-codes.ts`, so the source-scan test covers it. |
+| Follow-ups | Logged in `.team/followups.md` (F9 section): S3 major, N3 minor, bench-7 minors, label-page minor. |
+| Docs | `docs/capture-notes.md` now covers the F9 codes and badge order. |
+| N3 | Migration code present; no dedicated test found (assurance is to re-check on an upgraded profile). Minor, logged, one-time upgrade path; not a block. |
+
+S3 (poison head record, deferred): safe to defer under R1. The failure is loud: SERVICE_UNREACHABLE goes red after 3 failures naming the code, survives dismiss and re-arm (B3-1/B3-2), and only a real upload answer clears it. No capture is lost and the WAV stays in the outbox. What is left is an R9 delivery and load cost (queue blocked, up to 50 MB re-POSTed about every 30 s). It stays a logged major for the leader or user, and must be decided before release.
+
+Assurance (SHIP WITH FOLLOW-UPS, no blocker or major) was run on 5aaf00c, not on 19783a6. Its R10/N3 code was not in that run; the e2e above covers R10.
+
+## Verdict: PASS
