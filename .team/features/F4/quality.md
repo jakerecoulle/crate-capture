@@ -20,7 +20,7 @@ Branch team/f4-estimators @ dad58fc. Peer review: APPROVE (re-review). Assurance
 | 5 Assurance | Pending (parallel) |
 | 6 Docs | Partly: no README change; fetch command and `CRATE_CAPTURE_MODELS_DIR` are documented in bench.md/plan only. Log as follow-up |
 | 7 No open blocker/major | Met. Deferred minors m7 (anchor past clip end), m8 (antiphase), m6 (stdout doc) must be in `followups.md` (see gaps) |
-| 8 Traceability | Updated: R3 estimators part "built/tested"; R1 not advanced |
+| 8 Traceability | Not edited on this branch (avoids a merge conflict on main's matrix). Honest status: R3 estimator part "tested" (synthetic), R1 unchanged "designed"; leader applies on merge |
 
 ## R1 (confidence signals): F4 supplies inputs only, and does so honestly
 - Every signal F4 emits that F5 scores is present or explicitly null; a failed or implausible estimator gives null plus `notes` (`T_ES_IMPLAUSIBLE`/`T_BT_IMPLAUSIBLE`), never a bogus value (M1 fix, tested including the real-Essentia click-then-silence repro). Silence gives all-null (no model call). Near-silent S-KEY windows do not vote (M2).
