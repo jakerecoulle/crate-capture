@@ -1,0 +1,563 @@
+{
+  "schema": "lom-selftest/1",
+  "fixtures": [
+    {
+      "file": "click_120bpm_lead0.25s.wav",
+      "bpm": 120.0,
+      "first_downbeat_s": 0.25,
+      "bars": 8,
+      "sample_rate": 44100,
+      "frames": 738675,
+      "duration_s": 16.75,
+      "first_onset_frame": 11025,
+      "level": "green",
+      "marker_mode": "two",
+      "track_name": "Selftest – 120 click",
+      "clip_name": "120 BPM · C maj",
+      "color_rgb": 4047616,
+      "markers": [
+        [
+          0.0,
+          0.25
+        ],
+        [
+          32.0,
+          16.25
+        ]
+      ],
+      "request": {
+        "id": "selftest-click_120bpm_lead0.25s.wav",
+        "mode": "insert",
+        "ops": [
+          [
+            "find_clip_by_path",
+            "$FIXTURES/click_120bpm_lead0.25s.wav"
+          ],
+          [
+            "create_audio_track"
+          ],
+          [
+            "set_track_name",
+            "$track",
+            "Selftest – 120 click"
+          ],
+          [
+            "create_audio_clip",
+            "$track",
+            0,
+            "$FIXTURES/click_120bpm_lead0.25s.wav"
+          ],
+          [
+            "set_warping",
+            "$clip",
+            1
+          ],
+          [
+            "remove_existing_warp_markers",
+            "$clip"
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            0.0,
+            0.25
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            32.0,
+            16.25
+          ],
+          [
+            "set_clip_color",
+            "$clip",
+            4047616
+          ],
+          [
+            "set_clip_name",
+            "$clip",
+            "120 BPM · C maj"
+          ],
+          [
+            "readback",
+            {
+              "level": "green"
+            }
+          ]
+        ]
+      }
+    },
+    {
+      "file": "click_93bpm_lead0.5s.wav",
+      "bpm": 93.0,
+      "first_downbeat_s": 0.5,
+      "bars": 8,
+      "sample_rate": 44100,
+      "frames": 954552,
+      "duration_s": 21.64517,
+      "first_onset_frame": 22050,
+      "level": "yellow",
+      "marker_mode": "two",
+      "track_name": "Selftest – 93 click",
+      "clip_name": "93 BPM? (186) · D min / F maj?",
+      "color_rgb": 16770560,
+      "markers": [
+        [
+          0.0,
+          0.5
+        ],
+        [
+          32.0,
+          21.14516129
+        ]
+      ],
+      "request": {
+        "id": "selftest-click_93bpm_lead0.5s.wav",
+        "mode": "insert",
+        "ops": [
+          [
+            "find_clip_by_path",
+            "$FIXTURES/click_93bpm_lead0.5s.wav"
+          ],
+          [
+            "create_audio_track"
+          ],
+          [
+            "set_track_name",
+            "$track",
+            "Selftest – 93 click"
+          ],
+          [
+            "create_audio_clip",
+            "$track",
+            0,
+            "$FIXTURES/click_93bpm_lead0.5s.wav"
+          ],
+          [
+            "set_warping",
+            "$clip",
+            1
+          ],
+          [
+            "remove_existing_warp_markers",
+            "$clip"
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            0.0,
+            0.5
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            32.0,
+            21.14516129
+          ],
+          [
+            "set_clip_color",
+            "$clip",
+            16770560
+          ],
+          [
+            "set_clip_name",
+            "$clip",
+            "93 BPM? (186) · D min / F maj?"
+          ],
+          [
+            "readback",
+            {
+              "level": "yellow"
+            }
+          ]
+        ]
+      }
+    },
+    {
+      "file": "click_100bpm_lead0s.wav",
+      "bpm": 100.0,
+      "first_downbeat_s": 0.0,
+      "bars": 8,
+      "sample_rate": 44100,
+      "frames": 868770,
+      "duration_s": 19.7,
+      "first_onset_frame": 0,
+      "level": "red",
+      "marker_mode": "per_beat",
+      "track_name": "Selftest – 100 click",
+      "clip_name": "100 BPM? · ?? key !",
+      "color_rgb": 16725558,
+      "markers": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          1.0,
+          0.6
+        ],
+        [
+          2.0,
+          1.2
+        ],
+        [
+          3.0,
+          1.8
+        ],
+        [
+          4.0,
+          2.4
+        ],
+        [
+          5.0,
+          3.0
+        ],
+        [
+          6.0,
+          3.6
+        ],
+        [
+          7.0,
+          4.2
+        ],
+        [
+          8.0,
+          4.8
+        ],
+        [
+          9.0,
+          5.4
+        ],
+        [
+          10.0,
+          6.0
+        ],
+        [
+          11.0,
+          6.6
+        ],
+        [
+          12.0,
+          7.2
+        ],
+        [
+          13.0,
+          7.8
+        ],
+        [
+          14.0,
+          8.4
+        ],
+        [
+          15.0,
+          9.0
+        ],
+        [
+          16.0,
+          9.6
+        ],
+        [
+          17.0,
+          10.2
+        ],
+        [
+          18.0,
+          10.8
+        ],
+        [
+          19.0,
+          11.4
+        ],
+        [
+          20.0,
+          12.0
+        ],
+        [
+          21.0,
+          12.6
+        ],
+        [
+          22.0,
+          13.2
+        ],
+        [
+          23.0,
+          13.8
+        ],
+        [
+          24.0,
+          14.4
+        ],
+        [
+          25.0,
+          15.0
+        ],
+        [
+          26.0,
+          15.6
+        ],
+        [
+          27.0,
+          16.2
+        ],
+        [
+          28.0,
+          16.8
+        ],
+        [
+          29.0,
+          17.4
+        ],
+        [
+          30.0,
+          18.0
+        ],
+        [
+          31.0,
+          18.6
+        ]
+      ],
+      "request": {
+        "id": "selftest-click_100bpm_lead0s.wav",
+        "mode": "insert",
+        "ops": [
+          [
+            "find_clip_by_path",
+            "$FIXTURES/click_100bpm_lead0s.wav"
+          ],
+          [
+            "create_audio_track"
+          ],
+          [
+            "set_track_name",
+            "$track",
+            "Selftest – 100 click"
+          ],
+          [
+            "create_audio_clip",
+            "$track",
+            0,
+            "$FIXTURES/click_100bpm_lead0s.wav"
+          ],
+          [
+            "set_warping",
+            "$clip",
+            1
+          ],
+          [
+            "remove_existing_warp_markers",
+            "$clip"
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            0.0,
+            0.0
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            1.0,
+            0.6
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            2.0,
+            1.2
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            3.0,
+            1.8
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            4.0,
+            2.4
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            5.0,
+            3.0
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            6.0,
+            3.6
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            7.0,
+            4.2
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            8.0,
+            4.8
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            9.0,
+            5.4
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            10.0,
+            6.0
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            11.0,
+            6.6
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            12.0,
+            7.2
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            13.0,
+            7.8
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            14.0,
+            8.4
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            15.0,
+            9.0
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            16.0,
+            9.6
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            17.0,
+            10.2
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            18.0,
+            10.8
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            19.0,
+            11.4
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            20.0,
+            12.0
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            21.0,
+            12.6
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            22.0,
+            13.2
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            23.0,
+            13.8
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            24.0,
+            14.4
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            25.0,
+            15.0
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            26.0,
+            15.6
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            27.0,
+            16.2
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            28.0,
+            16.8
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            29.0,
+            17.4
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            30.0,
+            18.0
+          ],
+          [
+            "add_warp_marker",
+            "$clip",
+            31.0,
+            18.6
+          ],
+          [
+            "set_clip_color",
+            "$clip",
+            16725558
+          ],
+          [
+            "set_clip_name",
+            "$clip",
+            "100 BPM? · ?? key !"
+          ],
+          [
+            "readback",
+            {
+              "level": "red"
+            }
+          ]
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,761 @@
+// crate-capture Live op-executor (F2). Spec: .team/design/implementation.md section 5.
+//
+// ES5 only: the same file loads in Max 9 `v8` (the engine the device uses) and in
+// legacy `js` (kept for parity checks). The device loads it as [v8 lom.js v8].
+//
+// Inlet messages:
+//   exec <json>           run one request {id, mode:"insert"|"apply", confirm_replace?, ops:[...]}
+//   selftest              run fixtures/manifest.json (read with Dict) from the device folder
+//   selftest_with <json>  same, manifest given inline (used by tools/m1_insert.py over OSC)
+//   ping, loadready
+// Outlet 0:
+//   /lom/log <line>       every log line (also to the Max console)
+//   /lom/result <json>    one per exec: {id, status, error?, readback, timing_ms, engine}
+//
+// Ops (whitelist; anything else is rejected before any Live call):
+//   find_clip_by_path path | create_audio_track | set_track_name $track s |
+//   create_audio_clip $track 0 path | set_warping $clip 1 | remove_existing_warp_markers $clip |
+//   add_warp_marker $clip beat sec | set_clip_color $clip rgb | set_clip_name $clip s |
+//   readback {level}
+// In mode "apply" the only ref is $selected_clip (the clip in Live's detail view) and
+// create_*/find_* are not allowed (F14 Apply).
+//
+// Live facts this file relies on (S2, Live 12.4.16, see docs/live-api-notes.md):
+//   * add_warp_marker takes a JSON string {"beat_time","sample_time"}; sample_time is SECONDS.
+//   * a marker added in the same tick as warping=1 lands.
+//   * Live keeps at least 2 warp markers: remove_warp_marker on the last two is ignored.
+//   * add_warp_marker on a beat that already holds a marker is ignored. A fresh clip has
+//     auto markers at beat 0 and at Live's guessed end beat, so markers are reconciled,
+//     never "cleared then added".
+//   * patcher.filepath is the device FOLDER inside Live.
+
+autowatch = 1;
+inlets = 1;
+outlets = 1;
+
+var ENGINE = (typeof jsarguments !== "undefined" && jsarguments.length > 1) ? String(jsarguments[1]) : "unknown";
+var VERSION = "f2-1";
+var TOL_S = 0.002;          // marker sample_time tolerance (2 ms)
+var TOL_BEAT = 1e-6;        // marker beat_time tolerance
+var WARP_RETRY_MS = 100;    // re-read warping every 100 ms ...
+var WARP_RETRIES = 10;      // ... for up to 1 s
+var RECONCILE_ROUNDS = 6;
+var RED_RGB = 0xFF3636;
+// color_index Live snaps each level color to. null = not recorded yet: the self-test
+// prints "RECORD color_index" lines; copy them here and into docs/live-api-notes.md.
+var COLOR_INDEX = { green: null, yellow: null, red: null };
+var LEVELS = ["green", "yellow", "red"];
+
+var SELF = this;
+var LOGFILE = null;
+var DEVICE_DIR = null;
+
+// ---------------------------------------------------------------- small helpers
+function isArr(v) {
+    return Object.prototype.toString.call(v) === "[object Array]" ||
+        (v !== null && typeof v === "object" && typeof v.length === "number" && typeof v !== "string");
+}
+function first(v) { return isArr(v) ? v[0] : v; }
+function joinStr(v) {
+    if (isArr(v)) {
+        var p = [];
+        for (var i = 0; i < v.length; i++) { p.push(String(v[i])); }
+        return p.join(" ");
+    }
+    return (v === null || v === undefined) ? "" : String(v);
+}
+function num(v) { return Number(first(v)); }
+function endsWith(s, suf) { return s.length >= suf.length && s.substring(s.length - suf.length) === suf; }
+function posixFromMax(p) {
+    // "Macintosh HD:/Users/x/y" -> "/Users/x/y"
+    p = String(p);
+    var i = p.indexOf(":/");
+    return i >= 0 ? p.substring(i + 1) : p;
+}
+function dirname(p) { var i = p.lastIndexOf("/"); return i >= 0 ? p.substring(0, i) : "."; }
+// Live's patcher.filepath is the device's FOLDER; Max's is the file. Handle both.
+function deviceDir(p) {
+    p = String(p).replace(/\/+$/, "");
+    return /\.(amxd|maxpat)$/i.test(p) ? dirname(p) : p;
+}
+
+// LiveAPI.get() on a dict property returns a JSON string, an array holding one, or
+// an array of tokens, depending on engine. Recover the object.
+function parseDictProp(raw) {
+    if (raw === null || raw === undefined) { return null; }
+    if (typeof raw === "object" && !isArr(raw)) { return raw; }
+    var s = String(joinStr(raw));
+    var a = s.indexOf("{"), b = s.lastIndexOf("}");
+    if (a < 0 || b < a) { return null; }
+    try { return JSON.parse(s.substring(a, b + 1)); } catch (e) { return null; }
+}
+function markerList(obj) {
+    if (!obj) { return []; }
+    var m = obj.warp_markers !== undefined ? obj.warp_markers : obj;
+    if (!isArr(m)) { return []; }
+    var out = [];
+    for (var i = 0; i < m.length; i++) {
+        out.push({ beat_time: Number(m[i].beat_time), sample_time: Number(m[i].sample_time) });
+    }
+    out.sort(function (x, y) { return x.beat_time - y.beat_time; });
+    return out;
+}
+function sameMarker(a, b) {
+    return Math.abs(a.beat_time - b.beat_time) < TOL_BEAT && Math.abs(a.sample_time - b.sample_time) <= TOL_S;
+}
+function indexOfMarker(list, m) {
+    for (var i = 0; i < list.length; i++) { if (sameMarker(list[i], m)) { return i; } }
+    return -1;
+}
+function hasBeat(list, beat) {
+    for (var i = 0; i < list.length; i++) { if (Math.abs(list[i].beat_time - beat) < TOL_BEAT) { return true; } }
+    return false;
+}
+function fmtMarkers(list) {
+    var s = [];
+    var n = Math.min(list.length, 6);
+    for (var i = 0; i < n; i++) { s.push(list[i].beat_time + "b@" + list[i].sample_time.toFixed(4) + "s"); }
+    if (list.length > n) { s.push("... +" + (list.length - n)); }
+    return list.length + " [" + s.join(" ") + "]";
+}
+function parseIds(raw) {
+    var t = joinStr(raw).split(/\s+/), out = [];
+    for (var i = 0; i < t.length - 1; i++) {
+        if (t[i] === "id") { out.push(Number(t[i + 1])); i++; }
+    }
+    return out;
+}
+function now() { return new Date().getTime(); }
+
+function LomError(code, message) { this.code = code; this.message = message; }
+function fail(code, message) { throw new LomError(code, message); }
+
+// ---------------------------------------------------------------- logging
+function log(s) {
+    var line = "[" + ENGINE + "] " + s;
+    post(line + "\n");
+    outlet(0, "/lom/log", line);
+    if (LOGFILE) {
+        try {
+            var f = new File(LOGFILE, "readwrite");
+            if (!f.isopen) { f = new File(LOGFILE, "write"); }
+            if (f.isopen) { f.position = f.eof; f.writeline(line); f.close(); }
+        } catch (e) { /* best effort */ }
+    }
+}
+
+// ---------------------------------------------------------------- op table + validation
+// arg kinds: "str", "num", "ref:<name>", "zero", "one", "obj"
+var OPS = {
+    find_clip_by_path:            { args: ["str"], insertOnly: true },
+    create_audio_track:           { args: [], insertOnly: true },
+    set_track_name:               { args: ["ref:$track", "str"], insertOnly: true },
+    create_audio_clip:            { args: ["ref:$track", "zero", "str"], insertOnly: true },
+    set_warping:                  { args: ["clip", "one"] },
+    remove_existing_warp_markers: { args: ["clip"] },
+    add_warp_marker:              { args: ["clip", "num", "num"] },
+    set_clip_color:               { args: ["clip", "num"] },
+    set_clip_name:                { args: ["clip", "str"] },
+    readback:                     { args: ["obj"] }
+};
+
+function validate(req) {
+    if (!req || typeof req !== "object") { return "request is not an object"; }
+    var mode = req.mode === undefined ? "insert" : req.mode;
+    if (mode !== "insert" && mode !== "apply") { return "bad mode " + mode; }
+    var ops = req.ops;
+    if (!isArr(ops) || ops.length === 0) { return "ops must be a non-empty array"; }
+    var clipRef = mode === "insert" ? "$clip" : "$selected_clip";
+    var have = { "$selected_clip": mode === "apply" };
+    var counts = {}, path0 = null, lastMarker = null;
+    for (var i = 0; i < ops.length; i++) {
+        var op = ops[i];
+        if (!isArr(op) || typeof op[0] !== "string") { return "op " + i + " is not [name, ...args]"; }
+        var spec = OPS.hasOwnProperty(op[0]) ? OPS[op[0]] : null;
+        if (!spec) { return { code: "OP_NOT_ALLOWED", message: "op " + i + " '" + op[0] + "' is not whitelisted" }; }
+        if (op.length - 1 !== spec.args.length) { return "op " + i + " " + op[0] + " takes " + spec.args.length + " args"; }
+        if (mode === "apply" && spec.insertOnly) { return "op " + i + " " + op[0] + " is not allowed in apply mode"; }
+        counts[op[0]] = (counts[op[0]] || 0) + 1;
+        for (var a = 0; a < spec.args.length; a++) {
+            var k = spec.args[a], v = op[a + 1];
+            var bad = (k === "str" && (typeof v !== "string" || v.length === 0)) ||
+                (k === "num" && (typeof v !== "number" || !isFinite(v))) ||
+                (k === "zero" && v !== 0) || (k === "one" && v !== 1) ||
+                (k === "obj" && (v === null || typeof v !== "object" || isArr(v))) ||
+                (k === "clip" && v !== clipRef) ||
+                (k.indexOf("ref:") === 0 && v !== k.substring(4));
+            if (bad) { return "op " + i + " " + op[0] + " arg " + (a + 1) + " must be " + (k === "clip" ? clipRef : k); }
+            if ((k === "clip" || k.indexOf("ref:") === 0) && !have[v]) { return "op " + i + " uses " + v + " before it exists"; }
+        }
+        if (op[0] === "find_clip_by_path" && i !== 0) { return "find_clip_by_path must be the first op"; }
+        if (op[0] === "create_audio_track") { have["$track"] = true; }
+        if (op[0] === "create_audio_clip") { have["$clip"] = true; }
+        if (op[0] === "readback" && i !== ops.length - 1) { return "readback must be the last op"; }
+        if (op[0] === "readback" && op[1].level !== undefined && LEVELS.indexOf(op[1].level) < 0) { return "bad level " + op[1].level; }
+        if ((op[0] === "find_clip_by_path" && op[1].charAt(0) !== "/") || (op[0] === "create_audio_clip" && op[3].charAt(0) !== "/")) {
+            return "op " + i + " " + op[0] + " needs an absolute path";
+        }
+        if (op[0] === "find_clip_by_path" && mode === "insert" && path0 === null) { path0 = op[1]; }
+        if (op[0] === "create_audio_clip" && path0 !== null && op[3] !== path0) { return "create_audio_clip path differs from find_clip_by_path"; }
+        if (op[0] === "add_warp_marker") {
+            if (op[3] < 0) { return "op " + i + " sample_time < 0"; }
+            if (lastMarker && !(op[2] > lastMarker[0] && op[3] > lastMarker[1])) {
+                return "op " + i + " warp markers must strictly increase in beat_time and sample_time";
+            }
+            lastMarker = [op[2], op[3]];
+        }
+    }
+    if ((counts.create_audio_track || 0) > 1 || (counts.create_audio_clip || 0) > 1) { return "at most one create_audio_track/create_audio_clip"; }
+    if ((counts.add_warp_marker || 0) === 1) { return { code: "MARKERS_LT_2", message: "set at least 2 warp markers (Live's guessed tempo wins otherwise)" }; }
+    if (mode === "insert" && counts.create_audio_clip && !counts.create_audio_track) { return "create_audio_clip needs create_audio_track"; }
+    return null;
+}
+
+// ---------------------------------------------------------------- execution
+function Exec(req, done) {
+    this.req = req;
+    this.id = req && req.id !== undefined ? String(req.id) : "";
+    this.mode = req && req.mode === "apply" ? "apply" : "insert";
+    this.ops = req ? req.ops : [];
+    this.done = done;
+    this.i = 0;
+    this.t0 = now();
+    this.trackId = 0; this.trackOwned = false;
+    this.clipId = 0; this.clipOwned = false;
+    this.slotId = 0;
+    this.filePath = null;
+    this.trackName = null; this.clipName = null; this.color = null;
+    this.warpingSet = false; this.warpTries = 0;
+    this.replace = false;      // remove_existing_warp_markers ran on this clip
+    this.planned = [];
+    this.reconcileDue = false;
+    this.rounds = 0;
+    this.status = null;
+}
+
+function api(path) { return new LiveAPI(path); }
+
+// Every Live mutation goes through mutCall/mutSet. role is what the caller believes
+// the object is; the guard checks it against the ids this op list owns.
+function guard(ex, role, obj, kind, name, args) {
+    var id = Number(obj.id), ok = false;
+    if (kind === "call") {
+        if (name === "create_audio_track") { ok = role === "song" && args.length === 1 && args[0] === -1; }
+        else if (name === "create_audio_clip") { ok = role === "slot" && ex.trackOwned && id === ex.slotId && id !== 0; }
+        else if (name === "add_warp_marker" || name === "remove_warp_marker") { ok = role === "clip" && id === ex.clipId && ex.clipOwned; }
+    } else if (kind === "set") {
+        if (name === "name") {
+            ok = (role === "track" && id === ex.trackId && ex.trackOwned) || (role === "clip" && id === ex.clipId && ex.clipOwned);
+        } else if (name === "color" && role === "track") {
+            ok = id === ex.trackId && ex.trackOwned;   // only to flag a failed insert (no clip)
+        } else if (name === "color" || name === "warping") {
+            ok = role === "clip" && id === ex.clipId && ex.clipOwned;
+        }
+    }
+    if (!ok) { fail("GUARDRAIL", "refused " + kind + " " + name + " on " + role + " id " + id); }
+}
+function mutCall(ex, role, obj, name, args) {
+    guard(ex, role, obj, "call", name, args);
+    if (args.length === 0) { return obj.call(name); }
+    if (args.length === 1) { return obj.call(name, args[0]); }
+    return obj.call(name, args[0], args[1]);
+}
+function mutSet(ex, role, obj, name, v) {
+    guard(ex, role, obj, "set", name, [v]);
+    obj.set(name, v);
+}
+
+function trackIds() { return parseIds(api("live_set").get("tracks")); }
+function trackIndex(id) {
+    var ids = trackIds();
+    for (var i = 0; i < ids.length; i++) { if (ids[i] === id) { return i; } }
+    return -1;
+}
+function clipObj(ex) { return api("id " + ex.clipId); }
+function readMarkers(clip) { return markerList(parseDictProp(clip.get("warp_markers"))); }
+function addMarker(ex, clip, m) {
+    // Form B (S2): one JSON string, sample_time in seconds. Works in v8 and js.
+    mutCall(ex, "clip", clip, "add_warp_marker", [JSON.stringify({ beat_time: m.beat_time, sample_time: m.sample_time })]);
+}
+function removeMarker(ex, clip, beat) { mutCall(ex, "clip", clip, "remove_warp_marker", [beat]); }
+
+function findClipByPath(path) {
+    var ids = trackIds();
+    for (var t = 0; t < ids.length; t++) {
+        var tr = api("live_set tracks " + t);
+        var n = tr.getcount("clip_slots");
+        for (var s = 0; s < n; s++) {
+            var slot = api("live_set tracks " + t + " clip_slots " + s);
+            if (num(slot.get("has_clip")) !== 1) { continue; }
+            var c = api("live_set tracks " + t + " clip_slots " + s + " clip");
+            if (num(c.get("is_audio_clip")) !== 1) { continue; }
+            if (joinStr(c.get("file_path")) === path) {
+                return { track: t, slot: s, trackId: ids[t], clipId: Number(c.id) };
+            }
+        }
+    }
+    return null;
+}
+
+// Converge the clip's markers to exactly the planned set (see header: min-2 rule and
+// no-op adds on occupied beats). Extras are only removed when this op list replaced
+// the markers (remove_existing_warp_markers).
+function unmatched(list, planned) {
+    var out = [];
+    for (var i = 0; i < list.length; i++) { if (indexOfMarker(planned, list[i]) < 0) { out.push(list[i]); } }
+    return out;
+}
+function missing(list, planned) {
+    var out = [];
+    for (var i = 0; i < planned.length; i++) { if (indexOfMarker(list, planned[i]) < 0) { out.push(planned[i]); } }
+    return out;
+}
+function reconcile(ex) {
+    var clip = clipObj(ex), planned = ex.planned, helper = null, r;
+    for (r = 0; r < RECONCILE_ROUNDS; r++) {
+        var list = readMarkers(clip);
+        var miss = missing(list, planned);
+        var extra = ex.replace ? unmatched(list, planned) : [];
+        if (miss.length === 0 && extra.length === 0) { break; }
+        var before = list.length + ":" + miss.length + ":" + extra.length;
+        var i;
+        for (i = 0; i < miss.length; i++) {
+            if (!hasBeat(list, miss[i].beat_time)) { addMarker(ex, clip, miss[i]); list = readMarkers(clip); }
+        }
+        if (ex.replace) {
+            // extras sitting on a planned beat first: they block that add
+            extra = unmatched(list, planned);
+            extra.sort(function (a, b) { return (hasBeat(planned, b.beat_time) ? 1 : 0) - (hasBeat(planned, a.beat_time) ? 1 : 0); });
+            for (i = 0; i < extra.length; i++) {
+                var cur = readMarkers(clip);
+                if (indexOfMarker(cur, extra[i]) < 0) { continue; }
+                if (helper && sameMarker(extra[i], helper)) {
+                    if (missing(cur, planned).length) { continue; }   // keep the helper until the plan is in
+                    helper = null;
+                }
+                removeMarker(ex, clip, extra[i].beat_time);
+            }
+            list = readMarkers(clip);
+        }
+        var after = list.length + ":" + missing(list, planned).length + ":" + (ex.replace ? unmatched(list, planned).length : 0);
+        if (ex.replace && after === before && !helper && planned.length >= 2 && missing(list, planned).length > 0) {
+            // Stuck at Live's 2-marker floor: a blocking marker can't be removed and a planned
+            // add is refused (occupied beat or out of order). Add a helper halfway between the
+            // first two markers (always free and in order) so the blocker can go; the helper
+            // is removed once the plan is complete.
+            var p0 = list.length >= 2 ? list[0] : planned[0], p1 = list.length >= 2 ? list[1] : planned[1];
+            helper = { beat_time: (p0.beat_time + p1.beat_time) / 2, sample_time: (p0.sample_time + p1.sample_time) / 2 };
+            if (!hasBeat(list, helper.beat_time)) { addMarker(ex, clip, helper); } else { helper = null; }
+        }
+    }
+    ex.rounds += r;
+    ex.reconcileDue = false;
+}
+
+var HANDLERS = {
+    find_clip_by_path: function (ex, op) {
+        var t0 = now();
+        var f = findClipByPath(op[1]);
+        ex.scanMs = now() - t0;
+        if (f) {
+            ex.found = f;
+            ex.clipId = f.clipId; ex.trackId = f.trackId;
+            ex.status = "duplicate";
+            return { stop: true };
+        }
+    },
+    create_audio_track: function (ex) {
+        var song = api("live_set");
+        var before = trackIds();
+        mutCall(ex, "song", song, "create_audio_track", [-1]);
+        var after = trackIds(), fresh = [];
+        for (var i = 0; i < after.length; i++) { if (before.indexOf(after[i]) < 0) { fresh.push(after[i]); } }
+        if (fresh.length !== 1) { fail("TRACK_CREATE_FAILED", "expected 1 new track, got " + fresh.length); }
+        ex.trackId = fresh[0]; ex.trackOwned = true;
+    },
+    set_track_name: function (ex, op) {
+        mutSet(ex, "track", api("id " + ex.trackId), "name", op[2]);
+        ex.trackName = op[2];
+    },
+    create_audio_clip: function (ex, op) {
+        var idx = trackIndex(ex.trackId);
+        if (idx < 0) { fail("CLIP_CREATE_FAILED", "own track vanished"); }
+        var slot = api("live_set tracks " + idx + " clip_slots 0");
+        ex.slotId = Number(slot.id);
+        mutCall(ex, "slot", slot, "create_audio_clip", [op[3]]);
+        if (num(slot.get("has_clip")) !== 1) { fail("CLIP_CREATE_FAILED", "slot 0 has no clip after create_audio_clip(" + op[3] + ")"); }
+        var c = api("live_set tracks " + idx + " clip_slots 0 clip");
+        ex.clipId = Number(c.id); ex.clipOwned = true;
+        ex.filePath = op[3];
+    },
+    set_warping: function (ex) {
+        var c = clipObj(ex);
+        if (!ex.warpingSet) { mutSet(ex, "clip", c, "warping", 1); ex.warpingSet = true; }
+        if (num(c.get("warping")) === 1) { return; }
+        if (++ex.warpTries > WARP_RETRIES) { fail("WARP_TIMEOUT", "warping still 0 after " + (WARP_RETRIES * WARP_RETRY_MS) + " ms"); }
+        return { waitMs: WARP_RETRY_MS, again: true };
+    },
+    remove_existing_warp_markers: function (ex) {
+        var c = clipObj(ex);
+        var list = readMarkers(c);
+        ex.replace = true;
+        for (var i = 0; i < list.length; i++) { removeMarker(ex, c, list[i].beat_time); }
+        ex.leftAfterRemove = readMarkers(c).length;
+    },
+    add_warp_marker: function (ex, op) {
+        var m = { beat_time: op[2], sample_time: op[3] };
+        ex.planned.push(m);
+        ex.reconcileDue = true;
+        var c = clipObj(ex);
+        if (!hasBeat(readMarkers(c), m.beat_time)) { addMarker(ex, c, m); }
+    },
+    set_clip_color: function (ex, op) { mutSet(ex, "clip", clipObj(ex), "color", op[2]); ex.color = op[2]; },
+    set_clip_name: function (ex, op) { mutSet(ex, "clip", clipObj(ex), "name", op[2]); ex.clipName = op[2]; },
+    readback: function (ex, op) {
+        ex.level = op[1].level;
+        var rb = readback(ex);
+        if (!rb.ok && rb.markerFail && ex.planned.length) {
+            log("markers off after reconcile; retry once :: " + fmtMarkers(rb.warp_markers));
+            reconcile(ex);
+            rb = readback(ex);
+        }
+        ex.rb = rb;
+        if (!rb.ok) { fail(rb.markerFail ? "WARP_FAILED" : "READBACK_MISMATCH", rb.failed.join("; ")); }
+    }
+};
+
+function readback(ex) {
+    var c = clipObj(ex);
+    var idx = trackIndex(ex.trackId);
+    var rb = {
+        track_name: idx >= 0 ? joinStr(api("live_set tracks " + idx).get("name")) : null,
+        clip_name: joinStr(c.get("name")),
+        color: num(c.get("color")),
+        color_index: num(c.get("color_index")),
+        warping: num(c.get("warping")),
+        warp_markers: readMarkers(c),
+        file_path: joinStr(c.get("file_path")),
+        checks: [], failed: [], extra_markers: [], ok: true, markerFail: false
+    };
+    function chk(name, ok, detail, isMarker) {
+        rb.checks.push({ name: name, ok: !!ok, detail: detail });
+        if (!ok) { rb.ok = false; rb.failed.push(name + (detail !== undefined ? " (" + detail + ")" : "")); if (isMarker) { rb.markerFail = true; } }
+    }
+    if (ex.trackName !== null) { chk("track_name", rb.track_name === ex.trackName, rb.track_name); }
+    if (ex.clipName !== null) { chk("clip_name", rb.clip_name === ex.clipName, rb.clip_name); }
+    if (ex.filePath !== null) { chk("file_path", rb.file_path === ex.filePath, rb.file_path); }
+    if (ex.warpingSet) { chk("warping", rb.warping === 1, rb.warping); }
+    if (ex.level && COLOR_INDEX[ex.level] !== null && COLOR_INDEX[ex.level] !== undefined) {
+        chk("color_index", rb.color_index === COLOR_INDEX[ex.level], rb.color_index + " want " + COLOR_INDEX[ex.level]);
+    }
+    if (ex.planned.length) {
+        var miss = missing(rb.warp_markers, ex.planned);
+        chk("markers", miss.length === 0, miss.length ? "missing " + fmtMarkers(miss) + " have " + fmtMarkers(rb.warp_markers) : ex.planned.length + " ok", true);
+        if (ex.replace) {
+            // Clarification 2026-12-20: the marker set must EQUAL the plan. A leftover Live
+            // auto marker keeps a guessed tempo, so it is a failure (EXTRA_MARKER).
+            rb.extra_markers = unmatched(rb.warp_markers, ex.planned);
+            chk("markers_equal_plan", rb.extra_markers.length === 0,
+                rb.extra_markers.length ? "EXTRA_MARKER " + fmtMarkers(rb.extra_markers) : rb.warp_markers.length + " == " + ex.planned.length, true);
+        }
+    }
+    return rb;
+}
+
+function plainReadback(ex) {
+    // readback of a clip we did not create (duplicate): report, no checks
+    var c = clipObj(ex), idx = trackIndex(ex.trackId);
+    return {
+        track_name: idx >= 0 ? joinStr(api("live_set tracks " + idx).get("name")) : null,
+        clip_name: joinStr(c.get("name")), color: num(c.get("color")), color_index: num(c.get("color_index")),
+        warping: num(c.get("warping")), warp_markers: readMarkers(c), file_path: joinStr(c.get("file_path")),
+        location: ex.found ? { track: ex.found.track, slot: ex.found.slot } : null, checks: []
+    };
+}
+
+// After a failure once the clip exists: keep it, make it loud (R1): red, name ends " !".
+var TRACK_FAILED_NAME = "? capture failed";
+function markFailed(ex) {
+    if (!ex.clipOwned) {
+        // Clip creation failed on our new track: never delete it (guardrail); make it loud.
+        if (ex.trackOwned && ex.mode === "insert") {
+            try {
+                var t = api("id " + ex.trackId);
+                mutSet(ex, "track", t, "name", TRACK_FAILED_NAME); ex.trackName = TRACK_FAILED_NAME;
+                mutSet(ex, "track", t, "color", RED_RGB);
+            } catch (e0) { log("markFailed(track): " + (e0 && e0.message ? e0.message : e0)); }
+        }
+        return;
+    }
+    try {
+        var c = clipObj(ex);
+        var name = ex.clipName !== null ? ex.clipName : joinStr(c.get("name"));
+        if (!endsWith(name, "!")) { name = name + " !"; }
+        mutSet(ex, "clip", c, "name", name); ex.clipName = name;
+        mutSet(ex, "clip", c, "color", RED_RGB);
+    } catch (e) { log("markFailed: " + (e && e.message ? e.message : e)); }
+}
+
+function pump(ex) {
+    while (ex.i < ex.ops.length) {
+        var op = ex.ops[ex.i];
+        try {
+            if (ex.reconcileDue && op[0] !== "add_warp_marker") { reconcile(ex); }
+            var r = HANDLERS[op[0]](ex, op);
+            if (r && r.stop) { break; }
+            if (r && r.waitMs) {
+                var t = new Task(function () { pump(ex); }, SELF);
+                t.schedule(r.waitMs);
+                return;
+            }
+        } catch (e) {
+            var code = e instanceof LomError ? e.code : "OP_FAILED";
+            var msg = (e && e.message) ? e.message : String(e);
+            ex.error = { code: code, message: "op " + ex.i + " " + op[0] + ": " + msg };
+            ex.status = "failed";
+            markFailed(ex);
+            if (ex.clipOwned) { try { ex.rb = readback(ex); } catch (e2) { /* ignore */ } }
+            break;
+        }
+        ex.i++;
+    }
+    if (ex.reconcileDue && !ex.status) { try { reconcile(ex); } catch (e3) { /* reported by readback */ } }
+    finish(ex);
+}
+
+function finish(ex) {
+    if (!ex.status) { ex.status = ex.mode === "apply" ? "applied" : "inserted"; }
+    var res = { id: ex.id, status: ex.status, engine: ENGINE, version: VERSION, timing_ms: now() - ex.t0 };
+    if (ex.error) { res.error = ex.error; }
+    if (ex.status === "duplicate") {
+        try { res.readback = plainReadback(ex); } catch (e) { res.readback = null; }
+    } else if (ex.rb) {
+        var rb = ex.rb;
+        res.readback = { track_name: rb.track_name, clip_name: rb.clip_name, color: rb.color, color_index: rb.color_index,
+            warping: rb.warping, warp_markers: rb.warp_markers, file_path: rb.file_path, checks: rb.checks,
+            extra_markers: rb.extra_markers };
+    }
+    res.stats = { reconcile_rounds: ex.rounds, scan_ms: ex.scanMs === undefined ? null : ex.scanMs,
+        markers_left_after_remove: ex.leftAfterRemove === undefined ? null : ex.leftAfterRemove };
+    ex.done(res);
+}
+
+// Resolve $selected_clip for apply mode (F14). The clip must be an audio clip.
+function bindSelected(ex) {
+    var c = api("live_set view detail_clip");
+    if (Number(c.id) === 0) { fail("NO_CLIP", "no clip selected"); }
+    if (num(c.get("is_audio_clip")) !== 1) { fail("NOT_AUDIO", "selected clip is not an audio clip"); }
+    ex.clipId = Number(c.id); ex.clipOwned = true;   // owned for this user-started Apply only
+    var needsReplace = false;
+    for (var i = 0; i < ex.ops.length; i++) { if (ex.ops[i][0] === "remove_existing_warp_markers") { needsReplace = true; } }
+    if (needsReplace && readMarkers(c).length > 2 && ex.req.confirm_replace !== true) {
+        fail("NEEDS_CONFIRM", "clip has " + readMarkers(c).length + " warp markers; confirm_replace required");
+    }
+}
+
+// Run one request. done(result) is called exactly once (maybe later, after a Task).
+function runRequest(req, done) {
+    var ex = new Exec(req, done);
+    var err = validate(req);
+    if (err) {
+        ex.status = "failed";
+        ex.error = typeof err === "string" ? { code: "INVALID_OPS", message: err } : err;
+        finish(ex); return;
+    }
+    if (typeof LiveAPI === "undefined") {
+        ex.status = "failed"; ex.error = { code: "NO_LIVEAPI", message: "LiveAPI not available in engine " + ENGINE };
+        finish(ex); return;
+    }
+    if (ex.mode === "apply") {
+        try { bindSelected(ex); } catch (e) {
+            ex.status = "failed"; ex.error = { code: e.code || "OP_FAILED", message: e.message || String(e) };
+            finish(ex); return;
+        }
+    }
+    pump(ex);
+}
+
+// ---------------------------------------------------------------- request queue (one at a time)
+var BUSY = false;
+var QUEUE = [];
+function enqueue(req, done) {
+    QUEUE.push({ req: req, done: done });
+    if (!BUSY) { drain(); }
+}
+function drain() {
+    if (!QUEUE.length) { BUSY = false; return; }
+    BUSY = true;
+    var job = QUEUE.shift();
+    var t = new Task(function () {
+        // deferred: never runs inside an observer callback or the caller's stack
+        runRequest(job.req, function (res) {
+            try { job.done(res); } finally { drain(); }
+        });
+    }, SELF);
+    t.schedule(0);
+}
+
+function emitResult(res) {
+    log("RESULT " + res.id + " " + res.status + (res.error ? " " + res.error.code + " " + res.error.message : "") +
+        " (" + res.timing_ms + " ms)");
+    outlet(0, "/lom/result", JSON.stringify(res));
+}
+
+// ---------------------------------------------------------------- messages
+function exec(json) {
+    var req;
+    try { req = JSON.parse(String(json)); } catch (e) {
+        emitResult({ id: "", status: "failed", engine: ENGINE, version: VERSION, timing_ms: 0,
+            error: { code: "BAD_JSON", message: String(e) } });
+        return;
+    }
+    enqueue(req, emitResult);
+}
+
+function ping() {
+    var ok = typeof LiveAPI !== "undefined";
+    var line = "pong engine=" + ENGINE + " version=" + VERSION + " LiveAPI=" + (ok ? "yes" : "no");
+    if (ok) {
+        try {
+            var app = api("live_app");
+            line += " live=" + joinStr(app.call("get_major_version")) + "." + joinStr(app.call("get_minor_version")) + "." +
+                joinStr(app.call("get_bugfix_version"));
+            var song = api("live_set");
+            line += " tracks=" + song.getcount("tracks") + " tempo=" + joinStr(song.get("tempo"));
+        } catch (e) { line += " error=" + e; }
+    }
+    log(line);
+}
+
+function devDir() {
+    if (DEVICE_DIR) { return DEVICE_DIR; }
+    try { DEVICE_DIR = deviceDir(posixFromMax(SELF.patcher.filepath)); } catch (e) { DEVICE_DIR = null; }
+    return DEVICE_DIR;
+}
+
+function loadready() {
+    DEVICE_DIR = null;
+    log("device ready; dir " + devDir());
+    ping();
+}
+
+// ---------------------------------------------------------------- self-test
+var ST = null;
+
+function selftest() {
+    var dir = devDir();
+    var path = dir + "/fixtures/manifest.json";
+    var m = null;
+    try {
+        var d = new Dict();
+        d.import_json(path);
+        m = JSON.parse(d.stringify());
+    } catch (e) { m = null; }
+    startSelftest(m, dir, path);
+}
+
+function selftest_with(json) {
+    var m = null;
+    try { m = JSON.parse(String(json)); } catch (e) { m = null; }
+    startSelftest(m, devDir(), "(inline)");
+}
+
+function stLog(s) { log("SELFTEST " + s); }
+
+function substitute(v, dir) {
+    if (typeof v === "string") { return v.split("$FIXTURES/").join(dir + "/fixtures/"); }
+    if (isArr(v)) { var a = []; for (var i = 0; i < v.length; i++) { a.push(substitute(v[i], dir)); } return a; }
+    return v;
+}
+
+function startSelftest(manifest, dir, src) {
+    if (ST) { stLog("already running"); return; }
+    LOGFILE = dir ? dir + "/selftest-results.log" : null;
+    if (!manifest || !isArr(manifest.fixtures)) {
+        stLog("FAIL manifest unreadable: " + src + " (run: python3 device/fixtures/make_fixtures.py)");
+        stLog("DONE pass=0 fail=1");
+        LOGFILE = null;
+        return;
+    }
+    ST = { fx: manifest.fixtures, i: 0, pass: 0, fail: 0, results: [], dir: dir, t0: now() };
+    stLog("=== start " + new Date().toISOString() + " engine=" + ENGINE + " version=" + VERSION + " manifest=" + src);
+    ping();
+    nextFixture();
+}
+
+function stCheck(label, ok, detail) {
+    stLog((ok ? "PASS " : "FAIL ") + label + (detail !== undefined ? " :: " + detail : ""));
+    if (ok) { ST.pass++; } else { ST.fail++; }
+}
+
+function nextFixture() {
+    if (ST.i >= ST.fx.length) { endSelftest(); return; }
+    var f = ST.fx[ST.i++];
+    var req = { id: f.request.id, mode: "insert", ops: [] };
+    for (var i = 0; i < f.request.ops.length; i++) { req.ops.push(substitute(f.request.ops[i], ST.dir)); }
+    var before = api("live_set").getcount("tracks");
+    stLog("--- " + f.file + " level=" + f.level + " bpm=" + f.bpm + " downbeat=" + f.first_downbeat_s + "s markers=" + f.markers.length);
+    enqueue(req, function (res) {
+        emitResult(res);
+        var after = api("live_set").getcount("tracks");
+        var rb = res.readback || {};
+        var label = f.file + " (" + f.level + ")";
+        if (res.status === "inserted") {
+            stCheck(label + " inserted", true, res.timing_ms + " ms, reconcile rounds " + res.stats.reconcile_rounds +
+                ", markers left after remove " + res.stats.markers_left_after_remove);
+            stCheck(label + " exactly one new track", after === before + 1, before + " -> " + after);
+            for (var k = 0; k < rb.checks.length; k++) {
+                stCheck(label + " readback " + rb.checks[k].name, rb.checks[k].ok, rb.checks[k].detail);
+            }
+            stLog("markers " + fmtMarkers(rb.warp_markers));
+            var p0 = { beat_time: f.markers[0][0], sample_time: f.markers[0][1] };
+            var pn = { beat_time: f.markers[f.markers.length - 1][0], sample_time: f.markers[f.markers.length - 1][1] };
+            var ia = indexOfMarker(rb.warp_markers, p0), ib = indexOfMarker(rb.warp_markers, pn);
+            if (ia >= 0 && ib > ia) {
+                var a = rb.warp_markers[ia], b = rb.warp_markers[ib];
+                var eff = 60.0 * (b.beat_time - a.beat_time) / (b.sample_time - a.sample_time);
+                stCheck(label + " effective BPM within 0.1% of " + f.bpm, Math.abs(eff - f.bpm) / f.bpm < 0.001, eff.toFixed(4));
+            }
+        } else if (res.status === "duplicate") {
+            stCheck(label + " duplicate (second run)", true, "found at track " + (rb.location ? rb.location.track : "?") +
+                " slot " + (rb.location ? rb.location.slot : "?") + ", scan " + res.stats.scan_ms + " ms");
+            stCheck(label + " no new track on duplicate", after === before, before + " -> " + after);
+        } else {
+            stCheck(label + " " + res.status, false, res.error ? res.error.code + " " + res.error.message : "");
+        }
+        stLog("RECORD " + f.level + " color " + rb.color + " (set " + f.color_rgb + ") color_index=" + rb.color_index);
+        ST.results.push({ level: f.level, status: res.status, color_index: rb.color_index });
+        nextFixture();
+    });
+}
+
+function endSelftest() {
+    var seen = {}, idx = [], ok = true, levels = 0;
+    for (var i = 0; i < ST.results.length; i++) {
+        var r = ST.results[i];
+        if (r.color_index === undefined || r.color_index === null || isNaN(r.color_index)) { ok = false; continue; }
+        if (!seen[r.level]) { seen[r.level] = true; levels++; idx.push(r.color_index); }
+    }
+    var distinct = true;
+    for (var a = 0; a < idx.length; a++) { for (var b = a + 1; b < idx.length; b++) { if (idx[a] === idx[b]) { distinct = false; } } }
+    stCheck("m6 three levels -> three distinct color_index", ok && levels === 3 && distinct,
+        idx.join(",") + (distinct ? "" : " COLOR_INDEX_COLLISION") + (levels === 3 ? "" : " (only " + levels + " levels read)"));
+    var tempo = "?";
+    try { tempo = joinStr(api("live_set").get("tempo")); } catch (e) { /* ignore */ }
+    stLog("song tempo " + tempo + " ; total " + (now() - ST.t0) + " ms");
+    stLog("DONE pass=" + ST.pass + " fail=" + ST.fail + (ST.fail === 0 ? " ALL PASS" : " SOME FAILED"));
+    ST = null;
+    LOGFILE = null;
+}
+
+function anything() {
+    log("unknown message '" + messagename + "'");
+}
+
+// Node test harness hook (ignored inside Max).
+if (typeof module !== "undefined" && module.exports) {
+    module.exports = {
+        validate: validate, runRequest: runRequest, parseDictProp: parseDictProp, markerList: markerList,
+        parseIds: parseIds, deviceDir: deviceDir, posixFromMax: posixFromMax, OPS: OPS, COLOR_INDEX: COLOR_INDEX
+    };
+}
