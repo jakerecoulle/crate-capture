@@ -22,7 +22,7 @@ JSON per run: `extension/test-results/f3/`.
 
 | Criterion | Result |
 |---|---|
-| Region length ± 50 ms (vs SW wall clock) | 4 s ×6 runs: −4.2 … +4.2 ms; 30 s: +7.0 ms |
+| Region length ± 50 ms (vs SW wall clock) | 4 s ×6 runs: −3.6 … +8.2 ms; 30 s: +7.0 ms |
 | Lossless | correlation 0.99999999, SNR 80.6 / 80.9 dB (L/R), every run |
 | 440 Hz peak ± 1 Hz | 440.000 Hz both channels |
 | 180 s ring, wrap | 200 s mark → buffer 180.000 s (7 938 000 frames), `clamped_start: true`, `dropped_quanta` 0, correlation 0.99999999, SNR 80.7 dB, upload 47.6 MB `done` |
