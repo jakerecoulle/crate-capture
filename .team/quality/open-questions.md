@@ -65,7 +65,7 @@ R4 (priority 2) has no value without R3 output; M1 (device) comes first with har
 | Q10 | ANSWERED | Sync folder accepted; latency within 5% (F16). Copied files unspecified (m9) |
 | Q11 | ANSWERED, risk | Dependency audit in docs/setup.md; macOS CI minutes may cost money (M1) |
 | Q12 | PARTLY OPEN | Mocked-LiveAPI tests in CI settled; whether golden.yml runs per PR or nightly not stated |
-| Q13 | STILL OPEN (USER) | Provisional gate on synthetic settled; user labeling date still needed, ~100 clips implied (M5) |
+| Q13 | ANSWERED (user: ~100 OK) | Provisional gate on synthetic settled; user labeling date still needed, ~100 clips implied (M5) |
 | Q14 | ANSWERED, gap | fsync before 2xx; queue is server-side, no N cap. Extension outbox cap/alert unspecified (m9) |
 | Q15 | ANSWERED | Priority governs review effort, wave order governs build |
 Spec section 8 questions: 1 and 2 already answered by the user (stale text); 3 decided by the leader (name shows warp tempo).
