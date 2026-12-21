@@ -16,3 +16,4 @@
 - (decided, F1/#83) "A failing PR blocks merge" is rescoped to "ci-ok is red and the leader does not merge". Branch protection is unavailable on the free private plan. Close #83 with that note.
 - (minor, F5/F4) F5's strict thresholds.toml loader rejects F4's override keys. Merge the two key sets, or namespace them as [estimators], before F11 tuning. (F4 re-review)
 - (minor, F5) Name suffixes: 120/80/80 gets '(240)' where the alternative is really 80; band-edge names show '(139.9)'. The suffix should show the competing estimate, not always the double. (F5 re-review 2)
+- (major, F11) BPM accuracy on real music is unmeasured; only synthetic clicks have been tested. Before calling green 'verified', measure BPM wrong-green on labelled real music: the GiantSteps tempo audio (annotations already downloaded; audio to fetch, with the user's dataset OK) plus the user's ~100 labels. (F4 quality)
