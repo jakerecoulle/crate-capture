@@ -40,7 +40,7 @@ test("U01 every whitelisted op is accepted by validate", () => {
   const lom = loadLom(newFake());
   assert.deepEqual(Object.keys(lom.ctx.OPS).sort(), ["add_warp_marker", "create_audio_clip", "create_audio_track",
     "find_clip_by_path", "flag_orphan_track", "readback", "remove_existing_warp_markers", "set_clip_color", "set_clip_name",
-    "set_track_name", "set_warping"]);
+    "set_track_color", "set_track_name", "set_warping"]);
   assert.equal(lom.ctx.validate({ ops: insertOps(P120) }), null);
 });
 
@@ -612,3 +612,39 @@ test("U55 lom.js is ES5 (no let/const/arrow/template/class)", () => {
 });
 
 test("PALETTE export exists for F8 reuse", () => assert.ok(PALETTE.length > 3));
+
+// ------------------------------------------------------------------ F14 C4: the track carries the level colour too
+function withTrackColor(ops, rgb) {
+  const i = ops.findIndex((o) => o[0] === "create_audio_clip");
+  return [...ops.slice(0, i + 1), ["set_track_color", "$track", rgb], ...ops.slice(i + 1)];
+}
+
+test("F14 C4 set_track_color colours the new track with the level colour (green 0x3DC300, yellow, red)", () => {
+  for (const [level, rgb] of [["green", 0x3dc300], ["yellow", 0xffe600], ["red", 0xff3636]]) {
+    const fake = newFake();
+    const { res } = run(fake, { ops: withTrackColor(insertOps(P120, { level, rgb }), rgb) });
+    assert.equal(res.status, "inserted", `${level}: ${JSON.stringify(res.error)}`);
+    const t = fake.tracks.at(-1);
+    assert.equal(t.color, rgb, level);
+    assert.equal(t.slots[0].clip.color, rgb, level);
+  }
+});
+
+test("F14 C4 a failed insert turns its own new track red with the clip; other tracks keep their colour", () => {
+  const fake = newFake({ refuseRemove: true });
+  const before = fake.tracks.map((t) => t.color);
+  const { res } = run(fake, { ops: withTrackColor(insertOps(P120, { level: "green" }), 0x3dc300) });
+  assert.equal(res.error.code, "WARP_FAILED");
+  assert.equal(fake.tracks.at(-1).color, 0xff3636);
+  assert.equal(fake.tracks.at(-1).slots[0].clip.color, 0xff3636);
+  assert.deepEqual(fake.tracks.slice(0, -1).map((t) => t.color), before);
+});
+
+test("F14 C4 set_track_color is refused outside insert mode and on a track the plan did not create", () => {
+  const lom = loadLom(newFake());
+  const apply = lom.ctx.validate({ mode: "apply", expect: { clip_id: 1, file_path: P120 },
+    ops: [["set_track_color", "$track", 0x3dc300]] });
+  assert.equal(typeof apply, "string", "refused in apply mode");
+  const noTrack = lom.ctx.validate({ ops: [["set_track_color", "$track", 0x3dc300]] });
+  assert.equal(typeof noTrack, "string", "refused before create_audio_track made $track");
+});

@@ -32,3 +32,15 @@ Setup: real service (`crate-capture serve`, stub pipeline) with a temp HOME on p
 
 ## Live-only checks left for the leader
 L14a-c load; L15/L16 Apply and idempotence; L17 4-minute file and region units; L18 drop; L19 MIDI and unsaved clip; L20 more than 2 markers prompt and Cmd-Z; L21-L23 lists, audit and Inbox; L24 Node killed; L26/L27 guardrails and disk safety; L28 legend button; L29 lease with the real device (also look at C1). Button enable states are printed only, not wired.
+
+## Developer response (2026-12-21)
+- **C1 fixed.** Service: an observer poll returns at once when the lease is free (`lease_free: true`), parked
+  non-holder polls wake at the holder's TTL expiry + 50 ms, and a disconnected poll no longer renews once more.
+  Brain: takes the lease on `lease_free`, quick first inserter poll. Measured (real service, port 47894,
+  production 25 s polls): 42-70 ms after `stop()`; crash 25.1 s after SIGKILL with TTL 30 (30.1 s after the
+  last renew, < TTL + 2 s). Tests: device/test/ui/takeover_real_service.test.mjs,
+  service/tests/integration/events/test_f14_observer_wake.py, device/test/ui/lease_release.test.mjs (C1).
+- **C2 fixed.** Every poll response carries `ttl_s`.
+- **C4 fixed.** New `set_track_color $track rgb` op (insert mode, own track only); the track takes the level
+  colour, red on a failed insert. Apply still recolours the clip only (it never owns the track).
+- C3 unchanged (needs F12/F17).

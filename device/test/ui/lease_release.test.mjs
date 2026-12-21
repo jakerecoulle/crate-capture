@@ -107,3 +107,52 @@ test("S2 /status inserter.ttl_s wins over the poll's", async () => {
   const r = await takesOver(observerClient({ pollTtl: 30, statusTtl: 50, silentS: 45 }));
   assert.equal(r.took, false);
 });
+
+// ------------------------------------------------------------------ F14 C1: lease_free on an observer poll
+function freeingClient({ hungLom = false } = {}) {
+  const c = mockClient({ lease: "observer" });
+  c.roles = [];
+  c.free = false;
+  c.poll = ({ role, timeout, signal }) => new Promise((resolve, reject) => {
+    c.roles.push([role, timeout]);
+    const lease = role === "inserter" && c.free ? "inserter" : "observer";
+    const t = setTimeout(() => resolve({ events: [], lease, cursor: 0, ttl_s: 30, lease_free: c.free && lease === "observer" }), 5);
+    signal?.addEventListener("abort", () => { clearTimeout(t); reject(new Error("aborted")); }, { once: true });
+  });
+  c.status = async () => { c.calls.push("status"); return { inserter: { instance: HOLDER, last_seen_s: 1, ttl_s: 30 } }; };
+  return c;
+}
+
+test("C1 an observer poll answering lease_free:true makes the brain inserter at once (no /status wait)", { timeout: 10000 }, async () => {
+  const c = freeingClient();
+  const logs = [];
+  const brain = createBrain({ client: c, lom, instance: INSTANCE, config: { pollTimeoutS: 1, observerCheckMs: 100000 }, log: (l, m) => logs.push([l, m]) });
+  brain.start();
+  try {
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(brain.state().status, "observer");
+    const n = c.roles.length;
+    c.free = true;                                     // the holder released: the next observer poll says so
+    const t0 = Date.now();
+    while (brain.state().status !== "ok" && Date.now() - t0 < 2000) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(brain.state().status, "ok");
+    assert.ok(Date.now() - t0 < 500, `${Date.now() - t0} ms`);
+    assert.ok(logs.some(([, m]) => /service reports it free/.test(m)));
+    assert.equal(c.calls.filter((x) => x === "status").length, 0, "no /status round trip needed");
+    const firstIns = c.roles.slice(n).find(([r]) => r === "inserter");
+    assert.deepEqual(firstIns, ["inserter", 0], "the first inserter poll after the takeover is quick");
+  } finally { await brain.stop(); }
+});
+
+test("C1 lease_free is ignored while the executor is hung (it cannot insert)", { timeout: 10000 }, async () => {
+  const c = freeingClient();
+  c.free = true;
+  const hungLom = { ...lom, hung: () => true };
+  const brain = createBrain({ client: c, lom: hungLom, instance: INSTANCE, config: { pollTimeoutS: 1, observerCheckMs: 100000 }, log: () => {} });
+  brain.start();
+  try {
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(brain.state().status, "error");
+    assert.ok(c.roles.every(([r]) => r === "observer"), JSON.stringify(c.roles));
+  } finally { await brain.stop(); }
+});

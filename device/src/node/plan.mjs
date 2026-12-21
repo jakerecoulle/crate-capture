@@ -141,6 +141,7 @@ export function planInsert(ev, opts = {}) {
     ["create_audio_track"],
     ["set_track_name", "$track", sanitizeName(p.track_name)],
     ["create_audio_clip", "$track", 0, path],
+    ["set_track_color", "$track", LEVEL_RGB[p.level]],   // F14 C4: track and clip both carry the level colour
   ];
   if (p.warp.mode === "markers") {
     ops.push(["set_warping", "$clip", 1], ["remove_existing_warp_markers", "$clip"]);

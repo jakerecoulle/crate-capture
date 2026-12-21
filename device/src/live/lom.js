@@ -13,7 +13,7 @@
 //   /lom/result <json>    one per exec: {id, status, error?, readback, timing_ms, engine}
 //
 // Ops (whitelist; anything else is rejected before any Live call):
-//   find_clip_by_path path | create_audio_track | set_track_name $track s |
+//   find_clip_by_path path | create_audio_track | set_track_name $track s | set_track_color $track rgb |
 //   create_audio_clip $track 0 path | set_warping $clip 1 | remove_existing_warp_markers $clip |
 //   add_warp_marker $clip beat sec | set_clip_color $clip rgb | set_clip_name $clip s |
 //   readback {level} | flag_orphan_track name (mode cleanup only)
@@ -155,6 +155,7 @@ var OPS = {
     find_clip_by_path:            { args: ["str"], insertOnly: true },
     create_audio_track:           { args: [], insertOnly: true },
     set_track_name:               { args: ["ref:$track", "str"], insertOnly: true },
+    set_track_color:              { args: ["ref:$track", "num"], insertOnly: true },
     create_audio_clip:            { args: ["ref:$track", "zero", "str"], insertOnly: true },
     set_warping:                  { args: ["clip", "one"] },
     remove_existing_warp_markers: { args: ["clip"] },
@@ -265,7 +266,7 @@ function guard(ex, role, obj, kind, name, args) {
         if (name === "name") {
             ok = (role === "track" && id === ex.trackId && ex.trackOwned) || (role === "clip" && id === ex.clipId && ex.clipOwned);
         } else if (name === "color" && role === "track") {
-            ok = id === ex.trackId && ex.trackOwned;   // only to flag a failed insert (no clip)
+            ok = id === ex.trackId && ex.trackOwned;   // our own new track: level colour, or red when it failed
         } else if (name === "color" || name === "warping") {
             ok = role === "clip" && id === ex.clipId && ex.clipOwned;
         }
@@ -425,6 +426,10 @@ var HANDLERS = {
         mutSet(ex, "track", api("id " + ex.trackId), "name", op[2]);
         ex.trackName = op[2];
     },
+    // F14 C4: the new track takes the level colour too (legend: green 0x3DC300, yellow 0xFFE600, red 0xFF3636)
+    set_track_color: function (ex, op) {
+        mutSet(ex, "track", api("id " + ex.trackId), "color", op[2]);
+    },
     create_audio_clip: function (ex, op) {
         var idx = trackIndex(ex.trackId);
         if (idx < 0) { fail("CLIP_CREATE_FAILED", "own track vanished"); }
@@ -572,6 +577,11 @@ function markFailed(ex) {
         mutSet(ex, "clip", c, "name", name); ex.clipName = name;
         mutSet(ex, "clip", c, "color", RED_RGB);
     } catch (e) { log("markFailed: " + (e && e.message ? e.message : e)); }
+    // F14 C4: our own new track goes red with its failed clip (never a track we did not create)
+    if (ex.trackOwned && ex.mode === "insert") {
+        try { mutSet(ex, "track", api("id " + ex.trackId), "color", RED_RGB); }
+        catch (e1) { log("markFailed(track color): " + (e1 && e1.message ? e1.message : e1)); }
+    }
 }
 
 function pump(ex) {

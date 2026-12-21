@@ -7,7 +7,8 @@
 //   * a pending ack blocks every poll until it lands (A9); a 4xx-rejected ack is permanent for that
 //     event: never re-run in Live, repeats only re-POST the stored ack with backoff 1 s .. 60 s (B1)
 //   * stale (or missing stale, A7) -> ack inboxed, no Live call
-//   * lease "observer" -> never run ops; poll as observer; take over when /status shows the holder silent
+//   * lease "observer" -> never run ops; poll as observer; take over when the poll says lease_free (the
+//     service wakes parked observers on release and at TTL expiry), or when /status shows the holder silent
 //   * the lease identity is a random id per Node boot; device-id is only a log label (B2)
 //   * service errors -> backoff 1, 2, 5, 10 s; status dot: ok | observer | service down | error
 // Max messages (when max-api is present):
@@ -527,6 +528,13 @@ export function createBrain({
         else {
           if (role === "inserter") { mode = "observer"; lastStatusCheck = now(); }
           setStatus(STATUS.OBSERVER);
+          // F14 C1: the service ends a parked observer poll as soon as the lease is free (release or TTL
+          // expiry) and says so: take over on the next poll, not at the next /status check.
+          if (res.lease_free === true && !hung && mode === "observer") {
+            log("INFO", "taking the inserter lease (the service reports it free)");
+            mode = "inserter";
+            quick = true;   // that first inserter poll returns at once, so the status dot turns ok now
+          }
         }
         if (healthDue) await refreshHealth();
         await handleBatch(res);
