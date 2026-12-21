@@ -689,3 +689,4 @@ Device-dependent rows (R4, R5, parts of R1 and R9) reach "verified" only with a 
   - m6: F2 asserts that the three alert levels get three distinct `color_index` values.
   - m8: the public datasets in `~/Dev/crate-capture-data` feed F11 as secondary evidence; §8 Q1 and Q2 are answered.
   - The remaining minors are deferred to `followups.md`.
+- Reconciling m5 with T17: when analysis fails on a **new capture** insert, the clip is named `?? BPM · ?? key !` and coloured red (T17). When it fails on an **existing Live clip** (`/analyze`), the clip is not renamed apart from a `? ` prefix on its current name.
