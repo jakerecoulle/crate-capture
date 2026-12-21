@@ -63,3 +63,4 @@ R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
 - 2026-12-21 Leader: main CI was red from F4 (f67ad73) to 4d16c85 because of a module-level skip vs PYTEST_MAX_SKIPS=0. Merged F4/F5/F3 without checking the run. Fixed. Rule: confirm the PR's ci-ok is green before every merge.
 - 2026-12-21 Leader: F9 badge order amended: red alert > dead letters > IN (mark open) > needs_review > calibrating > idle (D5: IN is transient, user-initiated).
 - 2026-12-21 Leader: F9 S3 ruling (deferred build): poison head record -> after 10 failed attempts move to dead letters (red, Retry), queue continues. Order broken only for that record; exactly-once kept.
+- 2026-12-22 Leader: golden-signoff on PR #99 (key margin_min 0.08 -> 0.5); baseline change is thresholds-version stamp only, counts unchanged.
