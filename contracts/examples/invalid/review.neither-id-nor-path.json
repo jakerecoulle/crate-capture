@@ -1,0 +1,11 @@
+{
+  "review_id": "5f0c2a8e-3b7d-4c1e-9a6f-2d8b0e4c7a11",
+  "capture_id": null,
+  "path": null,
+  "source": "needs_review",
+  "bpm_verdict": "half",
+  "true_bpm": 87.0,
+  "key_verdict": "relative",
+  "true_key": "A minor",
+  "downbeat_ok": true
+}

@@ -664,7 +664,7 @@ Device-dependent rows (R4, R5, parts of R1 and R9) reach "verified" only with a 
 
 ## S2 results folded in (leader, 2026-12-20)
 - The S2 spike ran in Live 12.4.16; results are in `team/s2-live-insert` `.team/features/S2/bench.md`.
-- Audio before beat 0 is fine: beat 0 was placed 0.25 s and 0.5 s into the file and it worked. **`clip_mode=exact` stays; `aligned` is not needed.**
+- Audio before beat 0 is fine: beat 0 was placed 0.25 s and 0.5 s into the file and it worked. **`clip_mode=region` (the exact user region) stays; `aligned` is not needed.**
 - The op-executor must write a second warp marker at the analysed BPM, otherwise Live's guessed tempo wins.
 - In Live, `patcher.filepath` is the device folder. Never hand-write the `"project"` block in an `.amxd`: it crashed Live.
 
@@ -716,3 +716,4 @@ Device-dependent rows (R4, R5, parts of R1 and R9) reach "verified" only with a 
 - **F5:**
   - M4 overrides T11 where they conflict.
   - Metadata agrees with an estimator when they are within 4% (not 2%) or within ±0.5 BPM, whichever is larger. T18 uses that tolerance.
+- **SILENT_CAPTURE (F3 finding, 2026-12-21):** muting a tab does not silence tab capture (peak 0.50 with the tab muted). The rule is **peak only**: if the region's peak is 0, the capture is red `SILENT_CAPTURE`. `tab_muted` is recorded but has no effect on the level. capture-meta gains `capture_health.buffer_start_frame` and `clamped_start`.

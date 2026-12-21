@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "TooLarge",
+    "message": "audio exceeds 256 MB",
+    "retryable": false
+  }
+}
