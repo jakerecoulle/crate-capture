@@ -103,16 +103,6 @@ def patcher():
             "lines": lines,
             "dependency_cache": [{"name": "insert.js", "bootpath": ".", "type": "TEXT", "implicit": 1}],
             "latency": 0,
-            "project": {
-                "version": 1,
-                "contents": {"patchers": {}},
-                "amxdtype": 1633771873,  # 'aaaa'
-                "readonly": 0,
-                "devpathtype": 0,
-                "devpath": ".",
-                "sortmode": 0,
-                "viewmode": 0,
-            },
             "autosave": 0,
         }
     }

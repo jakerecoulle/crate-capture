@@ -570,18 +570,6 @@
 			}
 		],
 		"latency": 0,
-		"project": {
-			"version": 1,
-			"contents": {
-				"patchers": {}
-			},
-			"amxdtype": 1633771873,
-			"readonly": 0,
-			"devpathtype": 0,
-			"devpath": ".",
-			"sortmode": 0,
-			"viewmode": 0
-		},
 		"autosave": 0
 	}
 }

@@ -130,6 +130,12 @@ function posixFromMax(p) {
 
 function dirname(p) { var i = p.lastIndexOf("/"); return i >= 0 ? p.substring(0, i) : "."; }
 
+// Live's patcher.filepath is the device's FOLDER (no file name); Max's is the file. Handle both.
+function deviceDir(p) {
+    p = String(p).replace(/\/+$/, "");
+    return /\.(amxd|maxpat)$/i.test(p) ? dirname(p) : p;
+}
+
 // ---------------------------------------------------------------- add_warp_marker call forms
 // Each form takes (api, beat, sampleSec). Readback decides which one worked.
 var FORMS = [
@@ -191,13 +197,13 @@ function ping() {
 
 // Sent by [live.thisdevice] once the Live API is usable.
 function loadready() {
-    try { LOGFILE = dirname(posixFromMax(this.patcher.filepath)) + "/s2-results.log"; } catch (e) { LOGFILE = null; }
+    try { LOGFILE = deviceDir(posixFromMax(this.patcher.filepath)) + "/s2-results.log"; } catch (e) { LOGFILE = null; }
     log("device ready; log file " + LOGFILE);
     ping();
 }
 
 function selftest() {
-    var dir = dirname(posixFromMax(this.patcher.filepath));
+    var dir = deviceDir(posixFromMax(this.patcher.filepath));
     var fx = dir + "/fixtures/";
     log("selftest fixtures dir " + fx);
     insert(fx + "click_120bpm_lead0.25s.wav", 120, 0.25, "S2 120 click", 0x3AD13A);

@@ -30,3 +30,25 @@ I could not drive Live: the computer-use access request for Ableton Live timed o
 - Live API errors (bad call args) only print to the Max console, not to the log file — the user should also paste red console lines.
 - `·` in clip names: if the legacy `js` engine reads the file as non-UTF-8, `clip name` FAILs for `[js]` only; that is itself a finding.
 - File logging in `js`/`v8` uses `File` "readwrite"/"write"; if it doesn't create the file, the console copy is the fallback.
+
+## Live run — 2026-12-20 (Live 12.4.16, driven by leader via computer use)
+
+Fixes needed to get here:
+- `build_amxd.py`: the hand-written `"project"` block crashed Live (SIGSEGV in `project_deserialize_searchpath`). Removed it; the device now loads.
+- `insert.js`: in Live, `patcher.filepath` is the device **folder**, not the file. Added `deviceDir()`; fixtures and log now resolve.
+
+| Check | v8 | legacy js |
+| --- | --- | --- |
+| create track, name it | ✅ | ✅ |
+| `create_audio_clip(abs path)` | ✅ | ✅ |
+| clip name, warping=1 | ✅ | ✅ |
+| `add_warp_marker` forms | A object, B JSON string, C JSON array | B, C (not A) |
+| `sample_time` units | **seconds** | seconds |
+| marker right after `warping=1`, same tick | lands (no wait needed) | lands |
+| beat 0 at first downbeat | ✅ ±2 ms | ✅ |
+| beat 32 at true tempo | ❌ | ❌ |
+| track_count == before+1 | ❌ test artifact (selftest queues the 2nd fixture, so count is +2) | same |
+
+**Finding (design impact):** Live keeps its own auto end marker at its *guessed* tempo (120 file → 116.4 BPM, 93 file → 90.8 BPM). Moving only beat 0 shifts the grid but keeps the wrong tempo. The inserter must also set a second marker (e.g. the last measured beat) at the analysed BPM, or remove Live's auto markers first. Use form B (JSON string): it works in both engines.
+
+Not run: the 8-bar metronome listen. It's pointless until the tempo marker is fixed.
