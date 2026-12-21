@@ -46,3 +46,11 @@ Scripts: `.team/features/F5/assurance/` (independent of the author's oracle; `ad
 | C5 sk_windows | **Fixed**: reads F4's `sk_windows` (falls back to `n_windows`) |
 | C6 KeyError with validate=False | **Fixed**: structural errors raise `SignalsError` |
 | C7, C8 | Logged in `.team/followups.md` |
+
+## Re-test at 83de6a7 (2026-12-21): SHIP
+
+- Suites: pytest 692 passed x3 on a fresh Hypothesis DB; ruff clean; F2 node 86/86.
+- Adversarial suite (7.5k random + 1.5k near-green docs): 0 failures; 0 not-green among 1500 clean docs; every plan (2100) accepted by F2's lom.js, 0 failures.
+- C1: fixed (3/3 fresh runs). C2: fixed; duplicate/near-duplicate beats now give strict markers, `[0.5,0.5]` gives red WARP_UNAVAILABLE. No crash.
+- 10 ms anchor rule: anchor within 10 ms of clip end gives warp none, red WARP_UNAVAILABLE; never green (asserted over all random docs). A green with a smaller-than-clip anchor gap only arises when clip_len < active_s (C8, logged).
+- C3: reason text changed only (still MODEL_FALLBACK when t_es is null); accepted. C4-C6 verified fixed. C7, C8 remain logged Minor.
