@@ -97,6 +97,8 @@ try {
     const c = truth[cid];
     const start = Date.now();
     const before = actions;
+    await page.waitForTimeout(50); // let an auto-play of the next clip start
+    await page.waitForFunction(() => !window.__label.loading);
     if (!(await page.evaluate(() => window.__label.src !== null))) await click('#play');
     await page.waitForFunction(() => window.__label.played === true);
     if (i === 0) {

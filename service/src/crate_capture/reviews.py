@@ -110,6 +110,13 @@ def normalise(body: Any) -> dict[str, Any]:
     return out
 
 
+def content_key(body: Mapping[str, Any]) -> str:
+    """The answer without its id: a device retry with a fresh ``review_id`` is the same answer (S2)."""
+    return json.dumps(
+        {k: body[k] for k in FIELDS if k in body and k != "review_id"}, sort_keys=True, separators=(",", ":")
+    )
+
+
 def canonical(body: Mapping[str, Any]) -> str:
     return json.dumps({k: body[k] for k in FIELDS if k in body}, sort_keys=True, separators=(",", ":"))
 
@@ -189,9 +196,28 @@ def check_consistent(body: Mapping[str, Any], sh: Mapping[str, Any]) -> None:
 # --------------------------------------------------------------------------------- flags, wrong-green
 
 
+def effective(body: Mapping[str, Any]) -> dict[str, Any]:
+    """What a review actually answers. A bare Apply is not a label (F14 A3, F17 A3): for ``source=apply`` a
+    dimension counts only when the user changed it in Live (bpm wrong/double/half, key wrong/relative/atonal).
+    ``correct`` (with or without the shown value attached) and ``downbeat_ok`` are dropped: check_consistent
+    already forces ``correct`` + a value to be the shown value, and Apply has no downbeat choice."""
+    b = dict(body)
+    if b.get("source") != "apply":
+        return b
+    if b.get("bpm_verdict") not in WRONG_BPM:
+        b["bpm_verdict"] = "skip"
+        b.pop("true_bpm", None)
+    if b.get("key_verdict") not in WRONG_KEY:
+        b["key_verdict"] = "skip"
+        b.pop("true_key", None)
+        b.pop("atonal", None)
+    b.pop("downbeat_ok", None)
+    return b
+
+
 def answered(bodies: Iterable[Mapping[str, Any]]) -> set[str]:
     out: set[str] = set()
-    for b in bodies:
+    for b in map(effective, bodies):
         if b.get("bpm_verdict", "skip") != "skip":
             out.add("bpm")
         if b.get("key_verdict", "skip") != "skip":
@@ -218,6 +244,7 @@ def clears(sh: Mapping[str, Any], done: set[str]) -> tuple[bool, bool]:
 def is_wrong_green(body: Mapping[str, Any], sh: Mapping[str, Any] | None) -> bool:
     if not sh or sh.get("level") != "green":
         return False
+    body = effective(body)
     return (
         body.get("bpm_verdict") in WRONG_BPM
         or body.get("key_verdict") in WRONG_KEY
@@ -267,22 +294,14 @@ class Resolved:
     downbeat_ok: bool | None = None
 
 
-def _user_chosen_bpm(b: Mapping[str, Any]) -> bool:
-    return b.get("true_bpm") is not None or b.get("bpm_verdict") in WRONG_BPM
-
-
-def _user_chosen_key(b: Mapping[str, Any]) -> bool:
-    return b.get("true_key") is not None or bool(b.get("atonal")) or b.get("key_verdict") in WRONG_KEY
-
-
 def resolve(body: Mapping[str, Any], sh: Mapping[str, Any] | None) -> Resolved:
-    """Turn verdicts into absolute values against what was shown. A bare Apply (``correct`` with no value)
-    is not a label (F14 A3): for ``source=apply`` only user-chosen dimensions resolve."""
+    """Turn verdicts into absolute values against what was shown. Apply bodies are reduced by
+    :func:`effective` first, so a bare Apply resolves to nothing (F14 A3)."""
     sh = sh or {}
-    apply = body.get("source") == "apply"
+    body = effective(body)
     bpm: Any = None
     bv, tb, v = body.get("bpm_verdict", "skip"), body.get("true_bpm"), sh.get("bpm")
-    if bv != "skip" and not (apply and not _user_chosen_bpm(body)):
+    if bv != "skip":
         if tb is not None:
             bpm = round(float(tb), 3)
         elif isinstance(v, int | float) and v > 0 and bv in ("correct", "double", "half"):
@@ -293,7 +312,7 @@ def resolve(body: Mapping[str, Any], sh: Mapping[str, Any] | None) -> Resolved:
             bpm = UNRESOLVED
     key: Any = None
     kv, k = body.get("key_verdict", "skip"), _key(sh.get("key"))
-    if kv != "skip" and not (apply and not _user_chosen_key(body)):
+    if kv != "skip":
         tk = _key(body.get("true_key"))
         if body.get("atonal"):
             key = NO_KEY

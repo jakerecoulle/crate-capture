@@ -28,6 +28,7 @@ const S = {
   answers: { bpm: null, key: null, downbeatOk: undefined },
   pending: null, // {json, id}: the last body we tried, so a retry reuses its review_id (T69)
   played: false,
+  loading: false,
   saving: false,
   // audio
   ctx: null,
@@ -335,15 +336,18 @@ async function play() {
   ensureCtx();
   stopLoop(true);
   let buf;
+  S.loading = true;
   try {
     buf = await loadBuffer(it);
   } catch (e) {
+    S.loading = false;
     status(`Could not play: ${e.message}`);
     it.audio.available = false;
     $('audio-missing').hidden = false;
     renderAnswers();
     return;
   }
+  S.loading = false;
   if (S.item !== it) return;
   const src = S.ctx.createBufferSource();
   src.buffer = buf;

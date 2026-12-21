@@ -30,7 +30,7 @@ Unanswered parts are sent as `skip`. A skip never clears a review.
   if you click "Use this"; otherwise they go to `silver.csv`, which is never gated.
 - `double` means 2 x the shown value (never the warp BPM); `relative` means the relative of the shown key.
 - `wrong` without a value is stored but gives no gold row.
-- An Apply in Live without a changed value is not a label (F14 A3).
+- An Apply in Live counts only for what you changed (x2, ÷2, another value or key, relative, no key). A bare Apply, or "correct" with the shown value attached, is not a label and clears nothing (F14 A3). Re-sending the same answer with a new id is stored once.
 - An answer that contradicts what was shown (e.g. "wrong" with the shown value) is refused
   (`REVIEW_INCONSISTENT`).
 - If any review calls a green result wrong, the service raises `AUDIT_WRONG_GREEN` (red notification,

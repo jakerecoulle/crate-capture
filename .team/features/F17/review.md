@@ -93,3 +93,22 @@ most 6).
 | XSS from Samplette title | The queue returns the title as JSON data; the page has no `innerHTML`/`insertAdjacentHTML` sinks; CSP `script-src 'self'`; bench T47 PASS |
 | Framing | `frame-ancestors 'none'` + `X-Frame-Options: DENY` (bench T45 PASS) |
 | app.py edit minimal | 1 import + 4 lines replace 10 (net -6); `health.py` -7 lines |
+
+## Author response (2026-12-21)
+- **B1 fixed.** `reviews.effective()` reduces an apply body to the dimensions the user changed (bpm
+  wrong/double/half; key wrong/relative/atonal) and drops `downbeat_ok`. `answered`, flag clearing, the
+  queue's "labelled" test, `resolve` and `is_wrong_green` all go through it. Tests:
+  `test_review_b1_bare_apply_keeps_audit`, `..._keeps_needs_review`, `..._on_unlabelled_stays_unlabelled`,
+  `test_apply_with_a_changed_value_clears`.
+- **B2 fixed.** (a) and (b) both resolve to nothing. T08 flipped: `correct` + the shown value on an apply
+  is a bare Apply. Tests: `test_t08_apply_policy` (new rows), `test_t08_bare_apply_downbeat_is_not_gold`,
+  `test_review_b2_bare_apply_probes_export_no_gold` (probe P2 end to end), `test_apply_with_a_changed_value_is_gold`.
+- **S2 fixed.** The same answer re-sent with a new `review_id` (same capture, or same path when there is no
+  capture) returns the first `review_id`, `duplicate: true`, and adds no row and no event. Export still
+  merges per (clip, dimension), so repeats across sources give one gold row:
+  `test_s2_resend_with_new_id_is_one_review`, `test_s2_path_resend_deduped`,
+  `test_repeats_one_gold_row_per_clip_dimension_value`.
+- **S3 fixed.** The page has an `S.loading` flag; the bench waits for it. 3 runs: `[5,4,5,4,4,4,4,4,4,4]` each.
+- **S1 deferred (follow-up).** A stale clip keeps its previous gold row. This needs an F11/F17 decision on
+  dropping vs keeping labels when the stamp moves; the report already lists the clip as stale.
+- **N1-N4:** deferred to follow-ups (no R1 effect).

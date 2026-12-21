@@ -68,6 +68,16 @@ def _store(ctx: AppContext, body: dict[str, Any]) -> tuple[int, dict[str, Any], 
                 raise ApiError(409, "BAD_STATE", "an audit reviews a green result")
             rv.check_consistent(body, shown)
         cid = row["capture_id"] if row is not None else None
+        if cid is not None:
+            same = conn.execute("SELECT review_id, body FROM reviews WHERE capture_id=?", (cid,)).fetchall()
+        else:
+            same = conn.execute(
+                "SELECT review_id, body FROM reviews WHERE capture_id IS NULL AND path=?", (body["path"],)
+            ).fetchall()
+        for rid, raw in same:  # S2: the same answer re-sent with a new review_id is one review, one event
+            if rv.content_key(json.loads(raw)) == rv.content_key(body):
+                resp = {"review_id": rid, "duplicate": True}
+                return 201, ({**resp, "capture_id": cid} if cid else resp), None
         stored = {**body, "_shown": shown}
         alert = None
         if cid is not None:

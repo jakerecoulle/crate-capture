@@ -352,7 +352,9 @@ def test_t28_reviews_survive_restart(home, alerts_sent):
 
 def test_t29_concurrency(client, app):
     cid = seed(app, "octave")
-    bodies = [review(cid, "double", "correct") for _ in range(5)]
+    bodies = [review(cid, "double", "correct")] + [
+        review(cid, "wrong", "correct", true_bpm=v) for v in (100.0, 110.0, 120.0, 130.0)
+    ]
     results: list[int] = []
 
     def worker(i):
@@ -394,3 +396,59 @@ def test_device_style_body_accepted(client, app):
         headers={"Content-Type": "application/json; charset=utf-8"},
     )
     assert r.status_code == 201
+
+
+# ---------------------------------------------------------------- review B1/S2: bare Apply, repeats
+
+
+def test_review_b1_bare_apply_keeps_audit(client, app):
+    cid = seed(app, "green", capture_id=audit_id())
+    assert (
+        post(client, review(cid, "correct", "correct", source="apply", downbeat_ok=True)).status_code == 201
+    )
+    assert row(app, cid)["audit"] == 1
+    assert status(client)["audit"]["n"] == 0
+    q = client.get("/v1/label/queue").json()
+    assert cid in [i["capture_id"] for i in q["items"] if i["group"] == "audit"]
+
+
+def test_review_b1_bare_apply_keeps_needs_review(client, app):
+    cid = seed(app, "octave")
+    body = review(cid, "correct", "correct", source="apply", true_bpm=85.7, true_key="D minor")
+    assert post(client, body).status_code == 201
+    assert row(app, cid)["needs_review"] == 1
+    assert sum(status(client)["needs_review"].values()) == 1
+    assert cid in [i["capture_id"] for i in client.get("/v1/label/queue").json()["items"]]
+
+
+def test_review_b1_bare_apply_on_unlabelled_stays_unlabelled(client, app):
+    cid = seed(app, "green")
+    post(client, review(cid, "correct", "correct", source="apply"))
+    items = client.get("/v1/label/queue").json()["items"]
+    assert [(i["capture_id"], i["group"]) for i in items] == [(cid, "unlabelled")]
+
+
+def test_apply_with_a_changed_value_clears(client, app):
+    cid = seed(app, "octave")  # bpm and key yellow
+    post(client, review(cid, "double", "relative", source="apply"))
+    assert row(app, cid)["needs_review"] == 0
+
+
+def test_s2_resend_with_new_id_is_one_review(client, app):
+    cid = seed(app, "octave")
+    ids = [
+        post(client, review(cid, "double", "correct", source="needs_review")).json()["review_id"]
+        for _ in range(3)
+    ]
+    assert len(set(ids)) == 1
+    assert len(reviews_rows(app)) == 1
+    assert len([e for e in events(app, cid) if e["type"] == "review.changed"]) == 1
+    # a different answer is a new review
+    assert post(client, review(cid, "half", "correct", source="needs_review")).json()["review_id"] != ids[0]
+    assert len(reviews_rows(app)) == 2
+
+
+def test_s2_path_resend_deduped(client, app):
+    for _ in range(2):
+        post(client, review(None, "wrong", "skip", source="apply", path="/Users/me/y.wav", true_bpm=90.0))
+    assert len(reviews_rows(app)) == 1

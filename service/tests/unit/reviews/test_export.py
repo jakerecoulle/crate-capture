@@ -100,7 +100,14 @@ def test_t05_double_uses_value_not_warp():
         ),  # bare Apply: not a label (F14 A3)
         ({"bpm_verdict": "double", "key_verdict": "correct"}, 171.4, None),
         ({"bpm_verdict": "correct", "key_verdict": "wrong", "true_key": "E minor"}, None, "E minor"),
-        ({"bpm_verdict": "correct", "true_bpm": 85.7, "key_verdict": "skip"}, 85.7, None),  # value chosen
+        # review B2(b): correct + the shown value attached is still a bare Apply
+        (
+            {"bpm_verdict": "correct", "true_bpm": 85.7, "key_verdict": "correct", "true_key": "C major"},
+            None,
+            None,
+        ),
+        ({"bpm_verdict": "wrong", "true_bpm": 120.0, "key_verdict": "skip"}, 120.0, None),
+        ({"bpm_verdict": "skip", "key_verdict": "wrong", "atonal": True}, None, "none"),
     ],
 )
 def test_t08_apply_policy(body, bpm, key):
@@ -446,3 +453,39 @@ def test_t87_relative_key_and_octave_count_wrong(client, app, out, capsys):
 def test_key_names_canonical():
     for name in KEYS:
         assert Key(parse_key(name).tonic, parse_key(name).mode).name == name
+
+
+def test_t08_bare_apply_downbeat_is_not_gold():
+    r = rv.resolve(
+        {"source": "apply", "bpm_verdict": "correct", "key_verdict": "correct", "downbeat_ok": True}, shown()
+    )
+    assert (r.bpm, r.key, r.downbeat_ok) == (None, None, None)
+
+
+def test_review_b2_bare_apply_probes_export_no_gold(client, app, out):
+    """Reviewer probe P2: apply + correct/correct + downbeat_ok, and apply + correct + the shown values."""
+    a = seed(app, "green")
+    post(client, review(a, "correct", "correct", source="apply", downbeat_ok=True))
+    b = seed(app, "green")
+    post(client, review(b, "correct", "correct", source="apply", true_bpm=120.01, true_key="D minor"))
+    rep = export(app, out)
+    assert rep.gold_rows == 0 and rep.gold_greens_bpm == 0 and read_csv(out / "labels.csv") == []
+
+
+def test_apply_with_a_changed_value_is_gold(client, app, out):
+    cid = seed(app, "octave")
+    post(client, review(cid, "double", "correct", source="apply", downbeat_ok=True))
+    export(app, out)
+    g = read_csv(out / "labels.csv")[0]
+    assert (g["source"], g["bpm_true"], g["key_true"], g["downbeat_ok"]) == ("apply", "171.4", "", "")
+
+
+def test_repeats_one_gold_row_per_clip_dimension_value(client, app, out):
+    """F14 may resend: identical answers (new ids, other sources) = one row per (clip, dimension, value)."""
+    cid = seed(app, "octave")
+    for src in ("needs_review", "needs_review", "label_page", "label_page"):
+        post(client, review(cid, "double", "correct", source=src))
+    rep = export(app, out)
+    assert rep.gold_rows == 1 and not rep.conflicts
+    g = read_csv(out / "labels.csv")
+    assert [(x["bpm_true"], x["key_true"]) for x in g] == [("171.4", "D minor")]
