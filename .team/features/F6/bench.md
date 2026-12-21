@@ -7,7 +7,7 @@ Every run uses a fresh tmp `HOME` (the real `~/Music` and `~/Library` are never 
 
 | Command (from `service/`) | Result |
 |---|---|
-| `CRATE_CI=1 uv run --frozen pytest -q tests/unit/api tests/integration/events` | **287 passed** (244 unit/api + 43 integration/events; after the review R1 fixes), 35 s |
+| `CRATE_CI=1 uv run --frozen pytest -q tests/unit/api tests/integration/events` | **286 passed** (243 unit/api + 43 integration/events; after the review R1 fixes), 35 s |
 | `CRATE_CI=1 make test` (whole service, `-m "not slow and not mac"`) | 963 passed, 22 deselected |
 | `make lint` | ruff check + format clean |
 
