@@ -113,6 +113,7 @@ class AppContext:
                 reasons=payload["reasons"],
                 title=payload["clip_name"],
             )
+        sync.configure(self)
         sync.enqueue(capture_id)
 
 
