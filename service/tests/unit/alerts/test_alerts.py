@@ -341,7 +341,7 @@ def test_n19_error_logs_throttled(caplog):
     with caplog.at_level(logging.DEBUG, logger="crate_capture.alerts"):
         for i in range(5):
             r(n, f"r{i}")
-        sched.advance(11)
+        sched.advance(61)  # past the red burst window, so r9 is sent at once
         r(n, "r9")
     errors = [x for x in caplog.records if x.levelno == logging.ERROR]
     assert len(errors) == 2 and errors[1].suppressed_logs == 4
@@ -598,10 +598,11 @@ def test_s1_reds_every_9s_never_starve_the_yellow_summary():
     for _ in range(29):  # the review's repro: a red every 9 s for 261 s
         sched.advance(9)
         assert r(n) is True
-    assert n.pending_count() == 0
+    assert n.pending_count("yellow") == 0
+    n.shutdown()
     subs = [a[5] for a in run.calls]
     assert subs.count("Pending") == 1
-    assert len(run.calls) == 2 + 29
+    assert _red_covered(run) == 29  # every red announced, alone or in a "N more red captures" banner
 
 
 def test_s1_summary_deadline_fixed_from_first_pending():
@@ -612,7 +613,7 @@ def test_s1_summary_deadline_fixed_from_first_pending():
     sent_at = None
     for _ in range(8):  # t=3..10: reds and yellows never extend it
         sched.advance(1)
-        if sent_at is None and n.pending_count() == 0:
+        if sent_at is None and n.pending_count("yellow") == 0:
             sent_at = sched.clock.t
         r(n)
         y(n, "yx")
@@ -715,3 +716,99 @@ def test_s4_mac_tests_are_opt_in(pytester_or_subprocess=None):
     assert "1 deselected" in bare.stdout and "test_n32" not in bare.stdout.split("deselected")[0]
     opted = subprocess.run([*base, "-m", "mac"], capture_output=True, text=True)
     assert "test_n32_n36_real_osascript" in opted.stdout
+
+
+# -- N2 ruling: red bursts and system reds -------------------------------------------------------------------
+
+
+def _red_covered(run) -> int:
+    total = 0
+    for a in run.calls:
+        if "RED" not in a[4]:
+            continue
+        total += int(a[5].split()[0]) if a[5].endswith("more red captures") else 1
+    return total
+
+
+def test_n2_first_five_reds_immediate_rest_merged_after_10s():
+    n, run, sched = make()
+    for i in range(8):
+        assert r(n, f"r{i}", title=f"R{i}") is True
+        sched.advance(1)
+    assert len(run.calls) == 5 and n.pending_count("red") == 3  # 6th-8th wait, none dropped
+    sched.advance(10 - 3 - 0.01)  # 6th arrived at t=5; its banner is due at t=15
+    assert len(run.calls) == 5
+    sched.advance(0.02)
+    assert len(run.calls) == 6
+    title, sub, body = run.texts()
+    assert "RED" in title and sub == "3 more red captures" and "R5; R6; R7" in body
+    assert _red_covered(run) == 8
+
+
+def test_n2_red_burst_never_merges_with_yellow_and_window_slides():
+    n, run, sched = make()
+    for i in range(6):
+        r(n, f"r{i}")
+    y(n, "y0")  # yellow still immediate: separate channel
+    assert len(run.calls) == 6 and n.pending_count("red") == 1
+    sched.advance(10)
+    assert run.calls[-1][5] == "Red clip"  # one pending red gets its own banner
+    sched.advance(51)  # the first five fell out of the 60 s window
+    r(n, "late")
+    assert len(run.calls) == 8 and n.pending_count() == 0
+
+
+def test_n2_red_summary_failure_reports_every_capture():
+    n, run, sched = make()
+    sink = []
+    n.sink = lambda code, msg, cid: sink.append(cid)
+    for i in range(5):
+        r(n, f"r{i}")
+    run.rc = 1
+    r(n, "r5")
+    r(n, "r6")
+    sched.advance(10)
+    assert sink == ["r5", "r6"]
+
+
+def test_n2_shutdown_flushes_pending_reds():
+    n, run, sched = make()
+    for i in range(7):
+        r(n, f"r{i}")
+    n.shutdown()
+    assert _red_covered(run) == 7 and n.pending_count() == 0
+
+
+def test_n2_system_red_deduplicated_60s_by_code():
+    n, run, sched = make()
+    assert n.notify_system("SERVICE_UNREACHABLE", "Service down") is True
+    sched.advance(30)
+    assert n.notify_system("SERVICE_UNREACHABLE", "Service down") is True  # duplicate
+    assert n.notify_system("DISK_FULL", "Disk full") is True  # other code: sent
+    assert len(run.calls) == 2
+    sched.advance(30.1)
+    assert n.notify_system("SERVICE_UNREACHABLE") is True
+    assert len(run.calls) == 3 and run.texts()[1] == "SERVICE_UNREACHABLE"
+
+
+def test_n2_system_red_failure_not_deduplicated():
+    n, run, sched = make(rc=1)
+    assert n.notify_system("SERVICE_UNREACHABLE") is False
+    run.rc = 0
+    assert n.notify_system("SERVICE_UNREACHABLE") is True  # retried at once, not swallowed
+    assert len(run.calls) == 2
+
+
+def test_n2_capture_reds_never_deduplicated():
+    n, run, sched = make()
+    for i in range(3):
+        r(n, f"r{i}", reasons=["ANALYSIS_FAILED"])
+    assert len(run.calls) == 3
+
+
+def test_n2_notify_without_capture_id_is_a_system_red():
+    n, run, sched = make()
+    assert n.notify(capture_id="", level="red", reasons=["SERVICE_UNREACHABLE"], title="down") is True
+    assert n.notify(capture_id="", level="red", reasons=["SERVICE_UNREACHABLE"], title="down") is True
+    assert len(run.calls) == 1 and run.texts()[1] == "SERVICE_UNREACHABLE"
+    assert alerts.notify_system is not None

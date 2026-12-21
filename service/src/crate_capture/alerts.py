@@ -31,8 +31,9 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .logging import get_logger
 
@@ -49,6 +50,9 @@ Schedule = Callable[[float, Callable[[], None]], Callable[[], None]]
 
 WINDOW_S = 10.0
 TIMEOUT_S = 5.0
+RED_BURST = 5  # N2 ruling: capture reds sent at once per 60 s before they merge
+RED_BURST_WINDOW_S = 60.0
+SYSTEM_DEDUP_S = 60.0
 OSASCRIPT = "/usr/bin/osascript"
 APP = "Crate Capture"
 SCRIPT = (
@@ -159,6 +163,16 @@ def summary_message(titles: list[str]) -> Message:
     )
 
 
+def red_summary_message(titles: list[str]) -> Message:
+    n = len(titles)
+    names = "; ".join(clean(t, 40) or FALLBACK_TITLE for t in titles[:3])
+    if n > 3:
+        names += f"; +{n - 3} more"
+    return Message(
+        f"{APP}: capture is RED", f"{n} more red captures", clean(names, BODY_MAX - len(WHERE)) + WHERE
+    )
+
+
 TEST_MESSAGE = Message(f"{APP}: test", "Test notification", "If you can read this, capture alerts work.")
 
 
@@ -167,6 +181,15 @@ class _Pending:
     capture_id: str
     title: str
     reasons: list[str]
+
+
+@dataclass
+class _Queue:
+    """Captures waiting for one banner. ``due`` is a hard deadline, fixed when the first item arrives (S1)."""
+
+    items: list[_Pending] = field(default_factory=list)
+    due: float | None = None
+    cancel: Callable[[], None] | None = None
 
 
 class Notifier:
@@ -183,6 +206,9 @@ class Notifier:
         which: Callable[[str], str | None] = shutil.which,
         window_s: float = WINDOW_S,
         timeout_s: float = TIMEOUT_S,
+        red_burst: int = RED_BURST,
+        red_burst_window_s: float = RED_BURST_WINDOW_S,
+        system_dedup_s: float = SYSTEM_DEDUP_S,
     ):
         self.runner: Runner = runner or _subprocess_runner
         self.sink: FailureSink | None = None
@@ -190,15 +216,17 @@ class Notifier:
         self.platform = platform or sys.platform
         self.schedule: Schedule = schedule or _thread_timer
         self.window_s, self.timeout_s = window_s, timeout_s
+        self.red_burst, self.red_burst_window_s = red_burst, red_burst_window_s
+        self.system_dedup_s = system_dedup_s
         self._lock = threading.Lock()
-        self._last_sent: float | None = (
-            None  # last *yellow* banner (immediate or summary); reds never touch it
+        self._last_yellow: float | None = (
+            None  # last yellow banner (immediate or summary); reds never touch it
         )
-        self._due: float | None = None  # hard deadline of the pending summary, fixed when it starts (S1)
-        self._inflight = 0  # summaries being sent by the timer thread (S2)
+        self._red_times: deque[float] = deque()  # immediate capture reds in the last red_burst_window_s
+        self._system_sent: dict[str, float] = {}  # system red code -> time of its last banner
+        self._q: dict[str, _Queue] = {"yellow": _Queue(), "red": _Queue()}
+        self._inflight = 0  # banners being sent by a timer thread (S2)
         self._idle = threading.Condition(self._lock)
-        self._pending: list[_Pending] = []
-        self._cancel: Callable[[], None] | None = None
         self._ok = True
         self._last_failure_at: float | None = None
         self._warned_platform = False
@@ -219,20 +247,51 @@ class Notifier:
                 "unknown alert level, alerting as red", extra={"capture_id": capture_id, "level": level}
             )
             level = "red"
+        if not capture_id:  # no capture: a system red, de-duplicated by code
+            code = next((c for c in (clean(r, 60) for r in (reasons or [])) if c), "SYSTEM")
+            return self.notify_system(code, title)
         if not self._platform_ok(capture_id):
+            return False
+        item = _Pending(capture_id, title, list(reasons or []))
+        with self._lock:
+            now = self.clock()
+            if level == "yellow":
+                q = self._q["yellow"]
+                busy = self._last_yellow is not None and now - self._last_yellow < self.window_s
+                if q.items or busy:
+                    base = self._last_yellow if self._last_yellow is not None else now
+                    return self._enqueue_locked("yellow", item, now, base + self.window_s)
+                self._last_yellow = now  # reserve the window before sending, so concurrent yellows coalesce
+            else:
+                q = self._q["red"]
+                while self._red_times and now - self._red_times[0] >= self.red_burst_window_s:
+                    self._red_times.popleft()
+                if q.items or len(self._red_times) >= self.red_burst:
+                    # N2 ruling: the 6th+ red in 60 s joins one "N more red captures" banner after 10 s
+                    return self._enqueue_locked("red", item, now, now + self.window_s)
+                self._red_times.append(now)
+        return self._deliver(capture_message(level, title, reasons), [capture_id], deferred=False)
+
+    def notify_system(self, code: str, message: str = "") -> bool:
+        """A system red (e.g. ``SERVICE_UNREACHABLE``): sent at once; the same code again within 60 s is a
+        duplicate (``True``, already announced). A failed send does not count, so the next one retries."""
+        code = clean(code, 60) or "SYSTEM"
+        if not self._platform_ok(None):
             return False
         with self._lock:
             now = self.clock()
-            busy = self._last_sent is not None and now - self._last_sent < self.window_s
-            if level == "yellow" and (self._pending or busy):
-                if not self._pending:
-                    self._due = (self._last_sent if self._last_sent is not None else now) + self.window_s
-                self._pending.append(_Pending(capture_id, title, list(reasons or [])))
-                self._arm_locked(now)
-                return True  # covered by the pending summary (N08)
-            if level == "yellow":
-                self._last_sent = now  # reserve the window before sending, so concurrent yellows coalesce
-        return self._deliver(capture_message(level, title, reasons), [capture_id], deferred=False)
+            last = self._system_sent.get(code)
+            if last is not None and now - last < self.system_dedup_s:
+                log.debug("duplicate system alert suppressed", extra={"code": code})
+                return True
+            self._system_sent[code] = now  # reserve, so concurrent duplicates collapse
+        body = clean(message, BODY_MAX) or clean(_meaning(code), BODY_MAX)
+        ok = self._deliver(Message(f"{APP}: service problem", code, body), [], deferred=False)
+        if not ok:
+            with self._lock:
+                if self._system_sent.get(code) == now:
+                    del self._system_sent[code]
+        return ok
 
     def send_test(self) -> bool:
         """A6: one immediate test banner, outside the coalescing window."""
@@ -246,23 +305,28 @@ class Notifier:
         with self._lock:
             return {"ok": self.darwin and self._ok, "last_failure_at": iso(self._last_failure_at)}
 
-    def pending_count(self) -> int:
+    def pending_count(self, level: str | None = None) -> int:
         with self._lock:
-            return len(self._pending)
+            qs = [self._q[level]] if level else list(self._q.values())
+            return sum(len(q.items) for q in qs)
 
     def shutdown(self, wait_s: float | None = None) -> None:
-        """A3: send the pending summary now, wait for a summary the timer thread is still sending (S2, so its
-        ``ALERT_FAILED`` is recorded before the store closes), stop the timer, then drop the failure sink.
+        """A3: send pending banners now, wait for a banner a timer thread is still sending (S2, so its
+        ``ALERT_FAILED`` is recorded before the store closes), stop the timers, then drop the failure sink.
         The notifier stays usable afterwards."""
+        taken: list[tuple[str, list[_Pending]]] = []
         with self._lock:
-            if self._cancel is not None:
-                self._cancel()
-                self._cancel = None
-            items, self._pending, self._due = self._pending, [], None
-            if items:
-                self._last_sent = self.clock()
-        if items:
-            self._send_pending(items)
+            for level, q in self._q.items():
+                if q.cancel is not None:
+                    q.cancel()
+                    q.cancel = None
+                if q.items:
+                    taken.append((level, q.items))
+                    if level == "yellow":
+                        self._last_yellow = self.clock()
+                q.items, q.due = [], None
+        for level, items in taken:
+            self._send_pending(level, items)
         limit = 2 * self.timeout_s + 1 if wait_s is None else wait_s
         with self._idle:
             if not self._idle.wait_for(lambda: self._inflight == 0, timeout=limit):
@@ -283,27 +347,32 @@ class Notifier:
             self._ok, self._last_failure_at = False, self.wall()
         return False
 
-    def _arm_locked(self, now: float) -> None:
-        if self._cancel is not None:
-            return
-        due = self._due if self._due is not None else now + self.window_s
-        self._cancel = self.schedule(max(0.0, due - now), self._on_timer)
+    def _enqueue_locked(self, level: str, item: _Pending, now: float, due: float) -> bool:
+        q = self._q[level]
+        if not q.items:
+            q.due = due
+        q.items.append(item)
+        if q.cancel is None:
+            q.cancel = self.schedule(max(0.0, q.due - now), lambda: self._on_timer(level))
+        return True  # covered by the pending banner (N08)
 
-    def _on_timer(self) -> None:
+    def _on_timer(self, level: str = "yellow") -> None:
         try:
             with self._lock:
-                self._cancel = None
-                if not self._pending:
+                q = self._q[level]
+                q.cancel = None
+                if not q.items:
                     return
                 now = self.clock()
-                if self._due is not None and now < self._due:
-                    self._arm_locked(now)  # fired early: wait for the fixed deadline
+                if q.due is not None and now < q.due:  # fired early: wait for the fixed deadline
+                    q.cancel = self.schedule(q.due - now, lambda: self._on_timer(level))
                     return
-                items, self._pending, self._due = self._pending, [], None
-                self._last_sent = now
+                items, q.items, q.due = q.items, [], None
+                if level == "yellow":
+                    self._last_yellow = now
                 self._inflight += 1
             try:
-                self._send_pending(items)
+                self._send_pending(level, items)
             finally:
                 with self._idle:
                     self._inflight -= 1
@@ -311,12 +380,14 @@ class Notifier:
         except Exception:  # a dead timer must not be silent
             log.exception("alert summary flush crashed")
 
-    def _send_pending(self, items: list[_Pending]) -> None:
+    def _send_pending(self, level: str, items: list[_Pending]) -> None:
         ids = [it.capture_id for it in items]
         try:
             if len(items) == 1:
                 it = items[0]
-                msg = capture_message("yellow", it.title, it.reasons)
+                msg = capture_message(level, it.title, it.reasons)
+            elif level == "red":
+                msg = red_summary_message([it.title for it in items])
             else:
                 msg = summary_message([it.title for it in items])
             self._deliver(msg, ids, deferred=True)
@@ -396,6 +467,10 @@ def notify(*, capture_id: str, level: str, reasons: list[str], title: str) -> bo
     return _N.notify(capture_id=capture_id, level=level, reasons=reasons, title=title)
 
 
+def notify_system(code: str, message: str = "") -> bool:
+    return _N.notify_system(code, message)
+
+
 def send_test() -> bool:
     return _N.send_test()
 
@@ -428,9 +503,9 @@ def reset(**kwargs) -> Notifier:
     global _N
     old = _N
     with old._lock:
-        if old._cancel is not None:
-            old._cancel()
-            old._cancel = None
-        old._pending = []
+        for q in old._q.values():
+            if q.cancel is not None:
+                q.cancel()
+            q.items, q.due, q.cancel = [], None, None
     _N = Notifier(**kwargs)
     return _N

@@ -110,4 +110,5 @@ print(n.pending_count())   # 1 -> y1 never announced
 - **S4 fixed.** The root `tests/conftest.py` deselects (does not skip) the alerts `mac` test unless `-m` names `mac`. Test: `test_s4_mac_tests_are_opt_in`.
 - **N1 fixed.** When `_send_pending` crashes, the log names the capture ids and `_failed(deferred=True)` sends them to the sink (`test_n1_*`).
 - **N3 fixed.** `shutdown()` clears the sink.
-- **N2 and N4 not changed.** Red rate-limiting is a leader call (A7 says reds always go out). The user confirmed they see the notifications.
+- **N2 fixed per the leader ruling.** Capture reds: the first 5 in 60 s go out at once; the 6th and later merge into one "N more red captures" banner within 10 s, and none are dropped. System reds (`notify_system`, or `notify` with no capture_id) are de-duplicated by code within 60 s, and a failed send is not counted as a duplicate. Tests: `test_n2_*`.
+- **N4 closed.** The user confirmed they see the notifications.
