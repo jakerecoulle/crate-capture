@@ -122,3 +122,55 @@ B1 slipped through because of this gap. Add an e2e test or a wiring unit test wi
 | Nit "has not answered" for invalid status | fixed | Reachability comes from `/health`. The popup says "answered with an invalid status" when `/health` answers but `/status` is invalid. |
 
 Runs: vitest 336 passed (2 skipped); tsc clean; Playwright CI set 23 passed, 4 skipped (env-gated bench/F6 specs); `uploader.spec.ts` ×2 repeat 20/20.
+
+## Re-review (R2) at 309b233
+
+Runs:
+- vitest: 336 passed, 2 skipped.
+- tsc: exit 0.
+- `wxt build` + Playwright: 23 passed, 6 skipped (env-gated). F3 `capture.spec.ts` is all green.
+- F10's timeline chain (`background.ts`) is unchanged.
+
+### R1 probes
+
+| Probe | Result | Where |
+|---|---|---|
+| outage → tab end → re-arm | still `ERR` SERVICE_UNREACHABLE. A re-arm resolves only `capture` sources. | `lib/alerts.ts:40`, e2e B3-1 |
+| dismiss during an outage | the notification is cleared, the condition stays, the badge stays `ERR`. A re-assert keeps `dismissed` and does not notify again. | `alerts.ts:26`, e2e B3-2 |
+| slow `/status` while a red count shows | `/health` answers, so the last known count stays on red and no false alert fires | `api.ts:149`, `badge.ts:79`, e2e B3-3 |
+| recovery clears exactly once | both the poll and the upload sources must resolve. One notification and one "cleared" log line. | e2e B3-4 |
+| notification spam | one per episode: a fixed id `alert-<code>`, sent only when the condition becomes active | `background.ts` `raise` |
+
+B1, B2, B3, S1, S2, S4, S5 and the nits are verified fixed.
+
+### New findings
+
+- **N1, should fix before release (R1). A persistently failing `/status` with a healthy `/health` never alerts.**
+  - Code: `api.ts:149` returns `reachable: true, failures: 0`, and `background.ts:378` treats that as recovery.
+  - Scenario: `/status` returns 500 or times out under analysis load, and `/health` answers. The badge keeps the last known counts forever. If they were 0, it shows `ON`, and new reds never appear on the badge. Only the tooltip and the popup say "unknown".
+  - This is a regression of a path R1 did alert on (3 min). It is not a blocker: F13's notifications and the device's Needs review list still alert on reds, so the badge is one of four channels.
+  - Fix: count consecutive `/status` failures while reachable, and raise e.g. `STATUS_UNAVAILABLE` (source `poll`) after 3.
+- **N2, nit. A stuck `upload` hold can leave a false red.**
+  - Code: `uploader.ts:142` skips `trackHealth` for `AUDIO_MISSING`.
+  - Scenario: the pending head dies as `AUDIO_MISSING` after an outage. The `upload` source of SERVICE_UNREACHABLE stays until the next capture uploads.
+  - It is louder, not silent. Resolve the `upload` hold when the queue is empty after a good poll.
+- **N3, nit. A legacy `lastAlert` is dropped on upgrade.**
+  - Code: `background.ts:161`.
+  - An F3-era `lastAlert` with no `alerts` set is removed by the first `withAlerts` call, so it is not migrated.
+  - This happens once. Seed `alerts` from it at start-up.
+
+### S3 partial: is it safe for R1?
+
+Yes:
+- Nothing is lost.
+- SERVICE_UNREACHABLE (source `upload`) is re-asserted on every failure past 3 and names the code and HTTP status.
+- Neither a dismiss nor a re-arm hides it.
+- Only an upload answer clears it.
+
+The leftover risk is R9 delivery and load, not R1: one poison record blocks the queue, and the same body of up to 50 MB is re-POSTed every 30 s.
+
+Suggested follow-up that keeps "in order" as a user decision: a popup action on a head that is stuck after N attempts, "Mark as failed" (`pending` → `dead`, keeping the WAV), and a 5-min backoff while `/status` is OK but uploads fail.
+
+### Verdict (R2)
+
+**APPROVE.** Track N1 as a follow-up that must land before release, and S3 as a follow-up for the leader or user.
