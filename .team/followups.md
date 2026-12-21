@@ -25,3 +25,8 @@
 - (minor, F5/F11) Assurance C7: the octave-risk band covers 70-95 only; 60-69 BPM (double 120-138) and very slow tempi can be green. Spec-conformant; revisit with user labels in F11. (F5 assurance)
 - (minor, F5/F7) Assurance C8: nothing checks clip_len_s against active_s. The warp now needs the anchor at least 10 ms before the clip end; a sanity check (clip shorter than one beat) belongs in F7 when it builds the context. (F5 assurance)
 - (minor, F3→F9) Add a test for 422 lastAlert. Quota failure is only tested by injection; do a real-quota manual check in F20. Popup calls persist() every second; cut that to once. Run manual checks F3-M01..M11 (user, 5-minute checklist).
+- (minor, F6/leader, F8) Unknown event types: add `ignored` to `ack.v1` or drop wave2 A14; F8 currently warns and does not ack. (from the F8 done-check)
+- (minor, F6, F8) Add `library_root` to `/health` so F8's A13 clip-in-library check is live; keep the lease sticky (F8 bench 8b: latest-wins double-inserts). (from the F8 done-check)
+- (minor, F14/F20, F8) Run F8-L90..L95 and SELFTEST rows 13/14 in Live; node.script wiring in `.team/features/F8/bench.md` section 7. (from the F8 done-check)
+- (minor, F8) m1 LEASE_LOST text should say the capture may also appear in the other set; m2 brain-only READBACK_MISMATCH leaves a green-looking clip; m5 name truncation vs flag (F5). (from the F8 review)
+- (minor, F20) CI must run node tests with a file list, not a directory (Node 24); F8 note for the setup doc. (from the F8 done-check)
