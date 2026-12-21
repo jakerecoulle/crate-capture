@@ -30,7 +30,7 @@ function run(fake, req) {
 const newFake = (o = {}) => new FakeLive({ files: FILES, ...o });
 // a clip as a SUCCESSFUL earlier insert of insertOps(p) left it
 function putDone(fake, t, s, p) {
-  const c = fake.putClip(fake.tracks[t], s, p, { name: "120 BPM · C maj", warping: 1 });
+  const c = fake.putClip(fake.tracks[t], s, p, { name: "120 BPM · C maj", warping: 1, color: 0x3dc300, color_index: 19 });
   c.markers = [{ beat_time: 0, sample_time: 0.25 }, { beat_time: 32, sample_time: 16.25 }];
   return c;
 }
@@ -171,7 +171,7 @@ test("U09 ops run deferred (a Task), not in the caller's stack: a call from an o
 // ------------------------------------------------------------------ A2 idempotency
 test("U10 path already in a clip slot -> duplicate, no create_*, readback returned", () => {
   const fake = newFake();
-  const c0 = fake.putClip(fake.tracks[1], 3, P120, { name: "120 BPM · C maj", warping: 1 });
+  const c0 = fake.putClip(fake.tracks[1], 3, P120, { name: "120 BPM · C maj", warping: 1, color: 0x3dc300, color_index: 19 });
   c0.markers = [{ beat_time: 0, sample_time: 0.25 }, { beat_time: 32, sample_time: 16.25 }];
   const { res } = run(fake, { ops: insertOps(P120) });
   assert.equal(res.status, "duplicate");
@@ -449,8 +449,8 @@ test("M2: color_index_set is read right after set_clip_color, before a failure r
   const fake = newFake({ refuseRemove: true });
   const { res } = run(fake, { ops: insertOps(P120, { rgb: 0xffe600, level: "yellow" }) });
   assert.equal(res.status, "failed");
-  assert.equal(res.color_index_set, 14, "yellow snap recorded");
-  assert.equal(res.readback.color_index, 15, "then recoloured red");
+  assert.equal(res.color_index_set, 59, "yellow snap recorded");
+  assert.equal(res.readback.color_index, 14, "then recoloured red");
 });
 
 test("M3: redelivery after a failed attempt is PREVIOUS_INSERT_FAILED, not duplicate; no new track, no edits", () => {
@@ -541,7 +541,7 @@ test("U40 the spec colors snap to three distinct palette indices in FakeLom", ()
 test("U42 color_index table: a wrong index for the level fails readback", () => {
   const fake = newFake();
   const lom = loadLom(fake);
-  lom.ctx.COLOR_INDEX.green = 12; lom.ctx.COLOR_INDEX.yellow = 14; lom.ctx.COLOR_INDEX.red = 15;
+  assert.deepEqual({ ...lom.ctx.COLOR_INDEX }, { green: 19, yellow: 59, red: 14 }, "recorded in Live 12.4.16");
   lom.ctx.exec(JSON.stringify({ id: "ok", ops: insertOps(P120) }));
   lom.ctx.exec(JSON.stringify({ id: "bad", ops: insertOps(P93, { level: "yellow", rgb: 0x3dc300 }) }));
   fake.runAll();
@@ -558,8 +558,8 @@ test("U43 names with ? and ' !' are written exactly as planned", () => {
 
 test("U44 color is applied to the clip", () => {
   const fake = newFake();
-  run(fake, { ops: insertOps(P120, { rgb: 0xffe600 }) });
-  assert.equal(fake.tracks.at(-1).slots[0].clip.color_index, 14);
+  run(fake, { ops: insertOps(P120, { rgb: 0xffe600, level: "yellow" }) });
+  assert.equal(fake.tracks.at(-1).slots[0].clip.color_index, 59);
 });
 
 // ------------------------------------------------------------------ apply mode (F14 hook)

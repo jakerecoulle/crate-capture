@@ -22,8 +22,8 @@ for (const engine of ["v8", "js"]) {
     const done1 = log.find((l) => l.includes("SELFTEST DONE"));
     assert.match(done1, /fail=0 ALL PASS/, log.filter((l) => l.includes("FAIL")).join("\n"));
     assert.equal(fake.tracks.length, 44);
-    assert.ok(log.some((l) => /PASS m6 three levels -> three distinct color_index :: 12,14,15/.test(l)));
-    assert.ok(log.some((l) => /RECORD green color_index=12 /.test(l)));
+    assert.ok(log.some((l) => /PASS m6 three levels -> three distinct color_index :: 19,59,14/.test(l)));
+    assert.ok(log.some((l) => /RECORD green color_index=19 /.test(l)));
     assert.ok(log.some((l) => /effective BPM within 0.1% of 120 :: 120\.0000/.test(l)));
     assert.deepEqual(lom.results.map((r) => r.status), ["inserted", "inserted", "inserted"]);
 
@@ -46,7 +46,7 @@ test("selftest button path reads fixtures/manifest.json from the device folder (
 });
 
 test("U41 palette collision: yellow and red snap to one index -> FAIL COLOR_INDEX_COLLISION", () => {
-  const palette = [[12, 0x3dc300], [15, 0xffa000], [20, 0x878787]];
+  const palette = [[19, 0x3dc300], [14, 0xffa000], [20, 0x878787]];
   const fake = new FakeLive({ files: fixtureFiles(MANIFEST, DIR), palette });
   const lom = loadLom(fake, { patcherPath: DIR });
   lom.send("selftest_with", JSON.stringify(MANIFEST));

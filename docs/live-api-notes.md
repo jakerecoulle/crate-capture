@@ -39,9 +39,9 @@ Items marked **[SELFTEST]** are confirmed only when the F2 self-test runs in Liv
 
 ## Colours
 - Live snaps an RGB `color` to its palette and exposes `color_index`. S2 recorded `0x3AD13A → 61` and `0xFFB000 → 59` (not the spec colours).
-- Spec colours: green `0x3DC300` → **[SELFTEST: RECORD green]**, yellow `0xFFE600` → **[SELFTEST: RECORD yellow]**, red `0xFF3636` → **[SELFTEST: RECORD red]**.
+- Spec colours, measured in Live 12.4.16 (v8, SELFTEST 2026-12-21): green `0x3DC300` → **19**, yellow `0xFFE600` → **59**, red `0xFF3636` → **14**. They are distinct (m6) and set in `COLOR_INDEX` in `lom.js`, so readback now checks them.
 - The executor reads `color_index` right after `set_clip_color` and returns it as `color_index_set`, before any failure marking can recolour the clip. The self-test's `RECORD` lines and the m6 check use that value.
-- After the self-test, copy the three `RECORD … color_index=N` values into `COLOR_INDEX` in `device/src/live/lom.js` and into this table. Readback then checks them, and the self-test asserts that they are distinct (m6).
+- If Live's palette ever changes, re-run the self-test and copy its three `RECORD … color_index=N` lines into `COLOR_INDEX` and into this table.
 - Only the clip gets the level colour. The track keeps Live's default colour, except a failed insert with no clip: that track is named `? capture failed` and coloured red.
 
 ## Devices and files

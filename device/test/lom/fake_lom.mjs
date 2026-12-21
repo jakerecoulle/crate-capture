@@ -22,10 +22,11 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const LOM_PATH = path.resolve(here, "../../src/live/lom.js");
 
-// A small fake palette: [index, rgb]. Live snaps any RGB to the nearest entry.
+// A small fake palette: [index, rgb]. Live snaps any RGB to the nearest entry. The spec colours
+// snap to the indices measured in Live 12.4.16 (SELFTEST 2026-12-21): green 19, yellow 59, red 14.
 export const PALETTE = [
-  [0, 0xff94a6], [12, 0x3dc300], [13, 0x00bfaf], [14, 0xffe600], [15, 0xff3636], [16, 0xffa529],
-  [20, 0x878787], [59, 0xdbc300], [61, 0x539f31],
+  [0, 0xff94a6], [13, 0x00bfaf], [14, 0xff3636], [16, 0xffa529], [19, 0x3dc300],
+  [20, 0x878787], [59, 0xffe600], [61, 0x539f31],
 ];
 function snapWith(palette, rgb) {
   const c = (v) => [(v >> 16) & 255, (v >> 8) & 255, v & 255];

@@ -43,7 +43,7 @@ var RECONCILE_ROUNDS = 6;
 var RED_RGB = 0xFF3636;
 // color_index Live snaps each level color to. null = not recorded yet: the self-test
 // prints "RECORD color_index" lines; copy them here and into docs/live-api-notes.md.
-var COLOR_INDEX = { green: null, yellow: null, red: null };
+var COLOR_INDEX = { green: 19, yellow: 59, red: 14 };   // Live 12.4.16 SELFTEST 2026-12-21
 var LEVELS = ["green", "yellow", "red"];
 
 var SELF = this;
@@ -483,7 +483,7 @@ function readback(ex) {
     if (ex.clipName !== null) { chk("clip_name", rb.clip_name === ex.clipName, rb.clip_name); }
     if (ex.filePath !== null) { chk("file_path", rb.file_path === ex.filePath, rb.file_path); }
     if (ex.warpingSet) { chk("warping", rb.warping === 1, rb.warping); }
-    if (ex.level && COLOR_INDEX[ex.level] !== null && COLOR_INDEX[ex.level] !== undefined) {
+    if (ex.level && ex.color !== null && COLOR_INDEX[ex.level] !== null && COLOR_INDEX[ex.level] !== undefined) {
         chk("color_index", rb.color_index === COLOR_INDEX[ex.level], rb.color_index + " want " + COLOR_INDEX[ex.level]);
     }
     if (ex.planned.length) {
@@ -509,6 +509,7 @@ function expectFromOps(ex) {
         if (op[0] === "create_audio_clip") { ex.filePath = op[3]; }
         if (op[0] === "set_warping") { ex.warpingSet = true; }
         if (op[0] === "add_warp_marker") { ex.planned.push({ beat_time: op[2], sample_time: op[3] }); }
+        if (op[0] === "set_clip_color") { ex.color = op[2]; }
         if (op[0] === "readback") { ex.level = op[1].level; }
     }
 }

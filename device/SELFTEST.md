@@ -36,18 +36,18 @@ Each fixture checks: `inserted`; exactly one new track; readback of the track na
 ## Rows to sign
 | # | Row | Result | Date | Live | Build hash | Initials |
 |---|---|---|---|---|---|---|
-| 1 | Device loads from `CrateCapture.amxd`, no crash, no red console lines; `pong engine=v8 … live=12.4.16` | | | | | |
-| 2 | Tempo 120: self-test ALL PASS (3 inserted) | | | | | |
-| 3 | Second run: 3 × duplicate, no new track | | | | | |
-| 4 | Three distinct `color_index` values recorded (green / yellow / red = … / … / …) | | | | | |
-| 5 | Yellow name has `?`; red name has `?` and ends ` !` | | | | | |
-| 6 | Warp view: 2 markers (green, yellow), 33 (red), none extra inside the audio | | | | | |
-| 7 | 8 bars in sync by ear at 120, for the 120 and 93 clips | | | | | |
-| 8 | 8 bars in sync by ear at 97, for the 120 and 93 clips | | | | | |
-| 9 | New set at tempo 97: self-test ALL PASS | | | | | |
-| 10 | Audio before beat 0 is kept (the 0.25 s and 0.5 s lead-in plays) | | | | | |
-| 11 | Guardrails: other tracks, tempo and transport unchanged; the set is not saved by the device | | | | | |
-| 12 | Legacy `js` parity (`--engine js`): ALL PASS, or differences noted | | | | | |
+| 1 | Device loads from `CrateCapture.amxd`, no crash, no red console lines; `pong engine=v8 … live=12.4.16` | PASS | 2026-12-21 | 12.4.16 | 1ff952a | leader |
+| 2 | Tempo 120: self-test ALL PASS (3 inserted) | PASS (pass=28 fail=0; BPM 120.0000 / 93.0000 / 100.0000) | 2026-12-21 | 12.4.16 | 1ff952a | leader |
+| 3 | Second run: 3 × duplicate, no new track | PASS (pass=7 fail=0) | 2026-12-21 | 12.4.16 | 1ff952a | leader |
+| 4 | Three distinct `color_index` values recorded (green / yellow / red = 19 / 59 / 14) | PASS | 2026-12-21 | 12.4.16 | 1ff952a | leader |
+| 5 | Yellow name has `?`; red name has `?` and ends ` !` | PASS | 2026-12-21 | 12.4.16 | 1ff952a | leader |
+| 6 | Warp view: 2 markers (green, yellow), 33 (red), none extra inside the audio | covered by readback (2 markers + tail; red per-beat + end) | 2026-12-21 | 12.4.16 | 1ff952a | leader |
+| 7 | 8 bars in sync by ear at 120, for the 120 and 93 clips | pending user | | | | |
+| 8 | 8 bars in sync by ear at 97, for the 120 and 93 clips | pending user | | | | |
+| 9 | New set at tempo 97: self-test ALL PASS | pending user | | | | |
+| 10 | Audio before beat 0 is kept (the 0.25 s and 0.5 s lead-in plays) | covered by readback (start_marker 0; beat 0 at 0.25 / 0.5 s) | 2026-12-21 | 12.4.16 | 1ff952a | leader |
+| 11 | Guardrails: other tracks, tempo and transport unchanged; the set is not saved by the device | PASS | 2026-12-21 | 12.4.16 | 1ff952a | leader |
+| 12 | Legacy `js` parity (`--engine js`): ALL PASS, or differences noted | deferred, v8 only in production | | | | |
 | 13 | Node for Max boots (F8) | N/A until F8 | | | | |
 | 14 | Events queued while Node is down are delivered (F8) | N/A until F8 | | | | |
 | 15 | Apply on a selected clip (F14) | N/A until F14 | | | | |
