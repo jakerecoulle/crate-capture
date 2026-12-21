@@ -42,3 +42,5 @@ R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
 - 2026-12-20 — R1/R3 can reach "tested" on synthetic fixtures; "verified" needs the user's hand-labeled golden set (user asked later, once the labeling tool exists).
 - 2026-12-20 — User chose: team-pm agent (Sonnet) owns GitHub epics (label) + stories (sub-issues) + Project board; agents comment at key milestones. PM 'plan' job runs after design review.
 - 2026-12-20 — Top-level contracts/ folder for shared JSON schemas: accepted. Half/double BPM or relative key agreement is never green (consistent with R1 'wrong'). Samplette metadata can lower but never alone raise to green.
+- 2026-12-20 — Device↔service transport: HTTP long-poll on a service-side event log with server-side cursor + ack (pragmatist+robustness converge). Single inserter; file-path dedupe; stale events → device Inbox.
+- 2026-12-20 — Octave relation with metadata (e.g. 87 audio vs 174 Samplette): use metadata value, max yellow, show both. Downbeat doubt also caps at yellow. Analysis runs in a subprocess with an attempt counter. Whole ring buffer is uploaded (R2); segment selection happens in the service.
