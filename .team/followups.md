@@ -83,3 +83,11 @@
 ## F13 alerts, assurance minors (2026-12-21)
 - notify_system has no production caller yet. Wire it from the service's system-red paths. Minor.
 - No real banner was seen on screen in CI. The user confirmed banners appear on their Mac. Minor.
+
+## F17 reviews + labeling (2026-12-21)
+- **Major, F12:** stamp `result.analyzer_version` with the full `snapshot.pinned_stamp()` (incl. `estimators_code`). Without it `crate-golden export` lists every clip as stale and writes no gold.
+- **Minor, F14 / F9 / F15 (A4):** a red banner on the device and in the popup when `/status.audit.wrong_green > 0`, and a `doctor` warning. F17 provides `/status.audit` and `AUDIT_WRONG_GREEN` in `last_errors`.
+- **Minor, F1/F17:** the browser tests (`scripts/bench/label_bench.mjs`: Enter never saves, failed save retry, no external requests, XSS, framing, cross-origin) run locally only. Add a CI job.
+- **Minor, user:** the timed run (10 clips in under 5 min, by ear) can only be done by the user. Record it in `.team/features/F17/bench.md`.
+- **Minor, F17 (review S1):** a clip that becomes stale keeps its earlier gold row in `labels.csv`; the report lists it as stale only.
+- **Minor, F17 (review N1-N4):** path lookup is O(n) under the write lock; a missing clip.wav writes a stand-in sha; a merged row takes the newest dimension's source; `GET /v1/captures/{id}` is not in the Sec-Fetch-Site block.
