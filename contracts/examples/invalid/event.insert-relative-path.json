@@ -7,6 +7,7 @@
   "stale": false,
   "payload": {
     "clip_path": "library/clip.wav",
+    "clip_len_s": 22.48,
     "track_name": "Artist B – Song B",
     "clip_name": "174 BPM? (87) · C maj",
     "level": "yellow",
