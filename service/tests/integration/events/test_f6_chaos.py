@@ -193,9 +193,19 @@ def test_c05_kill_while_analyzing_requeues_once(tmp_path):
     audio, meta = _big()
     with service(tmp_path) as svc:
         svc.start(fault="stub_analyzing")
-        assert svc.upload(meta, audio).status_code == 202
+        # The stub picks the capture up as soon as it is committed, so the SIGKILL can land before the 202
+        # reaches the client (PR #92: RemoteProtocolError). The capture was committed before the response, so
+        # the extension's retry after the restart must get 200 duplicate, never a second capture.
+        try:
+            first = svc.upload(meta, audio).status_code
+        except httpx.TransportError:
+            first = None
+        assert first in (202, None)
         svc.wait_dead()
         svc.start()
+        if first is None:
+            r = svc.upload(meta, audio)
+            assert r.status_code == 200 and r.json()["duplicate"] is True, r.text
         body = svc.wait_state(meta["capture_id"], "delivering")
         assert body["attempts"] == 2
         assert len(svc.poll(str(uuid.uuid4()))["events"]) == 1
