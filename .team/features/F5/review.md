@@ -1,0 +1,84 @@
+# F5 review: pure scoring (team/f5-scoring)
+
+Reviewer: peer developer. Date 2026-12-21. Diff `main...HEAD` (4 commits, 22 files).
+
+**Verdict: CHANGES REQUESTED** (one blocker, two majors).
+
+## What I ran
+
+- `uv run --frozen pytest -q tests/unit/scoring`: 318 passed (9.4 s). Whole service `-m "not slow and not mac"`: 481 passed.
+- An adversarial script (built on `scoring_build.sig/run`, every result schema-validated). Results:
+
+| Case | Level | Verdict |
+|---|---|---|
+| BT 87 / ES 174 (octave) | yellow `EST_OCTAVE`, name `87 BPM? (174)` | OK |
+| meta 174 vs BT 87 | yellow `META_OCTAVE`, name `174 BPM? (87)`, marker tempo 174.0 | OK |
+| es F major vs sk D minor, and k_meta F major | yellow `EST_RELATIVE` / `META_RELATIVE` | OK |
+| active_s 29.99 | yellow `AUDIO_SHORT` (BPM and key) | OK |
+| downbeat spacing_mode 1, n 2 | yellow, BPM part `87 BPM?`, key part untouched | OK (per-dimension `?`) |
+| 120/80/80, 34.3/101.7/101.7 | red `ESTIMATOR_CONFLICT` | OK (charter 2026-12-21) |
+| 100/204/208 (M4, tolerance stacking) | yellow, `m=2`, name `200 BPM? (208)` | OK |
+| key sk C maj / es F# maj, no meta | red `EST_DISAGREE` | OK |
+| unparseable `k_meta` (`E Dorian`, `e`) | `SignalsError` (schema) | OK: never silently absent |
+| calibrating, green, id tail `…0000` / `…0001` | audit true / false | OK |
+| last marker, grid and DRIFT_SEVERE, clip 0.5/3/22.5 s | `sample_time == clip_len_s` | OK (tail rule) |
+| **perfect signals, `clip_len_s` 0.3 (anchor 0.412 past the end)** | **green, `warp.mode = none`** | **BLOCKER** |
+| **perfect signals, anchor 5.0, `clip_len_s` 4.0** | **green, `warp.mode = none`** | **BLOCKER** |
+| **perfect signals, `clip_len_s` 0** | **green, `warp.mode = none`** | **BLOCKER** |
+| **`active_s = NaN`, `score(..., validate=False)`** | **green** | major |
+| 120/80/120 (3:2 split, meta sides with BT) | yellow `META_RESOLVED` | major (charter wording) |
+
+## Blocker
+
+**B1. A green clip can ship with no warp, so Live plays it at its own guessed tempo while the name shows ours.**
+`service/src/crate_capture/scoring/score.py:186-198` and `scoring/warp.py:62-65`. When the anchor is at or past
+the clip end (or `clip_len_s <= 0`), `warp_for` returns `{"mode": "none"}` but nothing touches the level, the
+reasons or the name. Scenario: the user marks a 1.5 s one-shot at 87 BPM (a bar is 2.76 s). The analysis
+segment is ±60 s around it, so `active_s` is 79 and everything agrees, but the first downbeat ≥ 0 in clip coords
+is after the clip end. Result: `87 BPM · D min`, green, no markers. S2 showed that without our second marker
+Live's guessed tempo wins, so the warp BPM differs from the name BPM, silently green. This is exactly the
+"warp BPM ≠ name BPM" case R1 must never let through.
+Fix: when `bf.a is not None` and the warp is `none`, fall back to the first beat ≥ 0 inside the clip (or 0.0)
+as the anchor; if still no usable span, add a yellow system reason (`WARP_FALLBACK`, or a new registry code)
+so the clip is at most yellow and the name gets `?`. Reject `clip_len_s <= 0` / non-finite in `ScoreContext`
+(`ValueError`). Add a test: green signals + clip shorter than the anchor ⇒ never green, or markers present.
+The v12 property (`tests/unit/scoring/test_properties.py:179`) only checks the tail rule `if mode == "markers"`;
+add `level == "green" ⇒ mode == "markers"` there, and let `clip_len` (line 83) go below the anchor.
+
+## Major
+
+**M1. `validate=False` skips the finiteness check, so NaN scores green.** `scoring/score.py:129-130`.
+`active_s < 30` is False for NaN; same for `c_es`, `drift`, `sk_margin`. `validate=False` exists for the bench,
+but it is a public keyword on the R1 engine. Always run `_check_finite` (it is cheap; the 90 % cost is
+jsonschema), and only make schema validation optional. Add a test with NaN and `validate=False`.
+
+**M2. 3:2 split where metadata sides with Beat This is yellow, not red.** `scoring/rules.py:193-196, 205-206`.
+BT 120 / ES 80 / meta 120 (and BT 100 / ES 150 / meta 103.9) give yellow `META_RESOLVED`. The charter
+(2026-12-21) says "A 3:2 or other non-octave estimator disagreement … is red ESTIMATOR_CONFLICT"; its examples
+only have meta = ES, and §4.4 makes this case yellow. It is not silent (the name has `?`), so I don't block on
+it, but the leader should rule on the literal charter text; then add a table row pinning whichever answer wins
+(I found none for 120/80/120).
+
+## Minor
+
+- m1. `scoring/rules.py:221-222` plus `:236-237`: BT 100 / ES 150 / meta 103.9 emits both `META_RESOLVED`
+  and `META_DISAGREE`, while `bpm.value` is the analysis value (fusion's `meta_resolved` is False). The reason
+  says metadata set the value when it didn't. Emit `META_RESOLVED` only when `f.meta_resolved` or meta is
+  `same` as `A`; otherwise `META_DISAGREE` alone.
+- m2. `scoring/fuse.py:99-102`, `score.py:107-109`: under M4, `bpm.value` (80, or 208) differs from
+  `warp_bpm` and the name (120, or 200). Correct per §4.3 (name = warp), but F9/F13/F14 will likely display
+  `bpm.value`. Document in `docs/confidence.md` that consumers must show `warp_bpm` (or the clip name).
+- m3. `scoring/audit.py:13-17`: a missing or non-hex `capture_id` is never audited, even while calibrating
+  (e.g. `/analyze` of an existing Live clip with no id). That lets greens skip the audit sample silently.
+  Either require an id when calibrating, or hash the id; at least document it and add a row.
+- m4. `scoring/score.py:94-102`: if the downbeat is green but `anchor_s` is null, `_anchor` returns None and
+  line 189 sets 0.0, which is not on any beat. Prefer the first beat ≥ 0 as for a yellow downbeat.
+
+## Checked and fine
+
+- Octave/relative never green: v17 property plus T1/T2/T6 rows; I confirmed with near-boundary values.
+- Metadata never raises a level except via M4 (v11 is conditioned correctly; M4 never yields green).
+- Audio under 30 s never green (T10 and my 29.99 case); downbeat doubt caps at yellow and marks only the BPM part.
+- `calibrating = not calibrated`, and `calibrated = false` in `thresholds.toml`; strict loader rejects missing keys.
+- Last warp marker at `clip_len_s` in grid and DRIFT_SEVERE modes; marker tempo equals `warp_bpm` (1e-3).
+- Registry in `docs/confidence.md` matches `REASONS`; the purity AST scan is a good guard.
