@@ -75,7 +75,7 @@ export function badgeFor(s: BadgeInput): Badge {
     };
   }
   if (s.armed && s.inMark) {
-    return { text: 'REC', color: COLORS.red, title: `crate-capture: recording (in mark set), press ⌃⇧S again to mark out${tail}`, level: 3 };
+    return { text: 'REC', color: COLORS.red, title: `crate-capture: recording (in mark set), mark again to save${tail}`, level: 3 };
   }
   if (s.review && s.review.red > 0) {
     return { text: count(s.review.red), color: COLORS.red, title: `crate-capture: ${plural(s.review.red, 'red capture')} need review${tail}`, level: 4 };

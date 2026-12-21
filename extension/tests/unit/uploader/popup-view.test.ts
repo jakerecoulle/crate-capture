@@ -1,6 +1,6 @@
 // F9 popup view: dead letters with Download WAV + Retry, escaping (P12), calibrating (P20/P21), unknown != empty (P24).
 import { describe, expect, it } from 'vitest';
-import { ago, alertsHtml, elapsed, esc, inputHtml, statusHtml, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from '../../../entrypoints/popup/view';
+import { ago, alertsHtml, elapsed, esc, inputHtml, shortcutHtml, statusHtml, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from '../../../entrypoints/popup/view';
 import type { OutboxSummary } from '../../../lib/uploader';
 
 const XSS = '<img src=x onerror=alert(1)>';
@@ -133,7 +133,7 @@ describe('statusHtml (F3b: is it recording?)', () => {
   const tab = { label: '"Book Of Verse" (samplette.io)' };
   it('not armed', () => expect(statusHtml({ armed: false }, 1, '⌃⇧S', 0)).toMatch(/Not armed.*⌃⇧S/));
   it('armed names the tab (review B1) and says when it is not this tab', () => {
-    expect(statusHtml({ armed: true, tabId: 5, tab }, 5, '⌃⇧S', 0)).toMatch(/Armed: &quot;Book Of Verse&quot; \(samplette.io\)<div class="small">press ⌃⇧S to mark/);
+    expect(statusHtml({ armed: true, tabId: 5, tab }, 5, '⌃⇧S', 0)).toMatch(/Armed: &quot;Book Of Verse&quot; \(samplette.io\)<div class="small">press <kbd>⌃⇧S<\/kbd> to mark/);
     expect(statusHtml({ armed: true, tabId: 5, tab }, 6, '⌃⇧S', 0)).toMatch(/not this tab/);
   });
   it('recording with elapsed time since the in mark', () => {
@@ -150,5 +150,33 @@ describe('lastCaptureHtml stale alert (F3b)', () => {
     const h = lastCaptureHtml({ ...last, alertStale: true });
     expect(h).not.toContain('class="bad"');
     expect(h).toMatch(/Earlier: that capture was SILENT_CAPTURE/);
+  });
+});
+
+describe('re-review should-fixes', () => {
+  const tab = { label: '"Book Of Verse" (samplette.io)' };
+  it('1: no input → "⚠ No sound reaching the recorder", never "● Recording"; Recording once audio flows', () => {
+    const rec = { armed: true, tabId: 5, tab, inMark: { at: 0 } };
+    const dead = statusHtml({ ...rec, input: { no_input: true, sound_s: 0 } }, 5, '⌃⇧S', 5000);
+    expect(dead).toContain('⚠ No sound reaching the recorder');
+    expect(dead).not.toContain('Recording');
+    const never = statusHtml({ ...rec, input: { no_input: false, sound_s: 0 } }, 5, '⌃⇧S', 5000); // nothing heard yet
+    expect(never).toContain('⚠ No sound reaching the recorder');
+    const armedDead = statusHtml({ armed: true, tabId: 5, tab, input: { no_input: true, sound_s: 0 } }, 5, '⌃⇧S', 0);
+    expect(armedDead).toContain('⚠ No sound reaching the recorder');
+    const live = statusHtml({ ...rec, input: { no_input: false, sound_s: 4.2 } }, 5, '⌃⇧S', 5000);
+    expect(live).toMatch(/● Recording: .*0:05/);
+  });
+  it('2: the bound shortcut is shown; none bound → link to set one, and no key anywhere', () => {
+    expect(shortcutHtml('⌃⇧S')).toBe('<kbd>⌃⇧S</kbd>');
+    expect(shortcutHtml(undefined)).toBe('…');
+    const unbound = shortcutHtml('');
+    expect(unbound).toMatch(/data-act="shortcuts".*No shortcut set: click here to set one/);
+    for (const st of [{ armed: false }, { armed: true, tabId: 5, tab }, { armed: true, tabId: 5, tab, inMark: { at: 0 } }]) {
+      const h = statusHtml(st, 5, '', 0);
+      expect(h).toContain('No shortcut set: click here to set one');
+      expect(h).not.toMatch(/⌃|⌥|⌘|Shift|press/);
+    }
+    expect(statusHtml({ armed: true, tabId: 5, tab }, 5, 'Ctrl+Shift+M', 0)).toContain('press <kbd>Ctrl+Shift+M</kbd> to mark');
   });
 });

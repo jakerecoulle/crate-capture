@@ -123,3 +123,8 @@ Ran: vitest 368 passed / 2 skipped; tsc clean; `wxt build` ok. Audio e2e was **n
 ### Verdict (round 2)
 
 **APPROVE.** All round-1 blockers are fixed and covered by CI e2e. R2-S1 and R2-S2 are user-facing clarity issues that bear directly on the user's two complaints. Land them in this PR if cheap, otherwise as an immediate follow-up.
+
+## Author response (re-review should-fixes)
+
+1. Fixed: the status banner shows "⚠ No sound reaching the recorder" (amber) when the input is dead (`no_input`) or nothing has been heard since arming (`sound_s == 0`), whether armed or in a mark. "● Recording" shows only once audio flows. Unit test: `popup-view.test.ts` "re-review should-fixes 1".
+2. Fixed: the popup reads the `mark` shortcut from `chrome.commands.getAll()` on every refresh and shows exactly that. With none bound it shows "No shortcut set: click here to set one", which opens chrome://extensions/shortcuts in a tab; no key is shown anywhere. The badge tooltip no longer names a key. Unit test: "re-review should-fixes 2".

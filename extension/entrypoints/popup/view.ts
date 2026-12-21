@@ -54,19 +54,39 @@ export function elapsed(ms: number): string {
  * F3b (user: "it doesn't inform me when it's recording"): the big status line at the top of the popup.
  * Recording (in mark set) / Armed / Not armed, naming the armed tab (review B1).
  */
+/** The bound mark shortcut, or a link to set one (re-review: never show a key that does nothing). */
+export function shortcutHtml(hotkey: string | null | undefined): string {
+  if (hotkey === undefined) return '…';
+  if (!hotkey) return `<a href="#" data-act="shortcuts" class="setkey">No shortcut set: click here to set one</a>`;
+  return `<kbd>${esc(hotkey)}</kbd>`;
+}
+
+/**
+ * hotkey: the shortcut bound to 'mark' (chrome.commands.getAll), '' when none is bound, undefined while loading.
+ * input: the live input health; no input (or nothing heard since arming) shows the warning, never Recording.
+ */
 export function statusHtml(
-  st: { armed?: boolean; tabId?: number; inMark?: { at: number }; tab?: { label: string } } | undefined,
+  st:
+    | { armed?: boolean; tabId?: number; inMark?: { at: number }; tab?: { label: string }; input?: { no_input?: boolean; sound_s?: number } }
+    | undefined,
   activeTabId: number | undefined,
-  hotkey: string,
+  hotkey: string | null | undefined,
   now: number,
 ): string {
-  if (!st?.armed) return `<div class="status off">Not armed <span class="small">· press ${esc(hotkey)} on the tab that plays</span></div>`;
+  const key = shortcutHtml(hotkey);
+  const press = (what: string) => (hotkey ? `press ${key} ${what}` : key);
+  if (!st?.armed) return `<div class="status off">Not armed<div class="small">${press('on the tab that plays')}</div></div>`;
   const where = esc(st.tab?.label ?? `tab ${st.tabId}`);
   const other = activeTabId !== undefined && st.tabId !== activeTabId ? ' <span class="small">(not this tab)</span>' : '';
-  if (st.inMark) {
-    return `<div class="status rec">● Recording: ${where}${other} <span class="time">${elapsed(now - st.inMark.at)}</span><div class="small">press ${esc(hotkey)} again to save</div></div>`;
+  const dead = !!st.input && (st.input.no_input === true || st.input.sound_s === 0);
+  const time = st.inMark ? ` <span class="time">${elapsed(now - st.inMark.at)}</span>` : '';
+  if (dead) {
+    return `<div class="status nosound">⚠ No sound reaching the recorder${time}<div class="small">Armed: ${where}${other}. Play the sample in this tab; if it is playing, re-arm it${hotkey ? ` (${key})` : ''}.</div></div>`;
   }
-  return `<div class="status armed">Armed: ${where}${other}<div class="small">press ${esc(hotkey)} to mark</div></div>`;
+  if (st.inMark) {
+    return `<div class="status rec">● Recording: ${where}${other}${time}<div class="small">${press('again to save')}</div></div>`;
+  }
+  return `<div class="status armed">Armed: ${where}${other}<div class="small">${press('to mark')}</div></div>`;
 }
 
 /** F3b diagnostics: what the armed tab's capture input is receiving (the worklet meter + the track). */

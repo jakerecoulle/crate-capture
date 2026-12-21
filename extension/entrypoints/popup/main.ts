@@ -2,7 +2,7 @@
 // (Download WAV / Retry / Dismiss), service state (review counts, calibrating, stub warning), review list, settings.
 // It reads state from the service worker only; the worker is the one that talks to the service.
 import { checkDurability, durabilityWarning } from '../../lib/storage';
-import { alertsHtml, esc, inputHtml, statusHtml, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from './view';
+import { alertsHtml, esc, inputHtml, shortcutHtml, statusHtml, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from './view';
 
 const $ = (id: string) => document.getElementById(id)!;
 
@@ -20,18 +20,18 @@ function put(id: string, html: string) {
 }
 
 let settingsLoaded = false;
-let hotkey = '⌃⇧S'; // replaced by the user's actual shortcut (chrome://extensions/shortcuts)
-void chrome.commands.getAll().then((cs) => {
-  const k = cs.find((c) => c.name === 'mark')?.shortcut;
-  if (k) {
-    hotkey = k;
-    $('hotkey').textContent = k;
-  }
-});
+// The shortcut actually bound to 'mark' ('' = none bound, undefined = not read yet). Never a default guess.
+let hotkey: string | undefined;
+async function readHotkey() {
+  const cs = await chrome.commands.getAll().catch(() => [] as chrome.commands.Command[]);
+  hotkey = cs.find((c) => c.name === 'mark')?.shortcut ?? '';
+  put('hotkey', `${shortcutHtml(hotkey)}${hotkey ? ' marks in, then out.' : ''}`);
+}
 let base = '';
 let askPersist = true; // F3 follow-up: request persist() once per popup open, estimate() per refresh
 
 async function refresh() {
+  await readHotkey(); // re-read: the user may have just set it in chrome://extensions/shortcuts
   const r = await send({ type: 'status' });
   if (!r?.ok) return;
   const st = r.status;
@@ -88,6 +88,14 @@ $('save').addEventListener('click', async () => {
 });
 
 // Delegated buttons inside rendered lists (dead letters, alert, retry now).
+// chrome:// URLs cannot be opened by a link from the popup; open the shortcuts page in a tab.
+document.body.addEventListener('click', (ev) => {
+  const a = (ev.target as HTMLElement).closest('a[data-act="shortcuts"]');
+  if (!a) return;
+  ev.preventDefault();
+  void chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
+});
+
 document.body.addEventListener('click', async (ev) => {
   const b = (ev.target as HTMLElement).closest('button[data-act]') as HTMLButtonElement | null;
   if (!b) return;
