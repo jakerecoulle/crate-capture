@@ -1,0 +1,43 @@
+"""Deliberate-failure tests for ci_ok.verdict (runs in the ci-ok job before the real verdict)."""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from ci_ok import EXPECT_KEY, verdict  # noqa: E402
+
+
+def needs(**results: str) -> dict:
+    base = {job: {"result": "success"} for job in ["changes", *EXPECT_KEY]}
+    base.update({k.replace("_", "-"): {"result": v} for k, v in results.items()})
+    return base
+
+
+ALL = {key: "true" for key in EXPECT_KEY.values()}
+NONE = {key: "false" for key in EXPECT_KEY.values()}
+ALL_SKIPPED = needs(**{j.replace("-", "_"): "skipped" for j in EXPECT_KEY})
+
+CASES = [
+    ("all green", needs(), ALL, True),
+    ("docs-only: all skipped, none expected", ALL_SKIPPED, NONE, True),
+    ("expected device skipped", needs(device="skipped"), ALL, False),
+    ("expected capture-e2e skipped", needs(capture_e2e="skipped"), ALL, False),
+    ("service failure", needs(service="failure"), ALL, False),
+    ("extension cancelled", needs(extension="cancelled"), ALL, False),
+    ("changes failed", needs(changes="failure"), ALL, False),
+    ("job missing from needs", {k: v for k, v in needs().items() if k != "device"}, ALL, False),
+]
+
+
+def main() -> int:
+    bad = 0
+    for name, n, e, want_pass in CASES:
+        got_pass = not verdict(n, e)
+        ok = got_pass == want_pass
+        bad += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} {name}: {'pass' if got_pass else 'fail'}")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
