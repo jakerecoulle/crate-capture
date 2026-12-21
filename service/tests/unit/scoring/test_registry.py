@@ -87,8 +87,49 @@ TEXT = default_path().read_text()
 
 
 def test_t03_version_stamped():
-    r = run(sig())
-    assert r["analyzer_version"]["thresholds"] == TH.version == "2026-12-21a"
+    from crate_capture.scoring import load_thresholds
+
+    assert run(sig())["analyzer_version"]["thresholds"] == TH.version == "test-rules-pinned"
+    prod = load_thresholds()
+    assert run(sig(), th=prod)["analyzer_version"]["thresholds"] == prod.version
+
+
+# ---------------- production values (these follow tuning; rule tests use the pinned fixture) ----------------
+def test_production_key_thresholds_interim_f11():
+    """F11 calibration (docs/calibration-report.md, key): interim until ~100 user labels exist."""
+    from crate_capture.scoring import load_thresholds
+
+    prod = load_thresholds()
+    assert prod.key.margin_min == 0.5
+    assert prod.key.vote_min == 0.6
+    assert prod.key.margin_red == 0.03
+    assert prod.calibrated is False
+
+
+def test_production_rule_semantics_unchanged():
+    """Green still needs every check: with production values a perfect clip is green, and each key check
+    still flips it (margin just under the tuned 0.5, vote under 0.6, relative key)."""
+    from crate_capture.scoring import load_thresholds
+
+    prod = load_thresholds()
+    assert run(sig(sk_margin=0.5), th=prod)["level"] == "green"
+    assert run(sig(sk_margin=0.4999), th=prod)["key"]["reasons"] == ["LOW_MARGIN"]
+    assert run(sig(sk_margin=0.6, sk_vote=0.599), th=prod)["key"]["reasons"] == ["LOW_VOTE"]
+    assert run(sig(sk_margin=0.9, es="F major"), th=prod)["key"]["level"] == "yellow"
+
+
+def test_pinned_fixture_differs_from_production_only_in_tuned_knobs():
+    """The rule-test fixture may only diverge on the tunable knobs (c_es_min, drift_max, margin_min) and the
+    version, so rule tests still exercise production structure."""
+    import dataclasses
+
+    from crate_capture.scoring import load_thresholds
+
+    prod = load_thresholds()
+    tuned = {"c_es_min", "drift_max", "margin_min"}
+    for section in ("bpm", "key", "downbeat", "system", "naming", "audit"):
+        a, b = dataclasses.asdict(getattr(prod, section)), dataclasses.asdict(getattr(TH, section))
+        assert {k for k in a if a[k] != b[k]} <= tuned, section
 
 
 @pytest.mark.parametrize("key", ["c_es_min", "drift_max", "rel_tol", "active_green_s"])
@@ -144,7 +185,7 @@ def test_t02_alternate_thresholds_file(tmp_path):
     from crate_capture.scoring import load_thresholds
 
     p = tmp_path / "mutant_thresholds.toml"
-    p.write_text(TEXT.replace('version = "2026-12-21a"', 'version = "mutant"'))
+    p.write_text(re.sub(r'^version = ".*"$', 'version = "mutant"', TEXT, count=1, flags=re.M))
     th = load_thresholds(p)
     assert run(sig(), th=th)["analyzer_version"]["thresholds"] == "mutant"
 
