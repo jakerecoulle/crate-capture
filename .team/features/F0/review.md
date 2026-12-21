@@ -86,3 +86,21 @@ file is in the F0 row (plus `.team/features/F0/**`). Nothing belongs to another 
 
 `make test`: 147 passed, 1 deselected (slow) in 2.6 s; `-m slow`: 1 passed; full run 148 passed. 20 valid / 50 invalid
 examples, each invalid failing with exactly one error. `uv lock --check` pass, lint clean.
+
+## Re-review (2026-12-20, at b889a9f)
+
+**Verdict: APPROVE**
+
+I reproduced the checks: `make test` gave 147 passed and 1 slow deselected; `make lock-check` passed; `make lint` was clean.
+
+| # | Check | Result |
+|---|---|---|
+| 1 B | `status.v1.json` is in `SCHEMAS`, `needs_review {red, yellow}` is required and both are non-negative ints, with 2 valid and 5 invalid examples | resolved |
+| 2 B | `capture.received` with no `level` validates. A `level` with no `result` fails, and a `result` with no `level` fails | resolved |
+| 3 M | A red `bpm` with `reasons: []` under a green clip now fails 3 ways (dimension must be green, reasons must be non-empty, clip must be red). The insert payload rule is applied | resolved |
+| 4 M | `capture` in `inserted` with no `result` fails (`'result' is a required property`) | resolved |
+| 5 M | The weights test is marked `slow`. The default run only imports `skey.key_detection`, which does not load `skey.pt` | resolved |
+
+Remaining minors (non-blocking):
+- `capture.level` is not tied to `result.level` (`contracts/schemas/capture.v1.json`, first `allOf`). A capture with `level: green` and `result.level: yellow` validates, which I checked. JSON Schema cannot express this equality without `$data`. F6 should assert it in its capture serializer test.
+- Items 8 to 10 are deferred by the leader. The S2 `clip_mode=exact` wording in the spec is still the leader's to fix.
