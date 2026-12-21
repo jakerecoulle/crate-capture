@@ -5,7 +5,7 @@ Resume: start a session in /Users/me/Dev/crate-capture, read this file, then .te
 | Feature | PR | State | Next step |
 |---|---|---|---|
 | F3b Chrome capture | #108 | All gates passed. Merge done locally but `make test` FAILED afterwards (cause not yet read). Parked on branch `leader/f3b-merge-pending` | Run `make test` on that branch and find the failure. The F12 reviewer says f6 c03 also fails on clean main, so check main first. Fix, merge, close #109, rebuild CrateCapture-Chrome, send the user the 4-step retest |
-| F17 labelling | #103 | Review APPROVE, quality PASS (leader), assurance SHIP | Confirm ci-ok on db89e66, merge, close #62–65. Then F17c: rate-based red alert (followups.md) |
+| F17 labelling | #103 | Review APPROVE, quality PASS (leader), assurance SHIP | ci-ok PASSED on db89e66: ready to merge (run make test first, since main may have the f6 c03 failure), close #62–65. Then F17c: rate-based red alert (followups.md) |
 | F12 analysis | #107 | Review APPROVE (2331c68) | Quality, then assurance, then merge |
 | F14 Live UI | #104 | Takeover fixed (ba463ab): 42–70 ms, crash 25 s | Re-run assurance scenario 5, then the leader's Live run (new empty sets only; checklist in F14/quality.md; check track colour) |
 | F15 installer | #106 | Doctor false-OK majors and docs split in progress | Read F15/handoff.md, re-run assurance on the doctor checks, quality re-check, merge. T60 only with the user's OK |
