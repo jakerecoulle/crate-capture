@@ -80,4 +80,4 @@ def test_env_override(tmp_path, monkeypatch):
         (tmp_path / p.name).write_text(p.read_text())
     monkeypatch.setenv("CRATE_CAPTURE_CONTRACTS", str(tmp_path))
     assert contracts.schemas_dir() == tmp_path
-    contracts.validate("error", {"error": {"code": "x", "message": "", "retryable": True}})
+    contracts.validate("error", {"error": {"code": "XX", "message": "", "retryable": True}})
