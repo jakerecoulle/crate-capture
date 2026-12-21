@@ -38,6 +38,7 @@ jobs:
       e2e: ${{ steps.scope.outputs.e2e }}
       device: ${{ steps.scope.outputs.device }}
       plist: ${{ steps.scope.outputs.plist }}
+      golden_baseline: ${{ steps.scope.outputs.golden_baseline }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -68,6 +69,8 @@ jobs:
               - 'contracts/**'
             plist:
               - 'scripts/launchd/**'
+            golden_baseline:
+              - 'service/golden/BASELINE.sha256'
       - name: Decide which jobs run
         id: scope
         env:
@@ -79,6 +82,7 @@ jobs:
           F_E2E: ${{ steps.filter.outputs.e2e }}
           F_DEVICE: ${{ steps.filter.outputs.device }}
           F_PLIST: ${{ steps.filter.outputs.plist }}
+          F_GOLDEN_BASELINE: ${{ steps.filter.outputs.golden_baseline }}
         run: |
           # Push to main, manual runs and any CI change run everything (P05, P11).
           all=false
@@ -100,6 +104,8 @@ jobs:
             echo "e2e=$(and "$(want "$F_E2E")" "$has_ext")"
             echo "device=$(and "$(want "$F_DEVICE")" "$has_dev")"
             echo "plist=$(want "$F_PLIST")"
+            # raw filter value (not want()): true only when a PR really changes the committed golden sha
+            echo "golden_baseline=$([[ "$F_GOLDEN_BASELINE" == "true" ]] && echo true || echo false)"
           } | tee -a "$GITHUB_OUTPUT"
 
   service:

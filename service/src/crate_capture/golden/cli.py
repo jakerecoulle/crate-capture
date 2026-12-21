@@ -41,8 +41,10 @@ def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--json", type=Path, help="write the machine-readable verdict here")
 
 
-def _load(a: argparse.Namespace, *, bootstrap: bool = False) -> Evaluation:
+def _load(a: argparse.Namespace, *, bootstrap: bool = False, check_sha: bool = True) -> Evaluation:
     d = a.dir
+    if check_sha and not (a.snapshots or a.labels or a.silver or a.baseline):
+        lb.check_corpus_sha(d)  # the committed corpus: exit 2 BASELINE_MISMATCH on any uncommitted change
     th_path = a.thresholds or default_path()
     th = load_thresholds(th_path)
     th_sha = hashlib.sha256(Path(th_path).read_bytes()).hexdigest()
@@ -143,7 +145,7 @@ def cmd_report(a: argparse.Namespace) -> int:
 
 
 def cmd_accept(a: argparse.Namespace) -> int:
-    ev = _load(a, bootstrap=a.init)
+    ev = _load(a, bootstrap=a.init, check_sha=False)  # accept is what re-blesses a changed corpus
     hard = [g for g in ev.gates if not g.ok and g.name not in ("G2", "G7")]
     if hard:
         for g in hard:
@@ -173,6 +175,8 @@ def cmd_accept(a: argparse.Namespace) -> int:
             }
         )
     sha = lb.write_baseline(bpath, baseline_body(ev, changes))
+    if bpath.parent == Path(a.dir) or a.baseline is None:
+        print(f"{lb.CORPUS_SHA_FILE} written ({lb.write_corpus_sha(a.dir)[:16]}): needs leader sign-off")
     print(f"baseline.json written ({len(ev.clips)} clips, sha256 {sha[:16]})")
     return EXIT_OK
 

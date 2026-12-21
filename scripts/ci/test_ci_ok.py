@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from ci_ok import ALWAYS, EXPECT_KEY, verdict  # noqa: E402
+from ci_ok import ALWAYS, EXPECT_KEY, sign_off_notes, verdict  # noqa: E402
 
 
 def needs(**results: str) -> dict:
@@ -34,6 +34,13 @@ CASES = [
 
 def main() -> int:
     bad = 0
+    for name, exp, want in (
+        ("BASELINE.sha256 changed: sign-off flagged", {"golden_baseline": "true"}, 1),
+        ("BASELINE.sha256 unchanged: no flag", {"golden_baseline": "false"}, 0),
+    ):
+        ok = len(sign_off_notes(exp)) == want
+        bad += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} {name}")
     for name, n, e, want_pass in CASES:
         got_pass = not verdict(n, e)
         ok = got_pass == want_pass

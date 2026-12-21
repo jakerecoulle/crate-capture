@@ -39,8 +39,14 @@ KW = [
 def golden_copy(tmp_path: Path) -> Path:
     d = tmp_path / "golden"
     d.mkdir()
-    for f in ("snapshots.jsonl", "labels.csv", "silver.csv", "baseline.json"):
+    for f in ("snapshots.jsonl", "labels.csv", "silver.csv", "baseline.json", "BASELINE.sha256"):
         shutil.copy(GOLDEN / f, d / f)
+    return d
+
+
+def rehash(d: Path) -> Path:
+    """What an author does after a deliberate corpus edit in a test (accept would also re-bless)."""
+    lb.write_corpus_sha(d)
     return d
 
 
@@ -134,6 +140,7 @@ def test_tampered_baseline_is_exit_2(tmp_path):
     b = json.loads((d / "baseline.json").read_text())
     b["wrong_green"] = ["x"]
     (d / "baseline.json").write_text(json.dumps(b))
+    rehash(d)
     assert cli.main(["eval", "--dir", str(d)]) == 2
 
 
@@ -143,9 +150,11 @@ def test_tampered_baseline_with_recomputed_sha_is_exit_2(tmp_path):
     b = json.loads((d / "baseline.json").read_text())
     b["wrong_green"] = ["g/hidden"]
     lb.write_baseline(d / "baseline.json", {k: v for k, v in b.items() if k != "sha256"})
+    rehash(d)
     assert cli.main(["eval", "--dir", str(d)]) == 2
     b["changes"] = [{"reason": "", "added_wrong_green": ["g/hidden"]}]
     lb.write_baseline(d / "baseline.json", {k: v for k, v in b.items() if k != "sha256"})
+    rehash(d)
     assert cli.main(["eval", "--dir", str(d)]) == 2  # a change needs a reason
 
 
@@ -170,16 +179,61 @@ def test_accepted_exceptions_rendered(tmp_path):
     assert "## Accepted exceptions" in t and "label disputed" in t and "g/w" in t
 
 
+def test_removed_clip_with_rehashed_baseline_fails(tmp_path):
+    """Re-review R1: drop a clip, re-hash baseline.json only: BASELINE_MISMATCH."""
+    d = golden_copy(tmp_path)
+    rows = read_snapshots(d / "snapshots.jsonl")
+    gone = rows[0].clip_id
+    write_snapshots(d / "snapshots.jsonl", rows[1:])
+    b = json.loads((d / "baseline.json").read_text())
+    del b["clips"][gone]
+    lb.write_baseline(d / "baseline.json", {k: v for k, v in b.items() if k != "sha256"})
+    lb.read_baseline(d / "baseline.json")  # the self-sha alone is satisfied
+    assert cli.main(["eval", "--dir", str(d)]) == 2
+    with pytest.raises(lb.LabelError, match="BASELINE_MISMATCH"):
+        lb.check_corpus_sha(d)
+
+
+@pytest.mark.parametrize("name", ["snapshots.jsonl", "labels.csv", "silver.csv", "baseline.json"])
+def test_any_corpus_edit_is_baseline_mismatch(tmp_path, name):
+    d = golden_copy(tmp_path)
+    with (d / name).open("a") as f:
+        f.write("\n")
+    assert cli.main(["eval", "--dir", str(d)]) == 2
+
+
+def test_missing_sha_file_is_exit_2(tmp_path):
+    d = golden_copy(tmp_path)
+    (d / "BASELINE.sha256").unlink()
+    assert cli.main(["eval", "--dir", str(d)]) == 2
+
+
+def test_accept_rewrites_sha_file(tmp_path):
+    d = golden_copy(tmp_path)
+    write_labels(d / "labels.csv", [])
+    with (d / "labels.csv").open("a") as f:
+        f.write("\n")
+    assert cli.main(["eval", "--dir", str(d)]) == 2
+    assert cli.main(["accept", "--dir", str(d)]) == 0
+    assert cli.main(["eval", "--dir", str(d)]) == 0
+
+
+def test_committed_sha_matches_committed_corpus():
+    lb.check_corpus_sha(GOLDEN)
+
+
 @pytest.mark.parametrize("content", ["", "{", '{"schema": "baseline/1"}'])
 def test_bad_baseline_is_exit_2(tmp_path, content):
     d = golden_copy(tmp_path)
     (d / "baseline.json").write_text(content)
+    rehash(d)
     assert cli.main(["eval", "--dir", str(d)]) == 2
 
 
 def test_missing_baseline_is_exit_2(tmp_path):
     d = golden_copy(tmp_path)
     (d / "baseline.json").unlink()
+    rehash(d)
     assert cli.main(["eval", "--dir", str(d)]) == 2
 
 
@@ -191,6 +245,7 @@ def test_header_only_labels_is_provisional_exit_0(tmp_path):
 def test_orphan_label_exit_2(tmp_path):
     d = golden_copy(tmp_path)
     write_labels(d / "labels.csv", [{"clip_id": "nope", "bpm_true": "100"}])
+    rehash(d)
     assert cli.main(["eval", "--dir", str(d)]) == 2
 
 
@@ -265,8 +320,10 @@ def test_wrong_header_rejected(tmp_path):
 def test_silver_never_changes_the_exit_code(tmp_path):
     d = golden_copy(tmp_path)
     (d / "silver.csv").write_text("clip_id,source,bpm,key\nsynthetic/click_128_Cmaj,samplette,64,A minor\n")
+    rehash(d)
     assert cli.main(["eval", "--dir", str(d)]) == 0
     (d / "silver.csv").write_text("clip_id,source,bpm,key\nx,user,64,A minor\n")
+    rehash(d)
     assert cli.main(["eval", "--dir", str(d)]) == 2
 
 
@@ -279,6 +336,7 @@ def test_accept_refuses_new_wrong_green_without_reason(tmp_path, capsys):
     rows = read_snapshots(d / "snapshots.jsonl") + [snap("g/w", signals(), stamp)]
     write_snapshots(d / "snapshots.jsonl", rows)
     write_labels(d / "labels.csv", [{"clip_id": "g/w", "bpm_true": "100", "key_true": "A minor"}])
+    rehash(d)
     assert cli.main(["eval", "--dir", str(d)]) == 1
     before = (d / "baseline.json").read_text()
     assert cli.main(["accept", "--dir", str(d)]) == 1

@@ -8,6 +8,7 @@ scorer and `thresholds.toml`. CI never touches audio or model weights (`CRATE_CI
 | `snapshots.jsonl` | One `snapshot/1` row per (clip, estimator stamp): `signals/1` + context. Sets `gold` (user captures) and `synthetic` (F4 fixtures, truth inline) | `crate-golden snapshot` (local), F17 `export` |
 | `labels.csv` | Gold labels (absolute values) | F17 `export` (user verdicts resolved to values) |
 | `silver.csv` | Samplette/Discogs values. Reported, never gated | F17 `export` |
+| `BASELINE.sha256` | sha256 of the four files above. `eval` recomputes it: a mismatch is exit 2 `BASELINE_MISMATCH`. Only `accept` rewrites it, and ci-ok flags any PR touching it as needing leader sign-off | `crate-golden accept` only |
 | `baseline.json` | Accepted per-clip results, wrong-green list, accuracies, pinned stamp, change log, self-sha | `crate-golden accept` only |
 
 Dataset snapshots (GiantSteps, set `secondary`) are **not** committed: they live in

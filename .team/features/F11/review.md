@@ -173,3 +173,6 @@ Acceptable for a local-only report, on three conditions:
    proposal is tuned on these signals. The 12-clip slice I re-extracted on the old code matched bit for bit, but
    the estimators hash has changed since, so equality is no longer proven. `calibrate` currently ignores
    `_stale` (`cli.py` `cmd_calibrate`); it should print the same warning.
+
+## Re-review R1 (removal + re-hash exits 0): fixed
+`service/golden/BASELINE.sha256` holds the sha of snapshots.jsonl, labels.csv, silver.csv and baseline.json. `eval` recomputes it and exits 2 `BASELINE_MISMATCH` on any difference; only `accept` rewrites it. ci.yml's `changes` job outputs `golden_baseline`, and ci_ok.py writes "LEADER SIGN-OFF REQUIRED" to the job summary (plus a warning) when a PR touches the file. Test: `test_removed_clip_with_rehashed_baseline_fails`.

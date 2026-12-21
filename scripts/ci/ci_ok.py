@@ -45,9 +45,26 @@ def verdict(needs: dict, expected: dict) -> list[str]:
     return problems
 
 
+def sign_off_notes(expected: dict) -> list[str]:
+    """Changes that pass CI but need the leader's explicit sign-off (F11 BASELINE.sha256 ruling)."""
+    if expected.get("golden_baseline") == "true":
+        return [
+            "service/golden/BASELINE.sha256 changed: the golden corpus or baseline was re-accepted. "
+            "LEADER SIGN-OFF REQUIRED: review the baseline.json `changes` log and the corpus diff before merging."
+        ]
+    return []
+
+
 def main() -> int:
     needs = json.loads(os.environ["NEEDS"])
     expected = json.loads(os.environ.get("EXPECTED") or "{}")
+    notes = sign_off_notes(expected)
+    for n in notes:
+        print(f"::warning::{n}")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary and notes:
+        with open(summary, "a", encoding="utf-8") as f:
+            f.write("## Needs leader sign-off\n\n" + "\n".join(f"- {n}" for n in notes) + "\n")
     for job, info in sorted(needs.items()):
         key = EXPECT_KEY.get(job)
         print(f"{job:12} {info.get('result'):10} expected={expected.get(key, '-') if key else '-'}")

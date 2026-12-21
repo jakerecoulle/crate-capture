@@ -259,3 +259,45 @@ def write_baseline(path: str | Path, body: dict[str, Any]) -> str:
     tmp.write_text(json.dumps(body, sort_keys=True, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     tmp.replace(p)
     return body["sha256"]
+
+
+# ------------------------------------------------------------------------------- committed corpus sha
+
+CORPUS_FILES = ("snapshots.jsonl", "labels.csv", "silver.csv", "baseline.json")
+CORPUS_SHA_FILE = "BASELINE.sha256"
+
+
+def corpus_sha(d: str | Path) -> str:
+    """sha256 over the golden corpus content (file names + bytes, CRLF normalised). A missing file hashes as
+    absent, so deleting one changes the sha too."""
+    h = hashlib.sha256()
+    for name in CORPUS_FILES:
+        f = Path(d) / name
+        h.update(name.encode() + b"\0")
+        h.update(f.read_bytes().replace(b"\r\n", b"\n") if f.is_file() else b"<absent>")
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def check_corpus_sha(d: str | Path) -> None:
+    """Committed-value check (leader ruling on S1): ``BASELINE.sha256`` must equal the recomputed corpus sha.
+
+    Only ``crate-golden accept`` rewrites it, and ci-ok flags every PR that touches it for leader sign-off, so
+    removing a clip, relabelling or re-hashing baseline.json by hand cannot pass silently."""
+    p = Path(d) / CORPUS_SHA_FILE
+    try:
+        committed = p.read_text(encoding="utf-8").split()[0]
+    except (OSError, IndexError) as exc:
+        raise LabelError(f"BASELINE_MISMATCH: {p} missing or empty ({exc})") from exc
+    now = corpus_sha(d)
+    if committed != now:
+        raise LabelError(
+            f"BASELINE_MISMATCH: corpus sha {now[:16]} != committed {CORPUS_SHA_FILE} {committed[:16]}; "
+            "the corpus changed without crate-golden accept"
+        )
+
+
+def write_corpus_sha(d: str | Path) -> str:
+    sha = corpus_sha(d)
+    (Path(d) / CORPUS_SHA_FILE).write_text(sha + "\n", encoding="utf-8")
+    return sha
