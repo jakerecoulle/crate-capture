@@ -47,3 +47,25 @@ Suggested: "A capture acknowledged by the service (HTTP 2xx) survives service ki
 
 ## Q15 (charter). Priority order vs milestone order
 R4 (priority 2) has no value without R3 output; M1 (device) comes first with hard-coded path. Not a defect, but confirm that priority governs scheduling of review effort, not build order.
+
+---
+## Status after design review (2026-12-20)
+
+| Q | Status | Answer / where |
+|---|---|---|
+| Q1 | ANSWERED | SER <= 5% with >= 30 gold greens (G3); synthetic = 0 wrong-green (G5); CP bound reported. Note m2: point estimate, not bound |
+| Q2 | ANSWERED | Charter log + spec 4.6 (octave and relative = wrong) |
+| Q3 | ANSWERED | F13 mock-runner tests, F9 badge test, SELFTEST for color/list; denied permission -> `ALERT_FAILED` + list still populated. Badge data path still missing (B1) |
+| Q4 | ANSWERED | <30 s never green (B-G1, T10) |
+| Q5 | ANSWERED | 180 s, Alt+Shift+S toggle, out without in = last 30 s (F3) |
+| Q6 | ANSWERED | `warnings`, 5 saved pages (F10) |
+| Q7 | STILL OPEN (minor) | Only "newly wrong-green" regression (G2) and green-fraction (G4); no BPM/key accuracy regression gate; downbeat F-measure unmeasurable (M3). Leader to decide |
+| Q8 | ANSWERED | readback markers <= 2 ms, 8 bars by ear; red still inserts. Octave project tempo moot (markers) |
+| Q9 | ANSWERED, gaps | 60 s, "cannot analyze", Apply idempotent (F14). Unsaved clips and `/analyze` timeline case undefined (m4) |
+| Q10 | ANSWERED | Sync folder accepted; latency within 5% (F16). Copied files unspecified (m9) |
+| Q11 | ANSWERED, risk | Dependency audit in docs/setup.md; macOS CI minutes may cost money (M1) |
+| Q12 | PARTLY OPEN | Mocked-LiveAPI tests in CI settled; whether golden.yml runs per PR or nightly not stated |
+| Q13 | STILL OPEN (USER) | Provisional gate on synthetic settled; user labeling date still needed, ~100 clips implied (M5) |
+| Q14 | ANSWERED, gap | fsync before 2xx; queue is server-side, no N cap. Extension outbox cap/alert unspecified (m9) |
+| Q15 | ANSWERED | Priority governs review effort, wave order governs build |
+Spec section 8 questions: 1 and 2 already answered by the user (stale text); 3 decided by the leader (name shows warp tempo).
