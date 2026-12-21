@@ -22,6 +22,7 @@ const svc = {
   calibrating: true,
   statusUp: true,
   statusSlowMs: 0, // delay /v1/status only (health stays fast)
+  statusBroken: false, // /v1/status answers 500 while /v1/health is fine
 };
 let server: Server;
 let base = '';
@@ -43,6 +44,7 @@ test.beforeAll(async () => {
       if (!svc.statusUp || svc.mode === 'down') return req.socket.destroy();
       if (req.url === '/v1/health') return send(res, 200, { ok: true, version: 'fake', calibrating: svc.calibrating });
       if (svc.statusSlowMs) await new Promise((r) => setTimeout(r, svc.statusSlowMs));
+      if (svc.statusBroken) return send(res, 500, { error: { code: 'INTERNAL', message: 'test: status broken', retryable: true } });
       return send(res, 200, {
         counts: {},
         oldest_non_final_age_s: null,
@@ -74,7 +76,7 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => server?.close());
 test.beforeEach(() => {
-  Object.assign(svc, { mode: 'up', rejectStatus: 413, stored: [], posts: [], needsReview: { red: 0, yellow: 0 }, calibrating: true, statusUp: true, statusSlowMs: 0 });
+  Object.assign(svc, { mode: 'up', rejectStatus: 413, stored: [], posts: [], needsReview: { red: 0, yellow: 0 }, calibrating: true, statusUp: true, statusSlowMs: 0, statusBroken: false });
 });
 
 async function launch(userDir = mkdtempSync(join(tmpdir(), 'f9-profile-'))): Promise<{ ctx: BrowserContext; sw: Worker; userDir: string }> {
@@ -377,6 +379,38 @@ test('B3-4 upload and poll both fail, then recovery: one notification, cleared e
     expect(await logCount(sw, 'alert cleared SERVICE_UNREACHABLE')).toBe(1);
     expect(await sw.evaluate(async () => (await chrome.storage.local.get('lastAlert')).lastAlert)).toBeUndefined();
     await waitFor(async () => ((await badge(sw)).text === 'OFF•' ? true : undefined));
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('N1 /status keeps failing while /health answers: red STATUS_UNAVAILABLE after 3, one notification, stale counts; cleared by a good /status', async () => {
+  const { ctx, sw } = await launch();
+  try {
+    svc.needsReview = { red: 0, yellow: 0 };
+    await cc(sw, 'poll', true);
+    expect((await badge(sw)).text).toBe('OFF•');
+    svc.statusBroken = true;
+    svc.needsReview = { red: 5, yellow: 0 }; // new reds the badge cannot see
+    await cc(sw, 'poll', true);
+    await cc(sw, 'poll', true);
+    expect((await badge(sw)).text).toBe('OFF•'); // two failures: stale but not yet an alert
+    await cc(sw, 'poll', true);
+    expect(await badge(sw)).toEqual({ text: 'ERR', color: [255, 54, 54, 255] });
+    expect(Object.keys(await alertsOf(sw))).toEqual(['STATUS_UNAVAILABLE']);
+    await cc(sw, 'poll', true);
+    expect(await logCount(sw, 'notify STATUS_UNAVAILABLE')).toBe(1);
+    const popup = await ctx.newPage();
+    await popup.goto(`chrome-extension://${EXT_ID}/popup.html`);
+    await expect(popup.locator('#service')).toContainText(/last updated (less than a minute|\d+ min) ago/);
+    await expect(popup.locator('#alert')).toContainText('STATUS_UNAVAILABLE');
+    // A good /health alone never clears it; a good /status does, exactly once.
+    svc.statusBroken = false;
+    await cc(sw, 'poll', true);
+    expect(await alertsOf(sw)).toEqual({});
+    expect((await badge(sw)).text).toBe('5');
+    await cc(sw, 'poll', true);
+    expect(await logCount(sw, 'alert cleared STATUS_UNAVAILABLE')).toBe(1);
   } finally {
     await ctx.close();
   }

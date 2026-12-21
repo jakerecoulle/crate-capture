@@ -9,6 +9,11 @@ export function esc(s: unknown): string {
 }
 
 const time = (t: number) => new Date(t).toLocaleTimeString();
+/** "3 min ago" / "less than a minute ago" (stale review counts, review N1). */
+export function ago(now: number, then: number): string {
+  const m = Math.floor((now - then) / 60_000);
+  return m < 1 ? 'less than a minute ago' : m < 120 ? `${m} min ago` : `${Math.floor(m / 60)} h ago`;
+}
 const mb = (b: number) => `${(b / 1e6).toFixed(1)} MB`;
 
 export interface LastCaptureView {
@@ -57,7 +62,8 @@ export function serviceHtml(s: ServiceStatus | undefined): string {
   if (!s.ok) {
     const since = !s.reachable && s.failingSince ? ` since ${esc(time(s.failingSince))}` : '';
     const what = s.reachable ? 'Service answered with an invalid status' : 'Service not answering';
-    parts.push(`<div class="warn">${what}${since} (${esc(s.error ?? 'error')}). Review count unknown${s.needs_review ? `; last known ${s.needs_review.red} red, ${s.needs_review.yellow} yellow` : ''}.</div>`);
+    const age = s.okAt ? `, last updated ${ago(s.at, s.okAt)}` : '';
+    parts.push(`<div class="warn">${what}${since} (${esc(s.error ?? 'error')}). Review count unknown${s.needs_review ? `; last known ${s.needs_review.red} red, ${s.needs_review.yellow} yellow${age}` : ''}.</div>`);
   } else {
     const nr = s.needs_review!;
     parts.push(

@@ -174,3 +174,11 @@ Suggested follow-up that keeps "in order" as a user decision: a popup action on 
 ### Verdict (R2)
 
 **APPROVE.** Track N1 as a follow-up that must land before release, and S3 as a follow-up for the leader or user.
+
+## Author response (R2 follow-ups)
+
+| Item | Status | What changed |
+|---|---|---|
+| **N1** `/status` failing with `/health` fine never alerts | **fixed** (leader ruling) | `pollService` counts `statusFailures`: consecutive `/status` failures while `/health` answers. After 3, a red `STATUS_UNAVAILABLE` condition is raised (source `poll`, notified once, same precedence as SERVICE_UNREACHABLE). Only a successful `/status` clears it. The popup marks the counts stale: "last known … , last updated N min ago". The code is registered in the new `lib/alert-codes.ts`. A vitest scans the source, so any raised code missing from that list fails the build. Tests: `api.test.ts` (counter), `popup-view.test.ts` (stale line), `alert-codes.test.ts`, e2e `N1 …` (2 failures stale → 3rd ERR → one notification → a good /status clears it exactly once; the badge then shows the new count 5). Extension-local code: the service never receives it. |
+| N2 stale `upload` hold after AUDIO_MISSING | **fixed** | A good poll with `/health` answering and an empty queue drops the `upload` hold of SERVICE_UNREACHABLE. |
+| S3 | still deferred (plan D16) | |

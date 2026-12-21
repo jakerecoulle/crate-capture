@@ -14,8 +14,11 @@ import { isNewer } from '../lib/timeline-send';
 import type { MarkedWith } from '../lib/mark';
 import { log } from '../lib/log';
 import { SERVICE_UNREACHABLE } from '../lib/upload-health';
-import { DEFAULT_SERVICE, listReviews, POLL_UNREACHABLE_AFTER, pollService, validServiceBase, type ServiceStatus } from '../lib/api';
+import { DEFAULT_SERVICE, listReviews, POLL_UNREACHABLE_AFTER, pollService, STATUS_UNAVAILABLE_AFTER, validServiceBase, type ServiceStatus } from '../lib/api';
 import * as A from '../lib/alerts';
+import type { AlertCode } from '../lib/alert-codes';
+
+const STATUS_UNAVAILABLE: AlertCode = 'STATUS_UNAVAILABLE';
 import { badgeFor, type Badge } from '../lib/badge';
 import { createUploader, type KV, type Outcome } from '../lib/uploader';
 import { encodeWav, sha256Hex } from '../lib/wav';
@@ -385,8 +388,22 @@ export default defineBackground(() => {
             'poll',
           );
         }
+        // Review N1 ruling: /status failing while /health answers is its own condition; only a good /status clears it.
+        if (next.ok) {
+          await resolveAlert(STATUS_UNAVAILABLE, 'poll');
+        } else if (next.reachable && next.statusFailures >= STATUS_UNAVAILABLE_AFTER) {
+          const age = next.okAt ? `last updated ${Math.max(1, Math.round((next.at - next.okAt) / 60_000))} min ago` : 'never loaded';
+          await raise(
+            STATUS_UNAVAILABLE,
+            `The service answers but its review counts failed ${next.statusFailures} times in a row (${next.error}). The badge count is stale (${age}).`,
+            'poll',
+          );
+        }
+        const pending = (await uploader.summary()).pending;
+        // Review N2: a healthy service and an empty queue mean no upload is failing; drop a stale upload hold.
+        if (next.reachable && pending === 0 && !uploader.isDraining()) await resolveAlert(SERVICE_UNREACHABLE, 'upload');
         // D2: the service answers again → deliver what is waiting now, not at the next 1-min alarm.
-        if (next.ok && !uploader.isDraining() && (await uploader.summary()).pending > 0) void uploader.drain();
+        if (next.ok && !uploader.isDraining() && pending > 0) void uploader.drain();
         await renderBadge();
         return next;
       } finally {

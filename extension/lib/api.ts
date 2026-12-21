@@ -15,6 +15,7 @@ export interface ServiceStatus {
   ok: boolean; // last /status poll gave valid counts
   reachable: boolean; // last /health answered 2xx (the service is up, even if slow to count)
   failures: number; // consecutive polls with /health unreachable (network, timeout, non-2xx)
+  statusFailures: number; // consecutive /status failures while /health answers (review N1)
   at: number; // time of the last poll
   okAt?: number; // time of the last good /status
   failingSince?: number; // first unreachable poll of the current run
@@ -116,6 +117,7 @@ export async function pollService(
     ok: false,
     reachable: false,
     failures: prev?.failures ?? 0,
+    statusFailures: prev?.statusFailures ?? 0,
     at: now,
     okAt: prev?.okAt,
     needs_review: prev?.needs_review,
@@ -144,9 +146,16 @@ export async function pollService(
   }
   try {
     const st = parseStatus(await getJson(`${base}/v1/status`, timeoutMs, fetchImpl));
-    return { ...kept, ok: true, reachable: true, failures: 0, okAt: now, needs_review: st.needs_review, warnings: st.warnings, pipeline: st.pipeline, calibrating };
+    return { ...kept, ok: true, reachable: true, failures: 0, statusFailures: 0, okAt: now, needs_review: st.needs_review, warnings: st.warnings, pipeline: st.pipeline, calibrating };
   } catch (e) {
-    return { ...kept, reachable: true, failures: 0, calibrating, error: `/status: ${String((e as Error)?.message ?? e)}` };
+    return {
+      ...kept,
+      reachable: true,
+      failures: 0,
+      statusFailures: kept.statusFailures + 1,
+      calibrating,
+      error: `/status: ${String((e as Error)?.message ?? e)}`,
+    };
   }
 }
 
@@ -186,3 +195,5 @@ export async function listReviews(base: string, limit = 20, fetchImpl: typeof fe
 
 /** Consecutive unreachable polls (30 s apart) before SERVICE_UNREACHABLE (leader ruling on review B2). */
 export const POLL_UNREACHABLE_AFTER = 3;
+/** Consecutive /status failures with /health fine before STATUS_UNAVAILABLE (leader ruling on review N1). */
+export const STATUS_UNAVAILABLE_AFTER = 3;

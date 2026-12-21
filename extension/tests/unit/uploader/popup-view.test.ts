@@ -1,6 +1,6 @@
 // F9 popup view: dead letters with Download WAV + Retry, escaping (P12), calibrating (P20/P21), unknown != empty (P24).
 import { describe, expect, it } from 'vitest';
-import { alertsHtml, esc, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from '../../../entrypoints/popup/view';
+import { ago, alertsHtml, esc, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from '../../../entrypoints/popup/view';
 import type { OutboxSummary } from '../../../lib/uploader';
 
 const XSS = '<img src=x onerror=alert(1)>';
@@ -56,7 +56,7 @@ describe('F9-P12 escaping', () => {
       lastCaptureHtml({ capture_id: 'a', state: 'dead', seconds: 1, peak: 0.5, at: 1, error: { code: XSS, message: XSS }, alert: { code: XSS, message: XSS } }),
       reviewsHtml({ ok: true, items: [{ capture_id: XSS, name: XSS, level: XSS, reasons: [XSS] }] }, 'http://127.0.0.1:47823'),
       reviewsHtml({ ok: false, error: XSS }, ''),
-      serviceHtml({ ok: false, reachable: false, failures: 1, at: 1, error: XSS }),
+      serviceHtml({ ok: false, reachable: false, failures: 1, statusFailures: 0, at: 1, error: XSS }),
     ];
     for (const h of outs) expect(h).not.toMatch(/<img/);
     expect(esc(`'"<>&`)).toBe('&#39;&quot;&lt;&gt;&amp;');
@@ -79,20 +79,27 @@ describe('alerts (review B1)', () => {
 
 describe('service line', () => {
   it('F9-P20 calibrating shown prominently', () =>
-    expect(serviceHtml({ ok: true, reachable: true, failures: 0, at: 1, needs_review: { red: 0, yellow: 0 }, calibrating: true })).toMatch(/calibrating: green is not yet verified/));
+    expect(serviceHtml({ ok: true, reachable: true, failures: 0, statusFailures: 0, at: 1, needs_review: { red: 0, yellow: 0 }, calibrating: true })).toMatch(/calibrating: green is not yet verified/));
   it('F9-P21 unknown calibration is "unknown", never "calibrated"', () => {
-    const h = serviceHtml({ ok: false, reachable: false, failures: 1, at: 1, error: 'down' });
+    const h = serviceHtml({ ok: false, reachable: false, failures: 1, statusFailures: 0, at: 1, error: 'down' });
     expect(h).toMatch(/Calibration state unknown/);
     expect(h).not.toMatch(/Calibrated\./);
   });
   it('F9-P24/R05 service down: "not answering", review count unknown, last known shown as such', () => {
-    const h = serviceHtml({ ok: false, reachable: false, failures: 2, at: 1, failingSince: 1, error: 'Failed to fetch', needs_review: { red: 2, yellow: 1 } });
+    const h = serviceHtml({ ok: false, reachable: false, failures: 2, statusFailures: 0, at: 1, failingSince: 1, error: 'Failed to fetch', needs_review: { red: 2, yellow: 1 } });
     expect(h).toMatch(/not answering/);
     expect(h).toMatch(/Review count unknown; last known 2 red, 1 yellow/);
     expect(h).not.toMatch(/Nothing to review/);
   });
+  it('review N1: stale counts say when they were last updated', () => {
+    const h = serviceHtml({ ok: false, reachable: true, failures: 0, statusFailures: 3, at: 1_000_000 + 3 * 60_000, okAt: 1_000_000, error: '/status: HTTP 500', needs_review: { red: 2, yellow: 0 } });
+    expect(h).toMatch(/invalid status/);
+    expect(h).toMatch(/last known 2 red, 0 yellow, last updated 3 min ago/);
+    expect(ago(10, 0)).toBe('less than a minute ago');
+    expect(ago(3 * 3600_000, 0)).toBe('3 h ago');
+  });
   it('counts and the stub warning (F9-I05)', () => {
-    const h = serviceHtml({ ok: true, reachable: true, failures: 0, at: 1, needs_review: { red: 1, yellow: 2 }, calibrating: false, warnings: ['STUB_PIPELINE'] });
+    const h = serviceHtml({ ok: true, reachable: true, failures: 0, statusFailures: 0, at: 1, needs_review: { red: 1, yellow: 2 }, calibrating: false, warnings: ['STUB_PIPELINE'] });
     expect(h).toMatch(/1 red/);
     expect(h).toMatch(/2 yellow/);
     expect(h).toMatch(/stub pipeline/);
