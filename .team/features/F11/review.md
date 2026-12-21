@@ -125,3 +125,51 @@ reproduce bit for bit. The proposal is correctly left unapplied.
 | S6 | fixed: gold rows without audio_sha256 rejected |
 | nit labeled_at | fixed: sorted in UTC |
 | nit Linux stamp | open: first CI run must confirm pinned_stamp() on Linux |
+
+## Re-review (6a400b4)
+
+**Verdict: APPROVE.** Probes from the first review were re-run against the new code (scratchpad scripts, crafted
+corpora through `evaluate` and `cli.main` on copies of `service/golden/`).
+
+| check | result |
+|---|---|
+| `pytest -q tests/golden` | 142 passed |
+| `pytest -q -m "not slow and not mac"` (service) | 864 passed |
+| `scripts/ci/test_ci_ok.py` | golden skipped / failed / missing all fail ci-ok |
+| mutation run | exit 1, `G1 PASS`, `G2 FAIL`, `G3 FAIL` (CP lower > 5% on clip, bpm, key) |
+| committed corpus | exit 0, PROVISIONAL |
+
+| blocker | probe | now |
+|---|---|---|
+| B1 | unlabelled `g/a` + labelled wrong `g/b`, same sha | wrong-green kept, G2 FAIL, warning names the dropped copy; disagreeing labels warned (`eval.py` dedupe block) |
+| B2 | 120 gold greens, downbeat-only / BPM-only labels | PROVISIONAL; bpm 0/0 or key 0/0 shown per dimension |
+| B3 | 30 labelled, all green | PROVISIONAL ("still needed"); 100 labelled + 40 greens → PASS |
+| B4 | `[estimators.key] window_s` 20 → 5 | `estimators_code` hash changes; stale row → exit 2 `STALE_SNAPSHOTS` |
+| S1 | add id to `wrong_green` + recompute sha | exit 2 (no change-log entry) |
+| S2 | 20/25 accepted wrong greens, provisional | G3 FAIL (CP lower > 5%), one warning per clip |
+| S3, S4, S6, nit | read in diff + tests | fixed |
+
+### Remaining (non-blocking)
+
+- **R1 (should fix, small).** The leader's A10 ruling said the baseline sha is checked against a *committed
+  value*; the author did the change-log trace instead. That closes the wrong-green edit but not removals:
+  deleting `synthetic/buffer_180_126_Gmin` from `snapshots.jsonl` and from `baseline.clips`, then re-hashing,
+  exits **0** (reproduced). `test_committed_snapshots_are_synthetic_and_cover_f4_list` (`test_cli.py:105`)
+  names only the 7 click clips. Gold removal needs three edits (snapshot, baseline, labels.csv, else orphan
+  exit 2), so it shows in a PR diff. Cheap fix: assert every F4 fixture id is present (glob the fixture list),
+  and require `baseline.clips` removals to appear in `changes[].removed`, which needs a cumulative
+  `clips_ever` list in the baseline. Leader's call: either that or accept PR-diff visibility.
+- **R2.** `verified` passes at exactly 5.0% SER (2/40 key). That matches the charter's "≤ 5%"; noting it only.
+- **S5** is documented as an F17 interface requirement, which is fine for F11.
+
+### Open question: stale GiantSteps snapshots
+
+Acceptable for a local-only report, on three conditions:
+1. They never reach the gate. True today: `evaluate` rejects `secondary` rows in the gated file, secondary
+   never changes the exit code, and CI never passes `--secondary`.
+2. The report says so. True: the warning is in `docs/calibration-report.md:115`. Make it louder by putting the
+   stale stamp in the GiantSteps section header, so nobody reads 6.7% as current.
+3. **Re-extract (about 30 min, local) before the leader commits any threshold proposal (option A/B).** The
+   proposal is tuned on these signals. The 12-clip slice I re-extracted on the old code matched bit for bit, but
+   the estimators hash has changed since, so equality is no longer proven. `calibrate` currently ignores
+   `_stale` (`cli.py` `cmd_calibrate`); it should print the same warning.
