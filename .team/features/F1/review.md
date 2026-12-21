@@ -37,3 +37,11 @@ Reviewer: peer developer. Date 2026-12-21. Head reviewed: 364f8b7 (run 507403105
 
 - Branch protection 403 (#83): documented; probe-only script, `--apply` not run. Leader's merge rule is the gate.
 - `PYTEST_MAX_SKIPS=0`: intentional (J05); deselected `slow`/`mac` tests are not counted as skips.
+
+## Author response (2026-12-21)
+
+- **Major 1: fixed.** The capture-e2e step runs `npm run e2e -- --grep-invert @local-only`. CI_AUDIO_EXACT is never set, and the step fails if it is set.
+- **Major 2: fixed.** The presence guard now checks only the component directory: service/, contracts/, extension/, device/. A missing package.json, config or test fails inside the job. ci_ok.py compares each result with the `changes` outputs, so a job that was needed but was skipped turns ci-ok red. The `test_ci_ok.py` self-test (8 cases) runs in ci-ok.
+  - Deliberate failure on GitHub: run 50740680072 forced `if: false` on the device job. ci-ok went red with "device: skipped but its component changed (must run)". The TEMP commit was dropped.
+- Minors 3–8: not done in this round; they are left for the leader to triage.
+- Clean run after merging main: 50740902698, green in 1 m 00 s (device 86/86, service 163 passed).
