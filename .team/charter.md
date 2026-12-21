@@ -36,3 +36,7 @@ R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
 - 2026-12-20 — Design doc approved by user; used as charter source. User said "lets go, max swarm", so architecture starts without a separate charter confirmation.
 - 2026-12-20 — Repo name `crate-capture` (sibling of user's `crate-dig`), private on GitHub.
 - 2026-12-20 — v1 cloud copy = sync folder; R2/Supabase/Modal deferred until user opts into accounts.
+- 2026-12-20 — R1 gate (quality Q1–Q4): "wrong" = BPM off by >2% *including* ×2/÷2 octave errors (a wrong octave warps wrong), key not exactly equal to the label (relative major/minor counts as wrong). Gate: silent-error rate ≤ 5% with ≥ 30 green clips in the golden set; until the user's labels exist, CI gates on synthetic fixtures at 0 wrong-but-green. Audio < 30 s can never be green (max yellow).
+- 2026-12-20 — Capture defaults (Q5): ring buffer 180 s; hotkey Alt+Shift+S toggles in/out (rebindable at chrome://extensions/shortcuts).
+- 2026-12-20 — R6/R9 (Q10, Q14): "off the critical path" = sync never delays track insertion; "no data loss" = the service persists the WAV + metadata to disk before acknowledging a capture, and every acknowledged capture eventually reaches the sync folder.
+- 2026-12-20 — R1/R3 can reach "tested" on synthetic fixtures; "verified" needs the user's hand-labeled golden set (user asked later, once the labeling tool exists).

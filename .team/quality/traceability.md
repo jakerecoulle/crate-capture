@@ -1,0 +1,20 @@
+# Traceability matrix
+
+Status: not designed / designed / built / tested / verified. Updated by quality lead every run.
+Last updated: 2026-12-20 (kickoff, before design).
+
+| Req | Requirement | Feature(s) | Test(s) proving it | Status |
+|---|---|---|---|---|
+| R1 | Every BPM/key result carries green/yellow/red confidence; yellow/red always alert (clip color + "?" name, device "Needs review", macOS notification, extension badge); silent-error rate measured on golden set and CI-gated | TBD (design pending) | pytest contract test that no result lacks confidence; golden-set run with mir_eval computing silent-error rate and false-alarm rate, CI gate fails above threshold, plus mutation test that the gate can fail; pytest per alert channel (notification call, WS event carries color/"?"); vitest badge test; M4L manual self-test for clip color/name/Needs-review list | not designed |
+| R2 | Capture: arm tab once, hotkey marks in/out, lossless PCM WAV of region plus whole ring buffer, Samplette metadata attached | TBD (design pending) | M2: vitest + Playwright with test-tone page and hotkey against mock /ingest; WAV length within +/-50 ms of marked span; metadata correct on 5 saved Samplette pages; WAV is PCM and ring buffer file present; survives SPA next/previous | not designed |
+| R3 | Analysis: BPM, first downbeat, key with runner-up, fused with metadata per fusion rule | TBD (design pending) | M3: pytest + FastAPI TestClient + mir_eval on golden set (BPM, key accuracy, downbeat); table-driven unit tests of fusion rule (agree within 2% / x2 / /2, relative major/minor, no-metadata cases); runner-up present when flagged | not designed |
+| R4 | Insert via M4L: new audio track, clip loaded, track "artist - title", clip "BPM . key", colored by confidence, warped to project tempo, downbeat at beat 0 | TBD (design pending) | M1: send_event.py + click-track WAVs, device reads back track/clip/warp via Live API self-test, in sync 8 bars (manual + self-test button, Live required); CI covers JS logic with mocked LiveAPI | not designed |
+| R5 | Analyze-in-Live: selecting an audio clip or dropping a file shows key/BPM/confidence; Apply writes name/color/warp | TBD (design pending) | pytest for POST /analyze (same scoring as capture path); JS unit tests with mocked detail_clip observer and file_path; manual M4L checklist for select, drop and Apply | not designed |
+| R6 | Cloud copy of every capture, off the critical path, offline tolerant | TBD (design pending) | M4: 20 captures with wifi off then on; checksums match; offline captures sync later; test that capture/analysis latency is unchanged with sync target unavailable (pytest, CI) | not designed |
+| R7 | Runs locally for $0: launchd service, unpacked extension, frozen .amxd | TBD (design pending) | plutil -lint on plist; install-script smoke test (service starts, /health ok, restarts after kill); `wxt build` produces loadable extension in CI; dependency/cost audit (no paid services); manual: frozen .amxd loads on clean Live | not designed |
+| R8 | CI on GitHub Actions: unit tests for all parts, golden-set accuracy and calibration gate | TBD (design pending) | workflow run green on main; deliberate-failure PR shows CI red (tests and gate); workflow covers extension, service, device JS; calibration report artifact produced | not designed |
+| R9 | Robustness: device queues events while Node for Max down; service survives restarts; no data loss on failure | TBD (design pending) | JS test for queue with mocked Node-down/up and ordering; pytest fault injection (kill service mid-ingest, restart, capture recovered or retried); launchd KeepAlive restart test; M4L manual: events sent with audio engine off arrive after boot | not designed |
+
+## Notes
+- Device-dependent proofs (R1 clip color, R4, R5, parts of R9, R7 frozen .amxd) cannot reach "verified" from CI alone; see definition-of-done.md.
+- R1 and R3 cannot reach "verified" on synthetic fixtures; they need the user-labeled golden set (charter authority: user labels).
