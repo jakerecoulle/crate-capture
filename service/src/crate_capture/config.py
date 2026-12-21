@@ -57,6 +57,7 @@ class Config:
     """Tmp files younger than this survive the startup sweep (0 = sweep all; one service per state dir)."""
     extension_id: str = EXTENSION_ID
     sync_dir: Path | None = None
+    sync_retry_s: float = 300.0
 
     @property
     def host(self) -> str:

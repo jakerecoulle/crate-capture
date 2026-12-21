@@ -326,6 +326,23 @@ TABLE: list[tuple[str, dict, dict, str, str, set[str]]] = [
         )
     ],
     ("S03 ALERT_FAILED info", {}, {"system_reasons": ("ALERT_FAILED",)}, "system", "green", {"ALERT_FAILED"}),
+    ("F16 SYNC_FAILED info", {}, {"system_reasons": ("SYNC_FAILED",)}, "system", "green", {"SYNC_FAILED"}),
+    (
+        "F16 SYNC_DIR_INVALID info",
+        {},
+        {"system_reasons": ("SYNC_DIR_INVALID",)},
+        "system",
+        "green",
+        {"SYNC_DIR_INVALID"},
+    ),
+    (
+        "F16 SYNC_SOURCE_MISSING info",
+        {},
+        {"system_reasons": ("SYNC_SOURCE_MISSING",)},
+        "system",
+        "green",
+        {"SYNC_SOURCE_MISSING"},
+    ),
 ]
 
 
