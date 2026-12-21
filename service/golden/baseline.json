@@ -1,0 +1,240 @@
+{
+ "accuracy": {
+  "gold": {
+   "bpm": null,
+   "bpm_octave_errors": 0,
+   "key": null,
+   "n_bpm": 0,
+   "n_key": 0
+  },
+  "synthetic": {
+   "bpm": 0.85,
+   "bpm_octave_errors": 3,
+   "key": 1.0,
+   "n_bpm": 20,
+   "n_key": 21
+  }
+ },
+ "changes": [],
+ "clips": {
+  "synthetic/buffer_180_126_Gmin": {
+   "bpm_value": 126.002436,
+   "key_value": "G minor",
+   "labelled": true,
+   "level": "green",
+   "set": "synthetic",
+   "warp_bpm": 126.002436,
+   "wrong": false
+  },
+  "synthetic/click_128_Cmaj": {
+   "bpm_value": 128.000781,
+   "key_value": "C major",
+   "labelled": true,
+   "level": "green",
+   "set": "synthetic",
+   "warp_bpm": 128.000781,
+   "wrong": false
+  },
+  "synthetic/click_140_Emin": {
+   "bpm_value": 139.989428,
+   "key_value": "E minor",
+   "labelled": true,
+   "level": "green",
+   "set": "synthetic",
+   "warp_bpm": 139.989428,
+   "wrong": false
+  },
+  "synthetic/click_171.43_Bbmaj": {
+   "bpm_value": 85.716712,
+   "key_value": "Bb major",
+   "labelled": true,
+   "level": "yellow",
+   "set": "synthetic",
+   "warp_bpm": 85.716712,
+   "wrong": true
+  },
+  "synthetic/click_174_Cmaj": {
+   "bpm_value": 87.007288,
+   "key_value": "C major",
+   "labelled": true,
+   "level": "yellow",
+   "set": "synthetic",
+   "warp_bpm": 87.007288,
+   "wrong": true
+  },
+  "synthetic/click_70_Amin": {
+   "bpm_value": 70.002629,
+   "key_value": "A minor",
+   "labelled": true,
+   "level": "yellow",
+   "set": "synthetic",
+   "warp_bpm": 70.002629,
+   "wrong": false
+  },
+  "synthetic/click_85_Dmin": {
+   "bpm_value": 85.022362,
+   "key_value": "D minor",
+   "labelled": true,
+   "level": "yellow",
+   "set": "synthetic",
+   "warp_bpm": 85.022362,
+   "wrong": false
+  },
+  "synthetic/click_92_Fmaj": {
+   "bpm_value": 92.008041,
+   "key_value": "F major",
+   "labelled": true,
+   "level": "yellow",
+   "set": "synthetic",
+   "warp_bpm": 92.008041,
+   "wrong": false
+  },
+  "synthetic/halftime_170_Amin": {
+   "bpm_value": 85.002318,
+   "key_value": "A minor",
+   "labelled": true,
+   "level": "yellow",
+   "set": "synthetic",
+   "warp_bpm": 85.002318,
+   "wrong": true
+  },
+  "synthetic/meter34_120_Dmaj": {
+   "bpm_value": 119.996131,
+   "key_value": "D major",
+   "labelled": true,
+   "level": "green",
+   "set": "synthetic",
+   "warp_bpm": 119.996131,
+   "wrong": false
+  },
+  "synthetic/meter44_120_Dmaj": {
+   "bpm_value": 119.99418,
+   "key_value": "D major",
+   "labelled": true,
+   "level": "green",
+   "set": "synthetic",
+   "warp_bpm": 119.99418,
+   "wrong": false
+  },
+  "synthetic/phasejump_120_Cmaj": {
+   "bpm_value": 119.984285,
+   "key_value": "C major",
+   "labelled": true,
+   "level": "green",
+   "set": "synthetic",
+   "warp_bpm": 119.984285,
+   "wrong": false
+  },
+  "synthetic/pink_noise_60": {
+   "bpm_value": 118.064722,
+   "key_value": "G minor",
+   "labelled": false,
+   "level": "yellow",
+   "set": "synthetic",
+   "warp_bpm": 118.064722,
+   "wrong": null
+  },
+  "synthetic/short_25_120_Cmaj": {
+   "bpm_value": 120.0,
+   "key_value": "C major",
+   "labelled": true,
+   "level": "yellow",
+   "set": "synthetic",
+   "warp_bpm": 120.0,
+   "wrong": false
+  },
+  "synthetic/short_5_120_Cmaj": {
+   "bpm_value": 120.0,
+   "key_value": "C major",
+   "labelled": true,
+   "level": "red",
+   "set": "synthetic",
+   "warp_bpm": 120.0,
+   "wrong": false
+  },
+  "synthetic/silence_60": {
+   "bpm_value": null,
+   "key_value": null,
+   "labelled": false,
+   "level": "red",
+   "set": "synthetic",
+   "warp_bpm": null,
+   "wrong": null
+  },
+  "synthetic/splice_120_135": {
+   "bpm_value": 127.21063,
+   "key_value": "C major",
+   "labelled": true,
+   "level": "red",
+   "set": "synthetic",
+   "warp_bpm": 127.21063,
+   "wrong": false
+  },
+  "synthetic/static_120_Amin": {
+   "bpm_value": 119.953488,
+   "key_value": "A minor",
+   "labelled": true,
+   "level": "yellow",
+   "set": "synthetic",
+   "warp_bpm": 119.953488,
+   "wrong": false
+  },
+  "synthetic/steady_90_110_Gmaj": {
+   "bpm_value": 110.003746,
+   "key_value": "G major",
+   "labelled": true,
+   "level": "green",
+   "set": "synthetic",
+   "warp_bpm": 110.003746,
+   "wrong": false
+  },
+  "synthetic/triads_100_Amin": {
+   "bpm_value": 100.002718,
+   "key_value": "A minor",
+   "labelled": true,
+   "level": "green",
+   "set": "synthetic",
+   "warp_bpm": 100.002718,
+   "wrong": false
+  },
+  "synthetic/triads_100_Cmaj": {
+   "bpm_value": 100.002407,
+   "key_value": "C major",
+   "labelled": true,
+   "level": "green",
+   "set": "synthetic",
+   "warp_bpm": 100.002407,
+   "wrong": false
+  },
+  "synthetic/triads_100_Ebmin": {
+   "bpm_value": 100.008892,
+   "key_value": "Eb minor",
+   "labelled": true,
+   "level": "green",
+   "set": "synthetic",
+   "warp_bpm": 100.008892,
+   "wrong": false
+  },
+  "synthetic/triads_100_F#maj": {
+   "bpm_value": 99.995923,
+   "key_value": "F# major",
+   "labelled": true,
+   "level": "green",
+   "set": "synthetic",
+   "warp_bpm": 99.995923,
+   "wrong": false
+  }
+ },
+ "schema": "baseline/1",
+ "sha256": "6dbdbd0538d253c39fb3e47280254c7f077c6000c45103cab5a2c77771642d07",
+ "stamp": {
+  "beat_this": "1.1.0+final0.8c328b45",
+  "essentia": "2.1-beta6-dev",
+  "estimators_code": "803d058e04686421",
+  "segmenter": "none",
+  "signals_schema": "signals/1",
+  "skey": "80d9590"
+ },
+ "thresholds_version": "2026-12-21a",
+ "wrong_green": []
+}

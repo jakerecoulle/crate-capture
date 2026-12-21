@@ -29,6 +29,9 @@ lint: ## ruff check + format check
 format: ## ruff format
 	cd $(SVC) && $(UV) run --frozen ruff format .
 
+golden: ## Golden gate G1-G7 on committed snapshots (F11; no audio, no weights)
+	cd $(SVC) && CRATE_CI=1 $(UV) run --frozen crate-golden eval
+
 # Owned by later features; they replace these stubs.
-dev golden smoke m1 fixtures:
+dev smoke m1 fixtures:
 	@echo "make $@: not implemented yet (see .team/design/implementation.md §6)"; exit 1

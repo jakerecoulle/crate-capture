@@ -1,0 +1,17 @@
+{
+ "accuracy": {},
+ "changes": [],
+ "clips": {},
+ "schema": "baseline/1",
+ "sha256": "19ee2776abf32989d5bdd38319f1753af7e2be1a9a1f675de8bf57357c167d64",
+ "stamp": {
+  "beat_this": "1.1.0+final0.8c328b45",
+  "essentia": "2.1-beta6-dev",
+  "estimators_code": "803d058e04686421",
+  "segmenter": "none",
+  "signals_schema": "signals/1",
+  "skey": "80d9590"
+ },
+ "thresholds_version": "none",
+ "wrong_green": []
+}

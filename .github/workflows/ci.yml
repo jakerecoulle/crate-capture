@@ -5,6 +5,8 @@ name: ci
 
 on:
   pull_request:
+    # labeled/unlabeled: adding the leader's `golden-signoff` label re-runs the golden gate and ci-ok (F11)
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
   workflow_dispatch:
@@ -38,6 +40,7 @@ jobs:
       e2e: ${{ steps.scope.outputs.e2e }}
       device: ${{ steps.scope.outputs.device }}
       plist: ${{ steps.scope.outputs.plist }}
+      golden_corpus: ${{ steps.scope.outputs.golden_corpus }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -68,6 +71,12 @@ jobs:
               - 'contracts/**'
             plist:
               - 'scripts/launchd/**'
+            golden_corpus:
+              - 'service/golden/BASELINE.sha256'
+              - 'service/golden/baseline.json'
+              - 'service/golden/labels.csv'
+              - 'service/golden/silver.csv'
+              - 'service/golden/snapshots.jsonl'
       - name: Decide which jobs run
         id: scope
         env:
@@ -79,6 +88,7 @@ jobs:
           F_E2E: ${{ steps.filter.outputs.e2e }}
           F_DEVICE: ${{ steps.filter.outputs.device }}
           F_PLIST: ${{ steps.filter.outputs.plist }}
+          F_GOLDEN_CORPUS: ${{ steps.filter.outputs.golden_corpus }}
         run: |
           # Push to main, manual runs and any CI change run everything (P05, P11).
           all=false
@@ -100,6 +110,8 @@ jobs:
             echo "e2e=$(and "$(want "$F_E2E")" "$has_ext")"
             echo "device=$(and "$(want "$F_DEVICE")" "$has_dev")"
             echo "plist=$(want "$F_PLIST")"
+            # raw filter value (not want()): true only when a PR really changes the golden corpus or its sha
+            echo "golden_corpus=$([[ "$F_GOLDEN_CORPUS" == "true" ]] && echo true || echo false)"
           } | tee -a "$GITHUB_OUTPUT"
 
   service:
@@ -315,10 +327,13 @@ jobs:
       - name: Lint the rendered launchd template
         run: uv run --no-project --python 3.12 scripts/ci/plist_lint.py
 
+  golden:   # F11 golden gate (ruling A20): every PR, snapshots only, < 2 min
+    uses: ./.github/workflows/golden.yml
+
   ci-ok:
     # The only required check. Pass = changes succeeded and every other job passed or was skipped.
     name: ci-ok
-    needs: [changes, service, contracts, extension, capture-e2e, device, plist-lint]
+    needs: [changes, service, contracts, extension, capture-e2e, device, plist-lint, golden]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -20,6 +20,7 @@ Last updated: 2026-12-20 (design review; spec `design/implementation.md`). See `
 - R1 and R3 cannot reach "verified" on synthetic fixtures; they need the user-labeled golden set (charter authority: user labels).
 - Design review 2026-12-20: all requirements are `designed`; R1 and R2 carry blockers B1/B2 until the leader amends the spec. No requirement dropped. Deliverables 1-4 map to F0, F15/F18, F11, F1/F18.
 
+- F11 done-check 2026-12-21: R1 gate machinery tested; R1/R3 stay below "verified" until the user labels exist (see features/F11/quality.md).
 
 ## F6 update (2026-12-21)
 F6 service core: **tested** for its share of R1 (carrier paths), R2 (buffer persisted), R4 (events) and R9 (persist-before-ack, SIGKILL recovery). 1008 passed. Details: `features/F6/quality.md`. Nothing is `verified` yet.
