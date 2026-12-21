@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from .agree import shown_bpm
 from .fuse import BpmFusion, KeyFusion, first_not_same
 
 SEP = " · "  # U+00B7 middle dot with spaces
@@ -16,10 +17,8 @@ _WS = re.compile(r"\s+")
 
 def fmt_bpm(x: float, round_tol: float = 0.05) -> str:
     """An integer if within ``round_tol`` of one (inclusive), else one decimal: 85.04 -> 85, 85.06 -> 85.1."""
-    r = round(x)
-    if abs(x - r) <= round_tol + 1e-9:
-        return str(int(r))
-    return f"{x:.1f}"
+    v = shown_bpm(x, round_tol)
+    return str(int(v)) if v.is_integer() else f"{v:.1f}"
 
 
 def bpm_part(f: BpmFusion, *, bpm_green: bool, downbeat_green: bool, rel_tol: float, round_tol: float) -> str:

@@ -53,7 +53,7 @@ Samplette's (e.g. 207 when the clip is warped to 200); the panel may show it as 
 | Essentia confidence ≥ 1.5 | `LOW_BEAT_CONF` |
 | drift known and ≤ 2 % | `TEMPO_DRIFT` |
 | phase jumps ≤ 1 | `PHASE_JUMPS` |
-| fused BPM outside the octave-risk band [70, 95] (even if both estimators and Samplette agree) | `OCTAVE_AMBIGUOUS`; the name shows the double, e.g. `85.7 BPM? (171.4)` |
+| value, warp tempo and the number the name shows (after rounding) all outside the octave-risk band [70, 95] (even if both estimators and Samplette agree) | `OCTAVE_AMBIGUOUS`; the name shows the double, e.g. `85.7 BPM? (171.4)` |
 | no Samplette tempo, or `same` as `A` | `META_OCTAVE`, `META_RESOLVED`, `META_DISAGREE` |
 | the clip gets warp markers | `WARP_UNAVAILABLE` (red) |
 

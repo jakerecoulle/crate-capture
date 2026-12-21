@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -136,8 +137,11 @@ def score(signals: dict, ctx: ScoreContext, th: Thresholds, *, validate: bool = 
     _check_caller_reasons(tuple(ctx.system_reasons))
     try:
         _check_finite(signals)
+        _check_finite(ctx.clip_len_s, "ctx.clip_len_s")
+        _check_finite(dict(ctx.segment) if ctx.segment is not None else None, "ctx.segment")
     except SignalsError:
-        return failure_result("INVALID_SIGNALS", ctx, th)
+        # every numeric input, not only the signals (re-review): no NaN/inf reaches a level or the result
+        return failure_result("INVALID_SIGNALS", dataclasses.replace(ctx, segment=None), th)
     if validate:
         check_signals(signals)
     sig = copy.deepcopy(signals)
@@ -146,7 +150,7 @@ def score(signals: dict, ctx: ScoreContext, th: Thresholds, *, validate: bool = 
     active = float(sig["active_s"])
 
     # fusion
-    bf = fuse_bpm(sig["t_bt"], sig["t_es"], sig["t_meta"], th.bpm)
+    bf = fuse_bpm(sig["t_bt"], sig["t_es"], sig["t_meta"], th.bpm, th.naming.round_tol)
     top = sig.get("sk_top") or []
     es_key = sig.get("es_key")
     kf = fuse_key(

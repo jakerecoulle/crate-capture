@@ -52,6 +52,14 @@ def meta_agrees(x: float | None, meta: float | None, rel_tol: float, abs_bpm: fl
     return abs(x - meta) <= max(rel_tol * meta, abs_bpm) + EPS
 
 
+def shown_bpm(x: float, round_tol: float) -> float:
+    """The number a clip name shows: an integer if within ``round_tol`` of one (inclusive), else 1 decimal."""
+    r = round(x)
+    if abs(x - r) <= round_tol + EPS:
+        return float(r)
+    return float(f"{x:.1f}")
+
+
 def key_rel(a: Key | None, b: Key | None) -> KeyRel:
     """``same`` / ``relative`` / ``parallel`` / ``fifth`` / ``other`` (None on either side is ``other``)."""
     if a is None or b is None:

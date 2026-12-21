@@ -130,9 +130,8 @@ def test_w17_json_round_trip():
         ({"downbeat__anchor_s": 4.0}, 4.0),  # anchor exactly at the clip end
         ({}, 0.0),  # zero length
         ({}, -1.0),  # nonsense length
-        ({}, float("nan")),
     ],
-    ids=["one-shot", "anchor-at-end", "length-0", "negative", "nan-length"],
+    ids=["one-shot", "anchor-at-end", "length-0", "negative"],
 )
 def test_b1_no_warp_is_red_and_flagged(changes, clip_len):
     r = run(sig(**changes), clip_len_s=clip_len)

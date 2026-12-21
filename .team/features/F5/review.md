@@ -135,3 +135,11 @@ non-finite `clip_len_s` like ≤ 0 (`WARP_UNAVAILABLE`), and add the row.
   the band.
 - rm2. 120/80/80 lists `META_DISAGREE` while `bpm.value` = 80 = Samplette. This is consistent with the
   conflict, but the reason text ("disagrees with the analysis") reads oddly next to a Samplette value. Optional.
+
+## Author response to the re-review (2026-12-21)
+
+| Item | Status |
+|---|---|
+| Band checked on value only (BT 94 + meta 95.8 green) | **Fixed**: `fuse.py` checks value, `warp_bpm` and `shown_bpm(warp_bpm)` (the name's rounding, shared with `fmt_bpm`). Test `test_octave_band_bt_94_meta_95_8_is_not_green` |
+| Rounding edges 69.96, 95.03-95.05 | **Fixed**: edge test, plus a sweep of 69.00-96.00 by 0.01 (x3: no meta, meta ±1.9 %): displayed/value/warp in band ⇒ never green, and outside ⇒ never flagged |
+| Non-finite `clip_len_s` | **Fixed**: NaN/±inf in `clip_len_s` or `segment` ⇒ red `INVALID_SIGNALS` (segment dropped). The hypothesis property now injects into signals, clip length and segment |

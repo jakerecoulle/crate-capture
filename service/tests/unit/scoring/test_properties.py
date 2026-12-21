@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import re
 
+import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from scoring_build import TH, run
@@ -299,11 +300,18 @@ def test_m1_non_finite_anywhere_is_red_invalid_signals(s, data, bad, validate):
     from crate_capture import contracts
     from crate_capture.scoring import score
 
-    paths = list(_numeric_paths(s))
+    # every input: any numeric leaf of the signals, the clip length or the segment (re-review)
+    paths = [("signals", *p) for p in _numeric_paths(s)] + [("clip_len_s",), ("segment", "end_s")]
     path = data.draw(st.sampled_from(paths))
     s = copy.deepcopy(s)
-    _inject(s, path, bad)
-    r = score(s, ctx(), TH, validate=validate)
+    kw = {"segment": {"start_s": 0.0, "end_s": 60.0, "active_s": 50.0, "bounded_by": ["end"]}}
+    if path[0] == "signals":
+        _inject(s, path[1:], bad)
+    elif path[0] == "clip_len_s":
+        kw["clip_len_s"] = bad
+    else:
+        kw["segment"]["end_s"] = bad
+    r = score(s, ctx(**kw), TH, validate=validate)
     contracts.validate("result", r)
     assert r["level"] == "red" and "INVALID_SIGNALS" in r["system"]["reasons"], path
     assert r["display"]["clip_name"].endswith(" !")
@@ -327,3 +335,69 @@ def test_m1_every_numeric_field_of_the_baseline():
                 r = score(s, ctx(), TH, validate=validate)
                 contracts.validate("result", r)
                 assert r["level"] == "red" and "INVALID_SIGNALS" in r["system"]["reasons"], path
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize("where", ["clip_len_s", "segment"])
+def test_m1_non_finite_context_is_red_invalid_signals(bad, where):
+    """Every numeric input, not only the signals: clip length and the segment from the pipeline."""
+    from scoring_build import ctx, sig
+
+    from crate_capture import contracts
+    from crate_capture.scoring import score
+
+    kw = (
+        {"clip_len_s": bad}
+        if where == "clip_len_s"
+        else {"segment": {"start_s": 0.0, "end_s": bad, "active_s": 79.0, "bounded_by": ["end"]}}
+    )
+    for validate in (True, False):
+        r = score(sig(), ctx(**kw), TH, validate=validate)
+        contracts.validate("result", r)
+        assert r["level"] == "red" and r["system"]["reasons"] == ["INVALID_SIGNALS"]
+        assert r["warp"] == {"mode": "none"}
+
+
+# ---------------- OCTAVE_AMBIGUOUS: band applies to value, warp_bpm and the shown number ----------------
+SWEEP = [round(69.0 + i * 0.01, 2) for i in range(2701)]  # 69.00 .. 96.00
+
+
+def _shown(name: str) -> float:
+    return float(re.match(r"^(\d+(?:\.\d)?) BPM", name).group(1))
+
+
+@pytest.mark.parametrize("meta_ratio", [None, 1.019, 1 / 1.019], ids=["no-meta", "meta-above", "meta-below"])
+def test_octave_band_sweep_shown_number_never_green(meta_ratio):
+    """Sweep 69.00-96.00 by 0.01 (BT = ES = x, optional agreeing metadata). If value, warp_bpm or the
+    number the name shows is in [70, 95]: never green. If all three are outside: the band does not fire."""
+    from scoring_build import sig
+
+    for x in SWEEP:
+        meta = None if meta_ratio is None else x * meta_ratio
+        r = run(sig(t_bt=x, t_es=x, t_meta=meta))
+        shown = _shown(r["display"]["clip_name"])
+        in_band = any(70 <= v <= 95 for v in (r["bpm"]["value"], r["bpm"]["warp_bpm"], shown))
+        if in_band:
+            assert r["bpm"]["level"] != "green" and r["level"] != "green", (x, meta, shown)
+            assert "OCTAVE_AMBIGUOUS" in r["bpm"]["reasons"], (x, meta)
+        else:
+            assert "OCTAVE_AMBIGUOUS" not in r["bpm"]["reasons"], (x, meta)
+
+
+@pytest.mark.parametrize("x", [69.96, 95.03, 95.04, 95.05])
+def test_octave_band_rounding_edges(x):
+    from scoring_build import sig
+
+    r = run(sig(t_bt=x, t_es=x))
+    assert _shown(r["display"]["clip_name"]) in (70.0, 95.0)
+    assert r["bpm"]["level"] == "yellow" and "OCTAVE_AMBIGUOUS" in r["bpm"]["reasons"]
+
+
+def test_octave_band_bt_94_meta_95_8_is_not_green():
+    """Re-review blocker: value 95.8 (meta) is outside the band but the warp and name are 94."""
+    from scoring_build import sig
+
+    r = run(sig(t_bt=94.0, t_es=94.0, t_meta=95.8))
+    assert r["bpm"]["value"] == 95.8 and r["bpm"]["warp_bpm"] == 94.0
+    assert r["bpm"]["level"] == "yellow" and "OCTAVE_AMBIGUOUS" in r["bpm"]["reasons"]
+    assert r["display"]["clip_name"].startswith("94 BPM? (188)")

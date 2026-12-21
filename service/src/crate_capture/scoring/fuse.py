@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from .agree import _valid_bpm, bpm_rel, key_rel, meta_agrees, octave_factor
+from .agree import _valid_bpm, bpm_rel, key_rel, meta_agrees, octave_factor, shown_bpm
 from .keys import Key
 from .thresholds import BpmThresholds
 
@@ -69,7 +69,13 @@ def first_not_same(candidates: tuple[float, ...], ref: float | None, tol: float)
     return None
 
 
-def fuse_bpm(t_bt: float | None, t_es: float | None, t_meta: float | None, th: BpmThresholds) -> BpmFusion:
+def fuse_bpm(
+    t_bt: float | None,
+    t_es: float | None,
+    t_meta: float | None,
+    th: BpmThresholds,
+    round_tol: float = 0.05,
+) -> BpmFusion:
     bt, es, meta = _clean(t_bt), _clean(t_es), _clean(t_meta)
     tol = th.rel_tol
     if bt is not None:
@@ -110,7 +116,12 @@ def fuse_bpm(t_bt: float | None, t_es: float | None, t_meta: float | None, th: B
 
     warp_bpm = m * a if (m is not None and a is not None) else None
 
-    ambiguous = value is not None and th.octave_risk_low <= value <= th.octave_risk_high
+    # user rule 2026-12-21 (re-review): the band applies to the fused value, the warp tempo AND the number the
+    # clip name shows after rounding (95.04 shows "95"); any of them in [low, high] -> OCTAVE_AMBIGUOUS
+    checked = [x for x in (value, warp_bpm) if x is not None]
+    if warp_bpm is not None:
+        checked.append(shown_bpm(warp_bpm, round_tol))
+    ambiguous = any(th.octave_risk_low <= x <= th.octave_risk_high for x in checked)
 
     raw = [x for x in (value, a, es, meta) if x is not None]
     any_octave = (
