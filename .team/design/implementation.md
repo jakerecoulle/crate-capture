@@ -667,3 +667,10 @@ Device-dependent rows (R4, R5, parts of R1 and R9) reach "verified" only with a 
 - Audio before beat 0 is fine: beat 0 was placed 0.25 s and 0.5 s into the file and it worked. **`clip_mode=exact` stays; `aligned` is not needed.**
 - The op-executor must write a second warp marker at the analysed BPM, otherwise Live's guessed tempo wins.
 - In Live, `patcher.filepath` is the device folder. Never hand-write the `"project"` block in an `.amxd`: it crashed Live.
+
+## S3 results folded in (leader, 2026-12-20)
+- The S3 spike is on branch `team/s3-tab-capture` and `.team/features/S3/bench.md`. Capture is lossless: correlation 1.000, duration within ±5 ms, the 180 s ring wraps cleanly, and a 47.6 MB POST to 127.0.0.1 works.
+- The manifest **must** include `host_permissions: ["http://127.0.0.1/*"]`. Without it the POST fails as CORS. With it there is no local-network prompt.
+- Write the WAV at `ctx.sampleRate`, which is the output device rate. The service resamples.
+- **New R1 rule (F3/F7):** a muted tab records pure digital silence with no error. If a capture's peak is 0, or the tab is muted, it raises a red alert `SILENT_CAPTURE` and is never analysed.
+- Still open: whether the hotkey alone (no click) arms capture. Use `extension/scripts/hotkey-probe.mjs` with the user. Fallback if it doesn't: arm with one click on the extension icon per tab.
