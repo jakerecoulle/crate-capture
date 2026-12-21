@@ -83,3 +83,10 @@
 - (minor, F14) Wire the `panel button <name> 0|1` enable states to the textbuttons after the Live look. Node already refuses disabled actions.
 - (minor, F14) Show the observer-lease note on the Needs review tab too (review N3).
 - (minor, F14) The committed `CrateCapture.amxd` is not rebuilt in PR #104. Run `f14_patcher.py install` and commit the frozen device after the Live run passes.
+## F16 sync, assurance minors (2026-12-21)
+- Under constant captures (one every 0.3 s) the first copy takes about 60 s and the backlog drains at roughly 1 per minute. Tune the quiet-pipeline wait. Minor.
+- The SYNC_DIR_INVALID count reads like an event total, and the SOURCE_MISSING count resets on restart. Review nits N1–N7 are still open. Minor.
+
+## F13 alerts, assurance minors (2026-12-21)
+- notify_system has no production caller yet. Wire it from the service's system-red paths. Minor.
+- No real banner was seen on screen in CI. The user confirmed banners appear on their Mac. Minor.

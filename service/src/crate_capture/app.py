@@ -20,7 +20,9 @@ from typing import Any, Protocol
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import __version__, alerts, events, sync
 from .config import Config, load_config
@@ -74,6 +76,13 @@ class AppContext:
     ingest_lock: threading.Lock = field(default_factory=threading.Lock)
     last_progress: float = field(default_factory=time.monotonic)
     """Monotonic time of the pipeline's last finalised capture (or of the start): /ready's queue check."""
+    stopping: bool = False
+    """F6b: set on SIGTERM/SIGINT; parked long-polls return at once."""
+
+    def begin_shutdown(self) -> None:
+        """Signal-handler safe: a flag and a thread-safe wake-up."""
+        self.stopping = True
+        self.hub.notify()
 
     def now(self) -> float:
         return self.clock()
@@ -113,6 +122,7 @@ class AppContext:
                 reasons=payload["reasons"],
                 title=payload["clip_name"],
             )
+        sync.configure(self)
         sync.enqueue(capture_id)
 
 
@@ -145,6 +155,41 @@ def include_routers(app: FastAPI, packages: Iterable[str]) -> list[str]:
                 app.include_router(router)
                 names.append(f"{pkg_name}.{m.name}")
     return names
+
+
+class _Guard:
+    """Host / Origin / Sec-Fetch-Site guard as pure ASGI middleware.
+
+    Not ``@app.middleware("http")``: BaseHTTPMiddleware wraps ``receive``, and a parked long-poll could then
+    never see the client's disconnect (F6b: a crashed device kept renewing its lease from a dead poll)."""
+
+    def __init__(self, app: ASGIApp, cfg: Config) -> None:
+        self.app, self.cfg = app, cfg
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = Headers(scope=scope)
+        host = headers.get("host", "")
+        resp = None
+        if host not in self.cfg.allowed_hosts:
+            resp = error_response(421, "MISDIRECTED", f"Host {host!r} not accepted", False)
+        elif scope["path"].startswith("/v1/events") and headers.get("sec-fetch-site") in (
+            "cross-site",
+            "same-site",
+        ):
+            # review N3: a web page's no-cors GET (<img src=...>) carries no Origin; browsers add Sec-Fetch-*.
+            # The device (Node) sends none, the extension never calls /events.
+            resp = error_response(403, "FORBIDDEN_ORIGIN", "cross-site request to the event log", False)
+        else:
+            origin = headers.get("origin")
+            if origin is not None and origin not in self.cfg.allowed_origins:
+                resp = error_response(403, "FORBIDDEN_ORIGIN", f"Origin {origin!r} not allowed", False)
+        if resp is not None:
+            await resp(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
 
 
 def create_app(
@@ -196,11 +241,14 @@ def create_app(
                 **rec,
             },
         )
+        alerts.set_failure_sink(ctx.record_error)  # F13: a failed summary records ALERT_FAILED
         pipeline.start(ctx)
+        sync.kick_backlog(ctx)
         try:
             yield
         finally:
             pipeline.stop()
+            alerts.shutdown()  # F13 A3: flush a pending summary before the DB closes
             store.close()
             lock.close()
             log.info("service stopped")
@@ -210,22 +258,7 @@ def create_app(
     )
     app.state.ctx = ctx
 
-    @app.middleware("http")
-    async def guard(request: Request, call_next):
-        host = request.headers.get("host", "")
-        if host not in cfg.allowed_hosts:
-            return error_response(421, "MISDIRECTED", f"Host {host!r} not accepted", False)
-        if request.url.path.startswith("/v1/events") and request.headers.get("sec-fetch-site") in (
-            "cross-site",
-            "same-site",
-        ):
-            # review N3: a web page's no-cors GET (<img src=...>) carries no Origin; browsers add Sec-Fetch-*.
-            # The device (Node) sends none, the extension never calls /events.
-            return error_response(403, "FORBIDDEN_ORIGIN", "cross-site request to the event log", False)
-        origin = request.headers.get("origin")
-        if origin is not None and origin not in cfg.allowed_origins:
-            return error_response(403, "FORBIDDEN_ORIGIN", f"Origin {origin!r} not allowed", False)
-        return await call_next(request)
+    app.add_middleware(_Guard, cfg=cfg)
 
     @app.exception_handler(ApiError)
     async def _api_error(request: Request, exc: ApiError):

@@ -1,0 +1,21 @@
+[    0.0s] === s1
+[    9.3s] PASS S1 2 devices x 20 captures :: executed=20 unique=20 devices_that_executed=1 states={'inserted'}
+[    9.5s] === s2
+[   30.2s] PASS S2a 20 s op list + late ack :: B leases={'observer'} B got=0 A ack=200 holder_is_A=True
+[   66.3s] PASS S2b 36 s op list (> TTL 30) + late ack :: B leases=['inserter', 'observer'] B got=0 A ack=200 state=inserted
+[   66.5s] === s3
+[   68.1s] FAIL S3 clean restart w/ release (B parked) :: release={'released': True, 'instance': 'bf2fcb40-e06b-439b-a3e7-7671696026b8'} release->B got insert (incl. upload) 0.01s lease=inserter
+[   68.2s] PASS S3b release, then fresh instance polls after upload :: 0.05s lease=inserter
+[   68.3s] === s4
+[  130.5s] PASS S4 kill -9 holder (silent mid-op-list, 3 unacked) :: B took lease 30.2s after kill (TTL 30 from A's last renewal, kill was ~1 s after); redelivered at 60.3s after kill; order_ok=True redelivery_flags=[True, True, True] B acks=[200, 200, 200]
+[  172.6s] PASS S4b kill -9 parked holder, contender polls as inserter :: takeover 33.1s after kill
+[  172.8s] === s5
+[  173.4s] PASS S5 release while in flight :: first delivery redelivery flag=False; B before release lease=observer; after: lease=inserter events=1 redelivery=True in 0.01s; A late ack=409 NOT_LEASE_HOLDER; B ack=200; state=inserted
+[  173.6s] === s6
+[  175.1s] PASS S6 service restart in flight (SIGTERM) :: holder after restart is A=True; B lease=observer B events=0; A repoll lease=inserter events=[(1, False), (2, False)]; A ack=200; states=['inserted', 'inserted']
+[  176.5s] PASS S6 service restart in flight (SIGKILL) :: holder after restart is A=True; B lease=observer B events=0; A repoll lease=inserter events=[(1, False), (2, False)]; A ack=200; states=['inserted', 'inserted']
+[  176.6s] === s7
+[  177.2s] PASS S7 release by non-holder is a no-op :: none-held=False observer=False unknown=False holder_kept=True/True A still gets insert=1; release twice=True,False; bad ct/id/json/origin=400/400/400/403
+[  177.3s] === s8
+[  238.2s] PASS S8 late ack after in-flight timeout :: B got redelivery at 60.2s (flag=True); A late ack=409 NOT_LEASE_HOLDER; B ack=200; state=inserted
+[  301.2s] PASS S8b late ack at 62 s when nobody took it (info) :: A ack=200 (insert still bound to A)
