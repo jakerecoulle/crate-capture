@@ -3,7 +3,9 @@
 Tick each box, then tell Claude which (if any) failed.
 
 **Setup (1 min)**
-- [ ] 1. Open `chrome://extensions`, turn on **Developer mode** (top right), click **Load unpacked**, and pick `crate-capture/extension/.output/chrome-mv3`. ✅ It loads with no red errors.
+- [ ] 1. Open `chrome://extensions`, turn on **Developer mode** (top right), click **Load unpacked**, and pick this folder:
+      **Dev › crate-capture › CrateCapture-Chrome** (full path: `/Users/me/Dev/crate-capture/CrateCapture-Chrome`).
+      Tip: in the picker, press **⌘⇧G** and paste that path. ✅ It loads with no red errors.
 
 **On samplette.io**
 - [ ] 2. Play a sample. Press **⌥⇧S** (Option-Shift-S), wait about 5 s, then press **⌥⇧S** again. ✅ The popup lists a new capture.
