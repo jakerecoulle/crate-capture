@@ -134,3 +134,39 @@ Tests: vitest 58/58. Playwright 12/12 with `CI_AUDIO_EXACT=1`. On CI (`--grep-in
 | R4 | **fixed** | `failureMessage()` wording depends on `marked_with` (last30 vs in mark) | `capture-guard.test.ts` |
 
 Tests: vitest 85/85. Playwright CI set (`--grep-invert @local-only`) 11/11; `@local-only` with `CI_AUDIO_EXACT=1` 1/1.
+
+## Re-review 2 (reviewer, 2026-12-21, @ 8497225)
+
+### What I ran
+
+| Command | Result |
+|---|---|
+| `npx vitest run` | **85/85** (up from 58) |
+| `npx tsc --noEmit -p .` | clean |
+| `npx playwright test --grep-invert @local-only` | 11/11, 49.6 s |
+| `CI_AUDIO_EXACT=1 npx playwright test --grep @local-only` | 1/1 |
+
+### The author's claims, checked one by one
+
+| Claim | Verified | Evidence |
+|---|---|---|
+| M1 logic in `lib/capture-guard.ts` with unit tests | yes | Covered by tests: `nextMark`/`afterCommit` (a failed commit keeps the in mark), `guardCapture`, `captureErrorCode`, `failureMessage` (worded by trigger, which also fixes R4), and the serial queue. The offscreen doc really calls these (main.ts:166-201), so they are not test-only copies. outbox.test.ts adds 3 atomicity tests: a transaction abort, a synchronous `QuotaExceededError`, and a retry that writes cleanly. `putCapture` now aborts the transaction on a synchronous throw. |
+| M2 logic in `lib/storage.ts` with unit tests | yes | `checkDurability` and `durabilityWarning` cover these branches: persisted, persist requested, headroom ≥ 2 GB, low headroom, and APIs missing or throwing. The tautological `permissions.contains` is gone (R3 fixed), and `unlimitedStorage` is now documented as defence in depth. |
+| Watchdog ring query times out at 1 s, tested with fake timers | yes | `withTimeout` + `startWatchdog`: a worklet that never answers, a stalled frame, `ended` firing once, `stop()` working, and a throwing query each have a fake-timer test. The offscreen doc uses `startWatchdog` with `readFrame` going through the timeout. |
+| M3 helpers unit-tested | yes | `markLatencyMs` and `heardFrame`: fallback to `baseLatency`, offset clamped ≥ 0, frame clamped to [0, frame]. |
+
+### Remaining findings
+
+**Major, may be a follow-up: a hung ring query in a mark can wedge marking until the extension reloads.** Only the watchdog's query has a timeout. The `ask()` calls in `mark`, `last30` and `captureInner` (offscreen/main.ts:64-70, 168, 189, and the `read`) do not. `stop()` calls `pending.clear()`, which drops those resolvers without settling them.
+- Scenario: the AudioContext stalls, and the user presses ⌥⇧S during the 3 s before the watchdog fires. That mark's `ask` never settles, so the `serial` queue never releases. The watchdog then fires `CAPTURE_STREAM_ENDED`, and the user re-arms as the alert tells them to. Every later mark queues behind the dead job, so ⌥⇧S does nothing, with no further alert, until the extension reloads.
+- Fix, about 5 lines plus one vitest test:
+  - In `stop()`, settle every pending entry with `{ok:false, error:'stopped'}` before clearing.
+  - And/or wrap the mark/read `ask` in `withTimeout` and return `phase:'failed'` with a new code (`CAPTURE_STALLED`).
+
+**Minor: the popup calls `checkDurability(navigator.storage, true)` on every 1 s refresh** (popup/main.ts:35), which means a `persist()` request every second while the popup is open. Request it once, and only `estimate()` on each tick.
+
+### Verdict
+
+**APPROVE.** Every item I asked for in re-review 1 is done and backed by real unit tests. Both suites pass.
+
+The wedge above needs a stall that has already been alerted. It should be fixed before F9 starts touching these files: either one small commit on this branch before the merge (preferred), or a tracked F3 follow-up in `.team/followups.md`. That is the leader's call.
