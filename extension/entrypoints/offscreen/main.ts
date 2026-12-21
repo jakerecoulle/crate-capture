@@ -122,19 +122,30 @@ async function start(m: { streamId: string; tabId: number; muted?: boolean; last
   };
 }
 
-/** Resolve with the ms it took for the ring frame to advance; throws CAPTURE_NOT_RUNNING after `maxMs`. */
+/**
+ * Wait until the ring advances at real-time speed (two consecutive ~250 ms windows within ±15 % of the
+ * sample rate). On CI's PulseAudio the AudioContext renders late and in bursts for the first seconds;
+ * marks taken then would be short. Resolves with the wait in ms; throws CAPTURE_NOT_RUNNING after `maxMs`.
+ */
 async function waitForRing(maxMs: number): Promise<number> {
   const t0 = performance.now();
-  let first: number | undefined;
+  const sr = ctx!.sampleRate;
+  let prev: { f: number; t: number } | undefined;
+  let good = 0;
   while (performance.now() - t0 < maxMs) {
     const s = await ask<RingState>({ type: 'mark' }).catch(() => undefined);
+    const t = performance.now();
     if (s) {
-      if (first === undefined) first = s.frame;
-      else if (s.frame > first) return Math.round(performance.now() - t0);
+      if (prev && t - prev.t >= 200) {
+        const rate = (s.frame - prev.f) / ((t - prev.t) / 1000);
+        good = s.frame > 0 && Math.abs(rate / sr - 1) <= 0.15 ? good + 1 : 0;
+        prev = { f: s.frame, t };
+        if (good >= 2) return Math.round(t - t0);
+      } else if (!prev) prev = { f: s.frame, t };
     }
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => setTimeout(r, 50));
   }
-  const err = new Error(`CAPTURE_NOT_RUNNING: audio did not start within ${maxMs} ms (AudioContext ${ctx?.state})`);
+  const err = new Error(`CAPTURE_NOT_RUNNING: audio did not run in real time within ${maxMs} ms (AudioContext ${ctx?.state})`);
   stop();
   throw err;
 }

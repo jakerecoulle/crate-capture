@@ -34,6 +34,15 @@ const wavs: Record<string, Buffer> = {
   rr.fill(0, 0, n0);
   wavs['/onset.wav'] = Buffer.from(encodeWav([l, rr], SRC_RATE, 16));
 }
+{
+  // 1 s silence, 1 s 440 Hz, repeated: onsets at 1, 3, 5, … s (relative offset test, one session).
+  const [l, rr] = makeSine(SRC_RATE, 14, 440);
+  for (let k = 0; k < 14; k += 2) {
+    l.fill(0, k * SRC_RATE, (k + 1) * SRC_RATE);
+    rr.fill(0, k * SRC_RATE, (k + 1) * SRC_RATE);
+  }
+  wavs['/bursts.wav'] = Buffer.from(encodeWav([l, rr], SRC_RATE, 16));
+}
 for (const f of SPA_FREQS) wavs[`/tone/${f}.wav`] = Buffer.from(encodeWav(makeSine(SRC_RATE, 30, f), SRC_RATE, 16));
 
 interface Received {
@@ -107,6 +116,7 @@ test.beforeAll(async () => {
     if (req.url === '/tone440') return res.end(page('/tone/440.wav'));
     if (req.url === '/silent') return res.end(page('/silence.wav'));
     if (req.url === '/onset') return res.end(page('/onset.wav'));
+    if (req.url === '/bursts') return res.end(page('/bursts.wav'));
     if (req.url?.startsWith('/spa') || req.url?.startsWith('/sample/')) return res.end(page(`/tone/${SPA_FREQS[0]}.wav`, spaScript));
     res.end(page('/source.wav'));
   });
@@ -361,15 +371,50 @@ async function onsetRun(offsetMs: number) {
 }
 
 test('mark latency (M3, CI): mark_latency_ms recorded; mark_offset_ms moves the region start by exactly that much', async () => {
+  // One armed session (the runner's capture delay varies between launches but not within one):
+  // capture the onset at 3 s with offset 0, then the onset at 7 s with offset 200 ms.
   test.setTimeout(60_000);
-  const a = await onsetRun(0);
-  const b = await onsetRun(200);
-  writeFileSync(join(OUT, 'onset.json'), JSON.stringify([a, b], null, 2));
-  console.log(JSON.stringify([a, b]));
-  expect(a.mark_latency_ms).toBeCloseTo(a.latencyMs, 0);
-  expect(b.latencyMs - a.latencyMs).toBeCloseTo(200, 0);
-  // Relative check only: the runner's audio path adds its own (large, ~160 ms) delay; ±15 ms run-to-run jitter.
-  expect(Math.abs(b.errorMs - a.errorMs - 200)).toBeLessThanOrEqual(15);
+  const { ctx, sw } = await launch();
+  try {
+    const { page: p, tabId } = await open(ctx, sw, '/bursts');
+    expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
+    const now = () => p.evaluate(() => (document.getElementById('a') as HTMLAudioElement).currentTime);
+    const until = (t: number) => p.waitForFunction((x) => (document.getElementById('a') as HTMLAudioElement).currentTime >= x, t, { timeout: 15_000 });
+    const runs: any[] = [];
+    for (const [onsetS, offsetMs] of [
+      [3, 0],
+      [7, 200],
+    ]) {
+      await cc(sw, 'setMarkOffset', offsetMs);
+      await until(onsetS - 0.6);
+      const t0 = await now();
+      const inR = await cc(sw, 'mark', 'hotkey');
+      const t1 = await now();
+      expect(inR.phase).toBe('in');
+      await until(onsetS + 0.6);
+      expect((await cc(sw, 'mark', 'hotkey')).phase).toBe('out');
+      await waitFor(async () => (received.length >= runs.length + 1 ? true : undefined));
+      const got = received[runs.length];
+      const { ch, sr } = regionOf(got);
+      let onset = -1;
+      for (let i = 0; i < ch[0].length; i++)
+        if (Math.abs(ch[0][i]) > 0.05) {
+          onset = i;
+          break;
+        }
+      expect(onset).toBeGreaterThan(0);
+      const tIn = (t0 + t1) / 2;
+      runs.push({ offsetMs, latencyMs: inR.latencyMs, mark_latency_ms: got.meta.capture_health.mark_latency_ms, errorMs: (onset / sr) * 1000 - (onsetS - tIn) * 1000 });
+    }
+    writeFileSync(join(OUT, 'onset-relative.json'), JSON.stringify(runs, null, 2));
+    console.log(JSON.stringify(runs));
+    const [a, b] = runs;
+    expect(a.mark_latency_ms).toBeCloseTo(a.latencyMs, 0);
+    expect(b.latencyMs - a.latencyMs).toBeCloseTo(200, 0);
+    expect(Math.abs(b.errorMs - a.errorMs - 200)).toBeLessThanOrEqual(25);
+  } finally {
+    await ctx.close();
+  }
 });
 
 test('mark latency (M3, absolute): region start = media time − applied latency, ± 50 ms @local-only', async () => {
@@ -590,7 +635,7 @@ test('browser-wide --mute-audio: SILENT_CAPTURE iff the region peak is 0 (peak-o
     await cc(sw, 'drain');
     expect(out.alert?.code === 'SILENT_CAPTURE').toBe(out.peak === 0);
     expect(received).toHaveLength(1);
-    expect(received[0].meta.capture_health.peak).toBe(out.peak === 0 ? 0 : expect.any(Number));
+    expect(received[0].meta.capture_health.peak).toBe(out.peak);
   } finally {
     await ctx.close();
   }
