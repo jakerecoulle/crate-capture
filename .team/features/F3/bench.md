@@ -50,3 +50,9 @@ JSON per run: `extension/test-results/f3/`.
 
 ## Not proven
 Branded Chrome 159 (load unpacked, popup Arm, ⌘⇧9 global from another app): manual F3-M01..M11. Popup "Arm" relies on the action click granting tab capture (expected from Chromium source, not tested: Playwright cannot click the toolbar). 48/96 kHz output devices. CI under xvfb (F1 owns `ci.yml`).
+
+## Review round (2026-12-21, after merging main with F0 and F2)
+- `npx vitest run`: 58/58.
+- `CI_AUDIO_EXACT=1 npx playwright test`: 12/12 (53.7 s). `--grep-invert @local-only`: 11/11 (48.2 s).
+- Mark latency: applied 32 ms (`outputLatency`/`baseLatency`). The region starts 61 ms before the media clock at mark in: 32 ms compensation plus 29 ms tab-capture delay. `mark_offset_ms=200` moves it by 203 ms.
+- `navigator.storage.persist()` returns false on the extension page even with `unlimitedStorage`; the quota is 1.3 TB (unlimited, exempt from eviction).
