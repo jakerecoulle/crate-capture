@@ -77,7 +77,11 @@ def main(root: Path, n: int) -> None:
         for mp3 in sorted((root / "audio").glob("*.mp3"))[:n]:
             stem = mp3.name.removesuffix(".mp3")
             audio, frames = _buffer(mp3)
-            meta = meta_for(audio, frames=frames, rate=48000, channels=2, region=(30 * 48000, 90 * 48000))
+            if frames < 60 * 48000:
+                print(json.dumps({"track": stem[:40], "skipped": f"{frames / 48000:.1f} s"}), flush=True)
+                continue
+            end = min(90 * 48000, frames - 48000)  # 60 s region, or less on a short preview
+            meta = meta_for(audio, frames=frames, rate=48000, channels=2, region=(end - 60 * 48000, end))
             meta["capture_id"] = uuid7()
             meta["timeline"] = [
                 {"frame": 0, "kind": "track", "youtube_id": stem.split()[0], "title": "t", "artist": "a"}

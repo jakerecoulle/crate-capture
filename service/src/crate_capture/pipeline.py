@@ -154,6 +154,7 @@ class AnalysisPipeline:
         self.eager_boot = eager_boot
         self.nice = nice
         self.cache_size = cache_size
+        self._pinned_cache: dict[str, str] | None = None
 
         self._ctx: AppContext | None = None
         self._wake = threading.Event()
@@ -250,7 +251,9 @@ class AnalysisPipeline:
             return
         try:
             self._ensure_child(wait=False)
-        except ChildBootError:
+        except Exception as e:  # never let an idle boot kill the worker thread
+            if not isinstance(e, ChildBootError):
+                log.exception("idle model load failed")
             self._idle_boot_at = time.monotonic() + self.idle_boot_retry_s
 
     def _ensure_child(self, *, wait: bool = True) -> ChildProcess:
@@ -306,14 +309,40 @@ class AnalysisPipeline:
             if self._child is child:
                 self._child = None
 
+    def _pinned(self) -> dict[str, str]:
+        if self._pinned_cache is None:
+            from .golden import snapshot
+
+            self._pinned_cache = dict(snapshot.pinned_stamp())
+        return self._pinned_cache
+
+    def _stamp(self, child: ChildProcess | None) -> dict[str, str]:
+        """F17 interface: the golden harness stamp (``golden.snapshot.pinned_stamp()``, six keys incl.
+        ``estimators_code``) with the child's real model stamps on top, so a result from other weights or
+        fakes never matches the pinned stamp (it reads as stale, never as current)."""
+        st = dict(self._pinned())
+        got = (child.info.get("stamp") if child else None) or {}
+        for k in STAMP_KEYS:  # no child stamp (models never loaded): unknown, never the pinned value
+            st[k] = str(got.get(k, "unknown"))
+        return st
+
     def _analyzer_version(self, child: ChildProcess | None) -> dict:
         stamp = dict((child.info.get("stamp") if child else None) or {})
         av = {k: str(stamp.get(k, "unknown")) for k in STAMP_KEYS}
         if "torch" in stamp:
             av["torch"] = str(stamp["torch"])
+        pinned = self._stamp(child)
+        av.update({k: pinned[k] for k in ("beat_this", "skey", "essentia", "estimators_code")})
+        # result.v1 types these two as integers; the string forms of the pinned stamp go in signals.estimators
         av["segmenter"] = SEGMENTER_VERSION
         av["signals_schema"] = 1
         return av
+
+    def _stamped(self, signals: object, child: ChildProcess | None) -> object:
+        """``signals.estimators`` = the full pinned stamp (what ``crate-golden export`` compares)."""
+        if isinstance(signals, dict):
+            signals = signals | {"estimators": self._stamp(child)}
+        return signals
 
     # --- captures ---
 
@@ -435,7 +464,7 @@ class AnalysisPipeline:
                 primary, dataclasses.replace(sc, system_reasons=_dedupe(rest)), ctx.thresholds
             )
         else:
-            result = score(reply["signals"], sc, ctx.thresholds)
+            result = score(self._stamped(reply["signals"], child), sc, ctx.thresholds)
         contracts.validate("result", result)  # G6: never a level-less or malformed row
         return result, notes
 
@@ -680,7 +709,7 @@ class AnalysisPipeline:
             analyzer_version=self._analyzer_version(child),
         )
         try:
-            result = score(reply["signals"], sc, ctx.thresholds)
+            result = score(self._stamped(reply["signals"], child), sc, ctx.thresholds)
             contracts.validate("result", result)
         except (SignalsError, contracts.ContractError, ValueError) as e:
             log.error("analyze result rejected", extra={"error": str(e)})

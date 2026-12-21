@@ -84,17 +84,19 @@ class ChildProcess:
         if self.proc is not None:
             if self.proc.is_alive():
                 self.proc.kill()
-            self.proc.join(timeout=5)
+            try:
+                self.proc.join(timeout=5)
+            except AssertionError:  # stop() raced a boot: the process was created but not started yet
+                pass
         if self.conn is not None:
             try:
                 self.conn.close()
             except OSError:
                 pass
-        self.conn = None
 
     def stop(self, timeout_s: float = 2.0) -> None:
         """Graceful: ask, wait, then kill (recycle and service stop)."""
-        if self.alive and self.conn is not None:
+        if self.alive and self.conn is not None and not self.conn.closed:
             try:
                 self.conn.send_bytes(b'{"type":"stop"}')
                 self.proc.join(timeout=timeout_s)  # type: ignore[union-attr]
@@ -106,7 +108,7 @@ class ChildProcess:
 
     def run(self, job: dict, timeout_s: float) -> dict:
         """Send one job and wait for its reply. Any failure kills the child and raises :class:`ChildError`."""
-        if not self.alive or self.conn is None:
+        if not self.alive or self.conn is None or self.conn.closed:
             raise ChildError("crash", "child is not running")
         job = {"job_id": uuid.uuid4().hex, **job}
         try:
@@ -124,16 +126,20 @@ class ChildProcess:
         return reply
 
     def _wait(self, job_id: str | None, timeout_s: float) -> dict:
+        conn = self.conn  # kill() from another thread (service stop) closes it: every use below may fail
+        if conn is None:
+            raise ChildError("crash", "child connection closed")
         deadline = time.monotonic() + timeout_s
         while True:
             left = deadline - time.monotonic()
             if left <= 0:
                 raise ChildError("timeout", f"no reply within {timeout_s:.1f} s")
-            if self.conn.poll(min(0.2, left)):
-                try:
-                    raw = self.conn.recv_bytes(MAX_MSG)
-                except (EOFError, OSError) as e:
-                    raise ChildError("crash", self._death(f"pipe closed: {type(e).__name__}")) from e
+            try:
+                ready = conn.poll(min(0.2, left))
+                raw = conn.recv_bytes(MAX_MSG) if ready else None
+            except (EOFError, OSError, ValueError) as e:
+                raise ChildError("crash", self._death(f"pipe closed: {type(e).__name__}")) from e
+            if raw is not None:
                 try:
                     msg = json.loads(raw)
                     if not isinstance(msg, dict):
@@ -144,12 +150,21 @@ class ChildProcess:
                     log.warning("stale reply ignored", extra={"want": job_id, "got": msg.get("job_id")})
                     continue  # T35: a reply to another job is never credited
                 return msg
-            if self.proc is not None and not self.proc.is_alive() and not self.conn.poll(0):
+            proc = self.proc
+            if proc is not None and not proc.is_alive():
+                try:
+                    if conn.poll(0):
+                        continue  # a last reply is still in the pipe
+                except (OSError, ValueError):
+                    pass
                 raise ChildError("crash", self._death("child exited"))
 
     def _death(self, what: str) -> str:
         code = None
         if self.proc is not None:
-            self.proc.join(timeout=1)
+            try:
+                self.proc.join(timeout=1)
+            except AssertionError:
+                pass
             code = self.proc.exitcode
         return f"{what} (exit code {code})"

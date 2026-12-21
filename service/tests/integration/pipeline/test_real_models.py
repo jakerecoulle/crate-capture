@@ -89,3 +89,8 @@ def test_t90_t91_t42_capture_180s_real(real, fx):
     assert pipe._child.info["load_count"] == 1
     assert dt < 60
     assert pipe._child.maxrss < 2.5e9
+    # F17: real models stamp the full pinned stamp, so crate-golden export takes this capture as current
+    from crate_capture.golden import snapshot
+
+    assert r["signals"]["estimators"] == snapshot.pinned_stamp()
+    assert r["analyzer_version"]["estimators_code"] == snapshot.pinned_stamp()["estimators_code"]

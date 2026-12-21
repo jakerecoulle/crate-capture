@@ -27,6 +27,7 @@ from hypothesis import strategies as st
 
 from crate_capture import contracts
 from crate_capture.audio.segment import SEGMENTER_VERSION
+from crate_capture.golden import snapshot
 from crate_capture.scoring import COLORS, load_thresholds, score
 from crate_capture.scoring.rules import REASONS
 from crate_capture.worker import child as wchild
@@ -105,7 +106,8 @@ def test_t04_property_markers_on_true_clicks(tmp_path, bpm, start, length, first
     r, _ = _inproc(tmp_path, y, (start, start + length))
     if r["level"] != "green":
         return
-    clicks_in_clip = np.array([t - start for t in times if start <= t <= start + length])
+    # every click audible in the clip, including one cut by the clip start (its onset can be inside)
+    clicks_in_clip = np.array([t - start for t in times if start - 0.002 <= t <= start + length])
     m0 = r["warp"]["markers"][0]["sample_time"]
     assert np.min(np.abs(clicks_in_clip - m0)) < 0.002
 
@@ -467,3 +469,37 @@ def test_x04_pipeline_codes_registered():
         "UNSUPPORTED_AUDIO",
     ):
         assert code in REASONS
+
+
+def _export_stamp(result: dict) -> dict[str, str]:
+    """What F17's ``crate-golden export`` reads: ``analyzer_version`` overlaid by ``signals.estimators``."""
+    av = result.get("analyzer_version") or {}
+    est = (result.get("signals") or {}).get("estimators") or {}
+    return {k: str(v) for k, v in {**av, **est}.items() if k in snapshot.STAMP_KEYS}
+
+
+def test_f17_stamp_is_the_pinned_stamp(home):
+    """F17 interface: a result from the pinned models carries the full ``pinned_stamp()`` (incl.
+    ``estimators_code``), so export does not see every clip as stale."""
+    pinned = snapshot.pinned_stamp()
+    models = {k: pinned[k] for k in ("beat_this", "skey", "essentia")}
+    with app_client(home, pipeline(models_args={"stamp": models})) as c:
+        y, _ = clicks(60)
+        meta, audio = capture(y, (10.0, 40.0), tracks=[(0.0, "abc")])
+        r = run_capture(c, meta, audio)["result"]
+    contracts.validate("result", r)
+    assert r["analyzer_version"]["estimators_code"] == pinned["estimators_code"]
+    assert {k: r["analyzer_version"][k] for k in models} == models
+    assert r["signals"]["estimators"] == pinned
+    assert _export_stamp(r) == pinned
+
+
+def test_f17_stamp_of_other_models_is_stale(client):
+    """Fake (or any non-pinned) models never produce the pinned stamp: export sees them as stale."""
+    y, _ = clicks(60)
+    meta, audio = capture(y, (10.0, 40.0), tracks=[(0.0, "abc")])
+    r = run_capture(client, meta, audio)["result"]
+    st = _export_stamp(r)
+    assert set(st) == set(snapshot.STAMP_KEYS)
+    assert st["estimators_code"] == snapshot.pinned_stamp()["estimators_code"]
+    assert st != snapshot.pinned_stamp() and st["beat_this"] == "fake"

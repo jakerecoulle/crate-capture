@@ -13,6 +13,7 @@ a synthetic click track its beats are the true click times in the coordinates th
 - ``trigger_peak``: crash/sleep only on audio whose peak is above this (a "poison file")
 - ``print_noise``: write to Python stdout and C-level fd 1 during the job (T27)
 - ``boot_error``: raise at load (A4); ``boot_sleep_s``
+- ``stamp``: the estimator stamp the fake reports (default ``fake`` everywhere)
 - ``count_file``: append one line per model call (``beat <seconds>``/``key``/``rhythm``) - the call counter
 """
 
@@ -85,6 +86,7 @@ def clicks(
     boot_error: str | None = None,
     boot_sleep_s: float = 0.0,
     count_file: str | None = None,
+    stamp: dict | None = None,
 ) -> Models:
     global load_count
     if boot_sleep_s:
@@ -152,5 +154,5 @@ def clicks(
         skey=SKey(),
         rhythm=rhythm,
         es_keys=es_keys,
-        stamp={"beat_this": "fake", "skey": "fake", "essentia": "fake"},
+        stamp=stamp or {"beat_this": "fake", "skey": "fake", "essentia": "fake"},
     )
