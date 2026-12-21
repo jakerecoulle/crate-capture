@@ -21,3 +21,4 @@ Last updated: 2026-12-20 (design review; spec `design/implementation.md`). See `
 - Design review 2026-12-20: all requirements are `designed`; R1 and R2 carry blockers B1/B2 until the leader amends the spec. No requirement dropped. Deliverables 1-4 map to F0, F15/F18, F11, F1/F18.
 
 - F11 done-check 2026-12-21: R1 gate machinery tested; R1/R3 stay below "verified" until the user labels exist (see features/F11/quality.md).
+F7 (2026-12-21, done-check PASS, `features/F7/quality.md`): segmentation + clip cut is `tested` (150 F7 tests, 867 service). R1 (F7 silent-error paths R1-1..R1-13 of the F7 test plan), R2 (clip.wav frame-exact, T8/T9) and R3 (segment feeding analysis) rows: F7 contribution tested; no row reaches verified (assurance run, F12 wiring and golden set pending).
