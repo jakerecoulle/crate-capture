@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import statistics
 import threading
 import time
 import uuid
+from unittest import mock
 
 import pytest
 from unit.api.helpers import Device, make_client, post_ok, wait_state
@@ -101,13 +103,37 @@ def _parked_poll(c, role, out, instance=None):
     out.append((time.monotonic() - t0, body, time.monotonic()))
 
 
+@contextlib.contextmanager
+def _park_signal(n: int = 1):
+    """Set a flag when a long-poll takes the hub event (just before it parks), so the test appends
+    only after the poll is really waiting. A fixed sleep raced on slow CI runners: the append landed
+    before the poll started, the poll began at the new head and timed out empty (flake 2026-12-21)."""
+    parked = threading.Event()
+    seen = [0]
+    lock = threading.Lock()
+    real = events.EventHub.current
+
+    def current(self):
+        ev = real(self)
+        with lock:
+            seen[0] += 1
+            if seen[0] >= n:
+                parked.set()
+        return ev
+
+    with mock.patch.object(events.EventHub, "current", current):
+        yield parked
+
+
 def _wake_latencies(c, role) -> list[float]:
     lat = []
     for _ in range(20):
         out: list = []
-        th = threading.Thread(target=_parked_poll, args=(c, role, out))
-        th.start()
-        time.sleep(0.05)
+        with _park_signal() as parked:
+            th = threading.Thread(target=_parked_poll, args=(c, role, out))
+            th.start()
+            assert parked.wait(5), "poll never parked"
+            time.sleep(0.02)
         t_append = time.monotonic()
         seq = _review_changed(c)
         th.join()
@@ -138,8 +164,10 @@ def test_e04_wake_well_before_timeout(c, role):
 def test_e04_ten_parked_waiters_all_wake(c):
     out: list = []
     ths = [threading.Thread(target=_parked_poll, args=(c, "observer", out)) for _ in range(10)]
-    [t.start() for t in ths]
-    time.sleep(0.2)
+    with _park_signal(10) as parked:
+        [t.start() for t in ths]
+        assert parked.wait(10), "not all polls parked"
+        time.sleep(0.02)
     t_append = time.monotonic()
     seq = _review_changed(c)
     [t.join() for t in ths]
