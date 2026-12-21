@@ -68,3 +68,4 @@ R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
 - 2026-12-21: F6b merges ahead of F14. Its remaining Major (the device ignores `redelivery`, so a crash in the ack window can still double-insert) was already possible before F6b, and #104 (F14) closes it. F14 is the next device merge.
 - 2026-12-21: Agents must never play audible sound on the user's Mac. Local browser and audio tests use `--mute-audio` (or run only in CI), and real-notifier tests stay opt-in. (The user heard test tones.)
 - 2026-12-21: The user chose B for key 🟢: keep margin_min 0.5 and wait for ~100 labelled songs before retuning. Key 🟢 stays marked *calibrating*. Measured wrong-green on 99 preview clips: 3/34 (~9%, 95% CI ~3–23%).
+- 2026-12-21: F17's quality BLOCK was the user doc only. The leader read the rewritten docs/labeling.md (3c123df): one screen, 3 steps, a button table, no codes. Accepted as PASS. Merge waits on assurance plus green CI.
