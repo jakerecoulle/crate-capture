@@ -289,6 +289,7 @@ export function createBrain({
         }
         await handleInsert(ev);
         if (pendingAck && !(await deliverAck())) return;   // A9: stop until the ack lands
+        if (mode === "observer") return;                    // lease lost on that ack: run nothing more
         continue;
       }
       // A14: ack.v1 has no "ignored" status, so unknown types are not acked; F6 moves the cursor past them.
