@@ -84,3 +84,16 @@ Cheap to add here as well.
 - `events.release(conn, instance, now)`: `now` is unused.
 - `cli.py`: subclassing `uvicorn.Server.handle_exit` relies on a semi-private hook. Pin or comment the uvicorn
   version it was checked against.
+
+## Author response (rev 2)
+- **B1 fixed.** Leader ruling: TTL 30 s + server-side in-flight binding (option 3). Delivered inserts stay bound to their
+  instance until ack or `inflight_timeout_s` 60 s; lease expiry never re-delivers. Bound instance may ack after losing the
+  lease. After the timeout (or release) the insert carries `redelivery: true` for the F8 orphan check. Your probe is now
+  `test_b1_holder_slow_op_list_lease_expires_no_double_insert` (B takes the lease, gets no events, A's ack 200). Also
+  `test_b1_inflight_timeout_redelivers_with_flag`, `test_b1_bound_insert_blocks_later_inserts_order_kept`, `test_b1_ack_renews_lease`.
+- **B2 fixed.** Race test counts every executed insert, processes whole batches like F8, and has a `slow-op-list` variant
+  (op 0.6 s > TTL 0.5 s). Verified it fails (21 executed) with the binding disabled.
+- **S1 fixed.** bench.md now states F8-as-shipped vs F8-with-rev-2-defaults numbers.
+- **S2 fixed.** Release requires `application/json` (400 otherwise); test added.
+- **Nits fixed.** `release()` lost `now`; cli comment names uvicorn 0.58.
+- Known cost: one insert in flight with a crashed instance holds back later inserts up to 60 s (order kept on purpose).

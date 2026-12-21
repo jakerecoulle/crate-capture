@@ -26,7 +26,7 @@ def _serve(args: argparse.Namespace) -> int:
     class _Server(uvicorn.Server):
         def handle_exit(self, sig, frame):  # noqa: ANN001, ANN202
             # F6b: parked long-polls answer an empty batch now instead of being cancelled (500) after the
-            # graceful-shutdown timeout.
+            # graceful-shutdown timeout. handle_exit is uvicorn.Server API, checked against uvicorn 0.58.
             ctx.begin_shutdown()
             super().handle_exit(sig, frame)
 

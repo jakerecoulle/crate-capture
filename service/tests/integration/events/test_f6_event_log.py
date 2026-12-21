@@ -310,13 +310,13 @@ def test_e16_lease_expiry(c, clock):
     a.poll()
     clock.advance(1)
     assert b.poll()["lease"] == "observer"
-    clock.advance(18.5)  # holder silent 19.5 s: keeps it (F6b TTL 20 s)
+    clock.advance(28.5)  # holder silent 29.5 s: keeps it (F6b TTL 30 s)
     assert b.poll()["lease"] == "observer"
-    clock.advance(1)  # holder silent 20.5 s: lost
+    clock.advance(1)  # holder silent 30.5 s: lost
     assert b.poll()["lease"] == "inserter"
     assert a.poll()["lease"] == "observer"
     assert c.get("/v1/status").json()["inserter"]["instance"] == b.instance
-    clock.advance(21)
+    clock.advance(31)
     assert c.get("/v1/status").json()["inserter"] is None
 
 

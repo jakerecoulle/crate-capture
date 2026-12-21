@@ -12,6 +12,12 @@ Lease (sticky): the first instance polling as ``role=inserter`` holds it until i
 (``POST /v1/lease/release``) or does not renew it for ``lease_timeout_s`` (TTL, 20 s); any other inserter
 poll meanwhile gets ``observer`` (409 on ack). Latest-wins made two Live instances insert one capture twice
 (F8 bench 8b). A parked long-poll renews every ``lease_renew_s`` (F6b), so TTL < poll timeout is safe.
+
+In-flight binding (F6b review B1): a delivered insert is bound to the instance it went to (``delivered_to``)
+until acked or ``inflight_timeout_s`` after delivery. The holder only gets inserts before the first one bound
+to another instance (order kept). After the timeout, or after that instance released the lease, the insert
+goes to the new holder with ``redelivery: true`` so the device checks for an existing track first. The bound
+instance may still ack it even if it lost the lease meanwhile.
 """
 
 from __future__ import annotations
@@ -178,12 +184,19 @@ def touch(
     return "observer"
 
 
-def release(conn: sqlite3.Connection, instance: str, now: float) -> bool:
-    """F6b: the holder gives the lease up (clean shutdown). A non-holder's release is a no-op."""
+def release(conn: sqlite3.Connection, instance: str) -> bool:
+    """F6b: the holder gives the lease up (clean shutdown). A non-holder's release is a no-op.
+
+    Its unacked inserts are unbound at once (a clean shutdown is not coming back for them); the next holder
+    gets them with ``redelivery: true``: the old instance may have inserted without acking."""
     c = _cursor_row(conn)
     if c["lease_instance"] != instance:
         return False
     conn.execute("UPDATE cursors SET lease_instance=NULL, lease_seen_at=NULL WHERE role='inserter'")
+    conn.execute(
+        "UPDATE events SET delivered_at=NULL WHERE type=? AND acked_at IS NULL AND delivered_to=?",
+        (INSERT, instance),
+    )
     log.info("lease released", extra={"instance": instance})
     return True
 
@@ -214,6 +227,7 @@ def _event_json(row: sqlite3.Row, cfg: Config, now: float) -> dict[str, Any]:
         offline = bool(row["created_offline"])
         ev["created_offline"] = offline
         ev["stale"] = (not row["fresh"]) and (offline or now - row["created_at"] > cfg.stale_after_s)
+        ev["redelivery"] = bool(row["redelivery"])
     return ev
 
 
@@ -243,13 +257,15 @@ class Batch:
 def fetch(conn: sqlite3.Connection, cfg: Config, lease: str, after: int, now: float) -> Batch:
     """Events for one poll. ``after`` for an observer is resolved by :func:`observer_start`."""
     if lease == "inserter":
-        c = _cursor_row(conn)["seq"]
+        cur = _cursor_row(conn)
+        c, me = cur["seq"], cur["lease_instance"]
         rows = conn.execute(
             "SELECT * FROM events WHERE seq > ?"
             " AND ((type=? AND acked_at IS NULL) OR (type!=? AND seq > ?))"
             " ORDER BY seq LIMIT ?",
             (c, INSERT, INSERT, after, cfg.poll_batch),
         ).fetchall()
+        rows = _bind(conn, cfg, rows, me, now)
         if rows:
             top = rows[-1]["seq"]
             conn.execute(
@@ -264,6 +280,37 @@ def fetch(conn: sqlite3.Connection, cfg: Config, lease: str, after: int, now: fl
     ).fetchall()
     top = rows[-1]["seq"] if rows else after
     return Batch([_event_json(r, cfg, now) for r in rows], lease, top)
+
+
+def _bind(
+    conn: sqlite3.Connection, cfg: Config, rows: list[sqlite3.Row], me: str, now: float
+) -> list[sqlite3.Row]:
+    """Keep the rows up to the first insert still in flight with another instance; bind the inserts to ``me``.
+
+    Re-reads the bound rows so ``redelivery`` is current in the returned JSON."""
+    out: list[sqlite3.Row] = []
+    for r in rows:
+        if r["type"] == INSERT:
+            to, at = r["delivered_to"], r["delivered_at"]
+            if to is not None and to != me and at is not None and now - at < cfg.inflight_timeout_s:
+                break  # in flight with another instance: nothing after it either (order)
+            if to is None:
+                conn.execute(
+                    "UPDATE events SET delivered_to=?, delivered_at=? WHERE seq=?", (me, now, r["seq"])
+                )
+            elif to != me:
+                log.warning(
+                    "insert redelivered to a new instance",
+                    extra={"capture_id": r["capture_id"], "seq": r["seq"], "from": to, "to": me},
+                )
+                conn.execute(
+                    "UPDATE events SET delivered_to=?, delivered_at=?, redelivery=1 WHERE seq=?",
+                    (me, now, r["seq"]),
+                )
+            if to != me:
+                r = conn.execute("SELECT * FROM events WHERE seq=?", (r["seq"],)).fetchone()
+        out.append(r)
+    return out
 
 
 def observer_start(conn: sqlite3.Connection, after: int) -> int:
@@ -301,9 +348,11 @@ def ack(conn: sqlite3.Connection, cfg: Config, seq: int, body: dict, now: float)
             409, "ACK_CONFLICT", f"seq {seq} was already acked {row['ack_status']!r}; the first ack wins"
         )
     c = _cursor_row(conn)
-    if c["lease_instance"] != instance:
+    # F6b review B1: the instance the insert is bound to may ack it even if it lost the lease meanwhile.
+    if c["lease_instance"] != instance and row["delivered_to"] != instance:
         raise EventError(409, "NOT_LEASE_HOLDER", f"instance {instance} does not hold the inserter lease")
-    conn.execute("UPDATE cursors SET lease_seen_at=?, last_poll_at=? WHERE role='inserter'", (now, now))
+    if c["lease_instance"] == instance:  # any request from the holder renews the lease
+        conn.execute("UPDATE cursors SET lease_seen_at=?, last_poll_at=? WHERE role='inserter'", (now, now))
     conn.execute(
         "UPDATE events SET acked_at=?, ack_status=?, ack_instance=?, ack_body=? WHERE seq=?",
         (now, status, instance, json.dumps(body, ensure_ascii=False), seq),

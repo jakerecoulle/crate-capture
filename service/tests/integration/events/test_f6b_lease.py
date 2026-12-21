@@ -5,6 +5,7 @@ F8 assurance major: after a Node restart inserts paused ~100 s (old instance hel
 
 from __future__ import annotations
 
+import json
 import os
 import signal
 import subprocess
@@ -72,11 +73,11 @@ def test_release_bad_body_400(c, body):
     contracts.validate("error", r.json())
 
 
-def test_ttl_is_20s_and_status_reports_it(c, clock):
+def test_ttl_is_30s_and_status_reports_it(c, clock):
     a, b = Device(c), Device(c)
     a.poll()
-    assert _holder(c)["ttl_s"] == 20.0
-    clock.advance(19.9)
+    assert _holder(c)["ttl_s"] == 30.0
+    clock.advance(29.9)
     assert b.poll()["lease"] == "observer"
     clock.advance(0.2)
     assert b.poll()["lease"] == "inserter"
@@ -88,10 +89,84 @@ def test_unacked_insert_moves_to_new_holder_after_release(c):
     a, b = Device(c), Device(c)
     ev = a.poll()["events"][0]
     _release(c, a.instance)  # shutdown before the ack
+    assert ev["redelivery"] is False
     got = b.poll()
     assert got["lease"] == "inserter" and [e["seq"] for e in got["events"]] == [ev["seq"]]
+    assert got["events"][0]["redelivery"] is True  # A may have inserted it: B checks for the track first
+    contracts.validate("event", got["events"][0])
     assert b.ack(ev["seq"]).status_code == 200
     assert a.ack(ev["seq"], "failed").json()["error"]["code"] == "ACK_CONFLICT"  # first ack won
+
+
+# --- in-flight binding (review B1): lease expiry alone never re-delivers -----------------------------------
+
+
+def _one_insert(c):
+    cid = post_ok(c)[0]
+    wait_state(c, cid, "delivering")
+    return cid
+
+
+def test_b1_holder_slow_op_list_lease_expires_no_double_insert(c, clock):
+    """Reviewer's probe: A gets seq N, runs a long op list (no poll), the lease expires, B polls as inserter.
+    B may take the lease but must not get seq N; A's late ack is accepted."""
+    _one_insert(c)
+    a, b = Device(c), Device(c)
+    seq = a.poll()["events"][0]["seq"]
+    clock.advance(31)  # past TTL 30, inside in-flight 60
+    got = b.poll()
+    assert got["lease"] == "inserter" and got["events"] == []
+    r = a.ack(seq)  # A finishes its op list: the bound instance may still ack
+    assert r.status_code == 200, r.text
+    assert b.poll()["events"] == []
+    assert c.get("/v1/status").json()["counts"] == {"inserted": 1}
+
+
+def test_b1_inflight_timeout_redelivers_with_flag(c, clock):
+    _one_insert(c)
+    a, b = Device(c), Device(c)
+    seq = a.poll()["events"][0]["seq"]
+    clock.advance(59)
+    assert b.poll()["events"] == []
+    clock.advance(1.5)  # in-flight 60 s passed: A crashed
+    got = b.poll()
+    assert [(e["seq"], e["redelivery"]) for e in got["events"]] == [(seq, True)]
+    assert b.poll()["events"][0]["redelivery"] is True  # sticky on later polls
+    assert a.ack(seq).json()["error"]["code"] == "NOT_LEASE_HOLDER"  # rebound to B
+    assert b.ack(seq, "duplicate").status_code == 200  # B's orphan check found A's track
+
+
+def test_b1_bound_insert_blocks_later_inserts_order_kept(c, clock):
+    _one_insert(c)
+    a, b = Device(c), Device(c)
+    s1 = a.poll()["events"][0]["seq"]
+    _one_insert(c)
+    clock.advance(31)
+    assert b.poll()["events"] == []  # seq 2 waits behind seq 1 (in flight with A)
+    clock.advance(30)
+    assert [e["seq"] for e in b.poll()["events"]] == [s1, s1 + 1]
+
+
+def test_b1_ack_renews_lease(c, clock):
+    _one_insert(c)
+    a, b = Device(c), Device(c)
+    seq = a.poll()["events"][0]["seq"]
+    clock.advance(25)
+    assert a.ack(seq).status_code == 200
+    clock.advance(25)  # 50 s since A's poll, 25 s since its ack
+    assert b.poll()["lease"] == "observer"
+
+
+def test_release_needs_json_content_type(c):
+    a = Device(c)
+    a.poll()
+    body = json.dumps({"instance": a.instance})
+    for ct in ("text/plain", "application/x-www-form-urlencoded", None):
+        r = c.post("/v1/lease/release", content=body, headers={"content-type": ct} if ct else {})
+        assert r.status_code == 400 and r.json()["error"]["code"] == "BAD_REQUEST", (ct, r.text)
+    assert _holder(c)["instance"] == a.instance
+    r = c.post("/v1/lease/release", content=body, headers={"content-type": "application/json; charset=utf-8"})
+    assert r.json()["released"] is True
 
 
 def test_config_rejects_renew_too_close_to_ttl(tmp_path):
@@ -104,7 +179,10 @@ def test_config_rejects_renew_too_close_to_ttl(tmp_path):
     cfg = load_config({"HOME": str(tmp_path), "CRATE_CAPTURE_HOME": str(state)})
     assert (cfg.lease_timeout_s, cfg.lease_renew_s) == (10.0, 5.0)
     d = load_config({"HOME": str(tmp_path)})
-    assert (d.lease_timeout_s, d.lease_renew_s, d.poll_default_timeout_s) == (20.0, 5.0, 25.0)
+    assert (d.lease_timeout_s, d.lease_renew_s, d.inflight_timeout_s) == (30.0, 5.0, 60.0)
+    (state / "config.toml").write_text("lease_timeout_s = 30\ninflight_timeout_s = 20\n")
+    with pytest.raises(ConfigError, match="inflight_timeout_s"):
+        load_config({"HOME": str(tmp_path), "CRATE_CAPTURE_HOME": str(state)})
 
 
 # --- real time: parked polls ------------------------------------------------------------------------------
@@ -193,14 +271,22 @@ def test_parked_contender_takes_expired_lease_mid_poll(home):
         assert 1.0 <= took < 1.0 + 0.25 + 0.5, took
 
 
-def test_two_devices_race_with_release_and_restart_exactly_20_inserts(home):
-    """2 devices, 20 captures, short TTL; the holder 'restarts' (release + new instance id) mid-stream."""
-    with _fast(home) as c:
+@pytest.mark.parametrize(
+    "op_s,restart",
+    [(0.0, True), (0.6, False)],  # 0.6 s per op list > 0.5 s TTL: the review B1 window, wide open
+    ids=["release-restart", "slow-op-list"],
+)
+def test_two_devices_race_exactly_20_inserts(home, op_s, restart):
+    """2 devices, 20 captures, short TTL. Counts every insert a device *executes* (received under the
+    inserter lease), not just accepted acks: a double insert shows up as a repeat here (review B2)."""
+    cfg = config_for(home, lease_timeout_s=0.5, lease_renew_s=0.125, inflight_timeout_s=10.0, poll_batch=3)
+    with make_client(home, cfg=cfg) as c:
         ids = [post_ok(c, seed=i)[0] for i in range(20)]
         for cid in ids:
             wait_state(c, cid, "delivering")
         devs = [Device(c), Device(c)]
-        inserted: list[str] = []
+        executed: list[str] = []
+        redelivered: list[int] = []
         lock = threading.Lock()
         stop = threading.Event()
 
@@ -209,30 +295,35 @@ def test_two_devices_race_with_release_and_restart_exactly_20_inserts(home):
             while not stop.is_set():
                 d = devs[k]
                 b = d.poll(timeout=0.2)
-                for e in b["events"]:
+                for e in b["events"]:  # like F8: the whole batch, one op list at a time
                     if e["type"] != "capture.insert":
                         continue
                     assert b["lease"] == "inserter", "an observer received an insert"
-                    if d.ack(e["seq"]).status_code == 200:
-                        with lock:
-                            inserted.append(e["capture_id"])
+                    with lock:
+                        executed.append(e["capture_id"])  # the track goes into Live here
+                        if e["redelivery"]:
+                            redelivered.append(e["seq"])
+                    time.sleep(op_s)  # op list: no poll meanwhile, the lease may expire
+                    r = d.ack(e["seq"])
+                    assert r.status_code == 200, r.text  # bound instance may ack after losing the lease
                     n += 1
-                    if n % 4 == 0:  # Node restart: release, come back as a new instance
-                        _release(c, d.instance)
-                        devs[k] = Device(c)
-                    break
+                if restart and n >= 4:  # Node restart after a batch: release, come back as a new instance
+                    n = 0
+                    _release(c, d.instance)
+                    devs[k] = Device(c)
 
         ths = [threading.Thread(target=run, args=(k,)) for k in (0, 1)]
         for t in ths:
             t.start()
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline and len(inserted) < 20:
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and len(executed) < 20:
             time.sleep(0.05)
-        time.sleep(0.5)
+        time.sleep(1.5)
         stop.set()
         for t in ths:
             t.join()
-        assert sorted(inserted) == sorted(ids), (len(inserted), len(set(inserted)))
+        assert sorted(executed) == sorted(ids), (len(executed), len(set(executed)))
+        assert redelivered == []
         assert c.get("/v1/status").json()["counts"] == {"inserted": 20}
 
 

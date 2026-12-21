@@ -82,6 +82,9 @@ async def get_events(
 async def post_release(request: Request) -> dict:
     """F6b: the lease holder gives the lease up on clean shutdown; the next inserter poll takes it."""
     ctx = _ctx(request)
+    # wave-3 A2 house rule: state-changing POSTs need a JSON content type (no cross-site simple request)
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        raise ApiError(400, "BAD_REQUEST", "content-type must be application/json")
     raw = await request.body()
     if len(raw) > ctx.cfg.max_readback_bytes:
         raise ApiError(413, "TOO_LARGE", f"body over {ctx.cfg.max_readback_bytes} bytes")
@@ -95,7 +98,7 @@ async def post_release(request: Request) -> dict:
 
     def run() -> bool:
         with ctx.store.tx() as conn:
-            return events.release(conn, instance, ctx.now())
+            return events.release(conn, instance)
 
     released = await asyncio.to_thread(run)
     if released:

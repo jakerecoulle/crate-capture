@@ -57,3 +57,25 @@ SIGTERM/SIGINT already call `brain.stop()`. On `uncaughtException`, best effort:
 
 ## Bench
 `bench.md`: time from Node restart (release) to first insert of the new instance; time from SIGKILL (no release) to takeover.
+
+## Rev 2 (review B1/B2, leader ruling)
+- TTL **30 s** (`lease_timeout_s`), renew 5 s. Renewed by any holder request: poll (incl. parked ticks), ack. Release frees it.
+- **In-flight binding**: a delivered insert is bound to that instance (`events.delivered_to/at`, migration 003) until acked or
+  `inflight_timeout_s` (60 s, >= TTL enforced). Lease expiry alone never re-delivers it. The holder gets inserts only up to the
+  first one bound to another instance (order kept). The bound instance may ack even after losing the lease.
+- After the in-flight timeout, or after its instance released the lease, the insert goes out with **`redelivery: true`**
+  (event.v1, optional boolean; sticky). Release unbinds at once: a clean restart is still ~0.1 s.
+- `POST /v1/lease/release` requires `content-type: application/json` (wave-3 A2 house rule).
+
+### F8 changes (rev 2, supersedes the DEFAULTS line above)
+```js
+// DEFAULTS
+holderSilenceS: 30,      // = /status inserter.ttl_s; better: read ttl_s from /status
+observerCheckMs: 5000,
+// handleInsert(ev): before planning
+if (ev.redelivery) {
+  // F8 orphan check: a track for ev.capture_id already in the set (e.g. by clip name / result_ref)?
+  // yes -> ack {status: "duplicate"}; no -> insert as usual.
+}
+```
+Shutdown: unchanged (abort poll, then `releaseLease(instance)`).
