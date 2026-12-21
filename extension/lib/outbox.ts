@@ -47,7 +47,7 @@ function req<T>(r: IDBRequest<T>): Promise<T> {
 function done(tx: IDBTransaction): Promise<void> {
   return new Promise((res, rej) => {
     tx.oncomplete = () => res();
-    tx.onerror = () => rej(tx.error);
+    tx.onerror = () => rej(tx.error ?? new DOMException('transaction failed', 'AbortError'));
     tx.onabort = () => rej(tx.error ?? new Error('transaction aborted'));
   });
 }
@@ -76,13 +76,21 @@ export function _resetOutboxConnection() {
   dbp = undefined;
 }
 
-/** Write record + audio in one transaction; resolves only after the transaction commits. */
+/** Write record + audio in one transaction; resolves only after it commits, rejects (nothing written) otherwise. */
 export async function putCapture(rec: OutboxRecord, wav: ArrayBuffer): Promise<void> {
   const db = await openOutbox();
   const tx = db.transaction([RECORDS, AUDIO], 'readwrite');
-  tx.objectStore(RECORDS).put(rec);
-  tx.objectStore(AUDIO).put(wav, rec.capture_id);
-  await done(tx);
+  const committed = done(tx);
+  try {
+    tx.objectStore(RECORDS).put(rec);
+    tx.objectStore(AUDIO).put(wav, rec.capture_id);
+  } catch (e) {
+    // A synchronous throw (e.g. DataCloneError) must not let the record commit without its audio.
+    committed.catch(() => undefined);
+    tx.abort();
+    throw e;
+  }
+  await committed;
 }
 
 export async function getRecord(id: string): Promise<OutboxRecord | undefined> {

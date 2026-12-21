@@ -190,8 +190,8 @@ test('region length, outbox written before upload, whole buffer + meta uploaded 
     expect(arm.ok, JSON.stringify(arm)).toBe(true);
     await p.waitForTimeout(1000);
     const audible = await sw.evaluate(async (id) => (await chrome.tabs.get(id)).audible, tabId);
-    // M2: persistence requested at arm and recorded; durable = persisted OR unlimitedStorage.
-    const persisted = await sw.evaluate(async () => chrome.storage.local.get(['storagePersisted', 'storageUnlimited', 'storageDurable']));
+    // M2: durability measured at arm (persisted() + estimate()) and recorded; the branches are unit-tested.
+    const persisted: any = (await sw.evaluate(async () => chrome.storage.local.get('durability'))).durability;
 
     serviceUp = false; // the service is down at mark out: the record must still be durable
     const srcTimeAtIn = await p.evaluate(() => (document.getElementById('a') as HTMLAudioElement).currentTime);
@@ -277,9 +277,9 @@ test('region length, outbox written before upload, whole buffer + meta uploaded 
     console.log(JSON.stringify({ wavMs, swSpanMs: out.swSpanMs, latencyMs: out.latencyMs, persisted, timing: out.timing, L: L.correlation, R: R.correlation }));
 
     expect(audible).toBe(true);
-    expect(persisted.storageUnlimited).toBe(true);
-    expect(persisted.storageDurable).toBe(true);
-    expect(typeof persisted.storagePersisted).toBe('boolean');
+    expect(typeof persisted.persisted).toBe('boolean');
+    expect(persisted.quota).toBeGreaterThan(0);
+    expect(persisted.durable).toBe(persisted.persisted === true || persisted.headroom >= 2 * 1024 ** 3);
     if (MARK_SECONDS < 180) {
       expect(Math.abs(wavMs - out.swSpanMs)).toBeLessThanOrEqual(50);
     } else {

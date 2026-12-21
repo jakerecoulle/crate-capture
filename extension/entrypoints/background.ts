@@ -119,13 +119,10 @@ export default defineBackground(() => {
       const lastTrack = (await chrome.storage.session.get(`track:${tabId}`))[`track:${tabId}`] as TimelineMessage | undefined;
       const info = await toOffscreen({ type: 'start', streamId, tabId, muted: !!tab.mutedInfo?.muted, lastTrack });
       if (!info.ok) throw new Error(info.error);
-      // M2: the outbox must not be evicted. navigator.storage.persist() is usually denied for an extension
-      // page (no site engagement), but an origin holding unlimitedStorage is exempt from eviction in Chrome.
-      // Durable = persisted OR unlimitedStorage granted; the popup warns when it is not durable.
-      const unlimited = await chrome.permissions.contains({ permissions: ['unlimitedStorage'] });
-      const storageDurable = info.persisted === true || unlimited;
-      await chrome.storage.local.set({ storagePersisted: info.persisted ?? null, storageUnlimited: unlimited, storageDurable });
-      if (!storageDurable) await log('warn', 'outbox storage is not durable', { persisted: info.persisted, unlimited });
+      // M2: durability as the browser reports it (lib/storage checkDurability: persisted() + estimate()),
+      // measured by the offscreen doc at arm. unlimitedStorage in the manifest is defence in depth only.
+      await chrome.storage.local.set({ durability: info.durability ?? null });
+      if (info.durability && !info.durability.durable) await log('warn', 'outbox storage is not durable', info.durability);
       await chrome.storage.local.remove('lastAlert');
       await setBadge('ON', '#555555');
       await log('info', `armed via ${via}`, { tabId, ms: Date.now() - t0, sampleRate: info.sampleRate, muted: !!tab.mutedInfo?.muted });
@@ -161,7 +158,7 @@ export default defineBackground(() => {
     if (r?.phase === 'failed') {
       await raiseAlert(
         r.code ?? 'CAPTURE_SAVE_FAILED',
-        `Capture NOT saved (${r.error}). Your in mark is kept: press ⌥⇧S again to retry while the audio is still in the last 3 minutes.`,
+        r.message ?? `Capture NOT saved (${r.error}).`,
       );
       return r;
     }
@@ -378,8 +375,7 @@ export default defineBackground(() => {
             status: await status(),
             lastCapture: (await chrome.storage.local.get('lastCapture')).lastCapture,
             lastAlert: (await chrome.storage.local.get('lastAlert')).lastAlert,
-            storagePersisted: (await chrome.storage.local.get('storagePersisted')).storagePersisted,
-            storageDurable: (await chrome.storage.local.get('storageDurable')).storageDurable,
+            durability: (await chrome.storage.local.get('durability')).durability,
             outbox: await outboxSummary(),
           };
         default:

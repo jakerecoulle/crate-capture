@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DB_NAME,
   DONE_KEEP_MS,
@@ -31,6 +31,7 @@ const rec = (id: string, created_at: number, state: OutboxRecord['state'] = 'pen
 const wav = (n: number) => new Uint8Array([1, 2, 3, n]).buffer;
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   _resetOutboxConnection();
   await new Promise<void>((res) => {
     const r = indexedDB.deleteDatabase(DB_NAME);
@@ -85,6 +86,43 @@ describe('outbox', () => {
     await putCapture({ ...rec('u', 0, 'uploading'), updated_at: 0 }, wav(1));
     expect(await sweep(UPLOADING_STALE_MS)).toEqual({ reset: 0, deleted: 0 });
     expect((await getRecord('u'))?.state).toBe('uploading');
+  });
+});
+
+describe('putCapture failure is atomic (M1: a retry never finds a half record)', () => {
+  const realPut = IDBObjectStore.prototype.put;
+
+  it('quota abort while writing the audio → rejects, no record, no audio', async () => {
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args: any[]) {
+      const r = (realPut as any).apply(this, args);
+      if (this.name === 'audio') this.transaction.abort(); // how Chrome surfaces QuotaExceededError: the tx aborts
+      return r;
+    });
+    await expect(putCapture(rec('q', 1), wav(1))).rejects.toBeTruthy();
+    vi.restoreAllMocks();
+    expect(await getRecord('q')).toBeUndefined();
+    expect(await getAudio('q')).toBeUndefined();
+    expect(await listRecords()).toEqual([]);
+  });
+
+  it('a synchronous throw from put (QuotaExceededError) → rejects with it, nothing written', async () => {
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args: any[]) {
+      if (this.name === 'audio') throw new DOMException('quota', 'QuotaExceededError');
+      return (realPut as any).apply(this, args);
+    });
+    await expect(putCapture(rec('s', 1), wav(1))).rejects.toMatchObject({ name: 'QuotaExceededError' });
+    vi.restoreAllMocks();
+    expect(await getRecord('s')).toBeUndefined();
+  });
+
+  it('after a failure the same capture can be written (retry)', async () => {
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
+      throw new DOMException('quota', 'QuotaExceededError');
+    });
+    await expect(putCapture(rec('r', 1), wav(1))).rejects.toBeTruthy();
+    vi.restoreAllMocks();
+    await putCapture(rec('r', 1), wav(1));
+    expect((await listRecords()).map((x) => x.capture_id)).toEqual(['r']);
   });
 });
 

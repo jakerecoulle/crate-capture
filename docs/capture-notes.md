@@ -40,14 +40,18 @@ Measured (Chromium 161, built-in output): applied latency 32 ms; the region then
 | Code | When | What the user sees |
 |---|---|---|
 | `STORAGE_QUOTA` / `CAPTURE_SAVE_FAILED` | the IndexedDB write fails at mark out | red `ERR` badge, notification, red popup line; the in mark is kept, so ⌥⇧S again retries while the audio is still in the ring |
-| `CAPTURE_STREAM_ENDED` | the capture track ends or the ring stops advancing for 3 s | red `ERR` badge, notification; the tab is disarmed |
+| `CAPTURE_STREAM_ENDED` | the capture track ends, or the ring frame stops advancing (or stops answering: each query times out after 1 s) for 3 s | red `ERR` badge, notification; the tab is disarmed |
 | `CAPTURE_FAILED` | any other error in a hotkey command | red `ERR` badge, notification |
 
 A second press less than 100 ms after the in mark is ignored (double press). Marks run strictly one at a time.
 
 ## Storage (M2)
 
-The manifest requests `unlimitedStorage`, and arming calls `navigator.storage.persist()`. In Chromium 161 `persist()` returns **false** for the extension page even with `unlimitedStorage` (no site engagement). An origin with `unlimitedStorage` is exempt from eviction anyway (quota 1.3 TB here). The extension records `storagePersisted`, `storageUnlimited` and `storageDurable` (= either one) in `chrome.storage.local`. The popup shows a red warning only when the storage is not durable.
+`lib/storage.ts` `checkDurability()` decides from what the browser reports:
+- **durable** if `navigator.storage.persisted()` is true (persistence is requested at arm and in the popup), or if `estimate()` shows at least 2 GB of free quota;
+- **not durable** (red popup warning) if headroom is below 2 GB, or if the APIs are missing or fail.
+
+In Chromium 161, `persist()` returns false for the extension page, and the quota is 1.3 TB, so the reason is `headroom`. The manifest's `unlimitedStorage` is defence in depth only: a manifest permission is always granted, so it is not used as the check. The arm-time result is stored as `durability` in `chrome.storage.local`.
 
 ## SILENT_CAPTURE (R1)
 

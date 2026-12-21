@@ -1,5 +1,6 @@
 // Minimal popup (F3): Arm, Save last 30 s, Download WAV, last-capture status. F9 extends it.
 import type { LastCapture } from '../background';
+import { checkDurability, durabilityWarning } from '../../lib/storage';
 
 const $ = (id: string) => document.getElementById(id)!;
 
@@ -30,12 +31,9 @@ async function refresh() {
   if (!r?.ok) return;
   const st = r.status;
   $('alert').innerHTML = r.lastAlert ? `<div class="bad">${r.lastAlert.code}: ${escape(r.lastAlert.message)}</div>` : '';
-  $('persist').innerHTML =
-    r.storageDurable === false
-      ? '<div class="bad">Storage is not persistent: Chrome may delete unsent captures under disk pressure.</div>'
-      : r.storagePersisted === false
-        ? '<div class="muted">persist() denied; unlimitedStorage keeps the outbox safe.</div>'
-        : '';
+  // M2: checked live here (the popup is a window, so persist() can be requested too).
+  const warn = durabilityWarning(await checkDurability(navigator.storage, true));
+  $('persist').innerHTML = warn ? `<div class="bad">${escape(warn)}</div>` : '';
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   $('armed').innerHTML = st.armed
     ? `Armed${st.tabId === tab?.id ? ' (this tab)' : ' (another tab)'}${st.inMark ? ', <b>in mark set</b>' : ''}${st.tabMuted ? ' (tab muted: still recorded)' : ''}`

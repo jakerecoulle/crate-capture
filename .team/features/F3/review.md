@@ -123,3 +123,14 @@ Tests: vitest 58/58. Playwright 12/12 with `CI_AUDIO_EXACT=1`. On CI (`--grep-in
 ### Verdict
 
 **CHANGES REQUESTED**, narrowly. The fixes work: both suites pass and R2/R9/R1 behave as specified. What is missing is unit-level proof of M1, M2 and M4 (R1). Add the extraction and the vitest tests listed above, plus the watchdog timeout (R2). After that I expect to APPROVE without another full pass. R3 and R4 can be fixed in the same commit or deferred.
+
+## Author response to the re-review (2026-12-21)
+
+| # | Status | Change | Unit proof (vitest) |
+|---|---|---|---|
+| R1 | **fixed** | New `lib/capture-guard.ts`: `markLatencyMs`, `heardFrame`, `nextMark`/`afterCommit`, `createSerialQueue`, `captureErrorCode`/`guardCapture`/`failureMessage`, `stallCheck`, `withTimeout`, `startWatchdog`. New `lib/storage.ts`: `checkDurability`, `durabilityWarning`. `offscreen/main.ts` only wires them up. `putCapture` aborts the transaction on a synchronous throw | `capture-guard.test.ts` (17): latency fallback and clamps, double press, keep/clear on commit, serial order, QuotaExceeded → STORAGE_QUOTA, guardCapture, stall detector, watchdog with fake timers (no answer, frozen frame, track ended once, advancing never fires, stop, throw). `storage.test.ts` (6). `outbox.test.ts` +3: an abort or synchronous QuotaExceeded during the audio put leaves no record and no audio; the retry then succeeds |
+| R2 | **fixed** | Each watchdog ring query is raced against a 1 s timeout; a timeout counts as no progress. `stop()` clears pending queries | "a worklet that never answers is detected" (fake timers) |
+| R3 | **fixed** | Durability now comes from `persisted()`/`persist()` + `estimate()`: durable if persisted or ≥ 2 GB free quota, otherwise the popup shows a red warning. The popup checks live; arm records `durability`. `unlimitedStorage` stays as defence in depth (commented) | `storage.test.ts`: persisted, persist granted on request, headroom, low headroom → warning, APIs missing/throwing → warning |
+| R4 | **fixed** | `failureMessage()` wording depends on `marked_with` (last30 vs in mark) | `capture-guard.test.ts` |
+
+Tests: vitest 85/85. Playwright CI set (`--grep-invert @local-only`) 11/11; `@local-only` with `CI_AUDIO_EXACT=1` 1/1.
