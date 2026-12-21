@@ -40,3 +40,8 @@ user's own meta (`dropped_quanta 0` = the worklet input HAD channels on every qu
 - `npx vitest run`: 359 passed, 2 skipped. `npx tsc --noEmit`: clean. `npx wxt build`: ok.
 - `npx playwright test` (all e2e, local): 30 passed, 6 skipped. The 5 new F3b e2e tests fail on main's code (checked by building main's extension sources with the new spec).
 - service `uv run pytest -q`: 1346 passed.
+
+## 5. Review round 1
+
+- `npx playwright test tests/e2e/capture.spec.ts -g F3b --repeat-each 8`: 40/40 passed (the :627 race fixed, not retried).
+- EMPTY_INPUT now needs a 3 s current run: red at ~3.5 s, not at 1.5 s; cleared on restore.

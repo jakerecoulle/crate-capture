@@ -2,7 +2,8 @@
 // Precedence (wave2-rulings F9, highest first):
 //   1. unresolved red alert (lastAlert → ERR, silent last capture → SIL)
 //   2. unacknowledged dead letters (N!)
-//   3. IN (green) while a mark is open: transient and user-initiated (leader D5 ruling)
+//   3. REC (red) while a mark is open: transient and user-initiated (leader D5 ruling; F3b: REC, so the
+//      user sees that it is recording; errors above still win)
 //   4. needs_review: red count on red, else yellow count on amber
 //   5. calibrating dot (appended to the idle text)
 //   6. idle: pending count ↑N, else ON / OFF
@@ -74,7 +75,7 @@ export function badgeFor(s: BadgeInput): Badge {
     };
   }
   if (s.armed && s.inMark) {
-    return { text: 'IN', color: COLORS.green, title: `crate-capture: in mark set, press ⌥⇧S again to mark out${tail}`, level: 3 };
+    return { text: 'REC', color: COLORS.red, title: `crate-capture: recording (in mark set), press ⌃⇧S again to mark out${tail}`, level: 3 };
   }
   if (s.review && s.review.red > 0) {
     return { text: count(s.review.red), color: COLORS.red, title: `crate-capture: ${plural(s.review.red, 'red capture')} need review${tail}`, level: 4 };

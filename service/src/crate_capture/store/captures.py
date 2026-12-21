@@ -104,16 +104,15 @@ def record_error(
 def ingest_reasons(meta: dict) -> list[str]:
     """System reasons decided at ingest from ``capture-meta`` alone (ruling A8). Stored in
     ``captures.ingest_reasons``; every pipeline passes them to the scorer. ``SILENT_CAPTURE``: the region's
-    peak is exactly 0 (S3: never analysed). ``CAPTURE_NO_INPUT`` (F3b): the extension's input meter says the
-    capture input had no channels, or the buffer is silent and no sound at all arrived since arming (a capture
-    fault, not quiet music)."""
+    peak is exactly 0 (S3: never analysed). ``CAPTURE_NO_INPUT`` (F3b): the marked region itself is silent
+    (peak 0) AND the extension's input meter says the input was dead (no channels or zeros for >= 3 s) at
+    mark out. A capture with audio in its region is never flagged (review B2)."""
     out = []
     health = meta.get("capture_health") or {}
     if health.get("peak") == 0:
         out.append("SILENT_CAPTURE")
     inp = health.get("input") or {}
-    never_heard = health.get("peak") == 0 and inp.get("no_input") and inp.get("sound_s") == 0
-    if inp.get("reason") == "EMPTY_INPUT" or never_heard:
+    if health.get("peak") == 0 and inp.get("no_input") is True:
         out.append("CAPTURE_NO_INPUT")
     return out
 

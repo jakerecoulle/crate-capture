@@ -40,14 +40,14 @@ describe('precedence: alert > dead > IN > review > calibrating > idle', () => {
   it('calibrating dot rides on the idle text', () => expect(b({ calibrating: true })).toMatchObject({ text: 'ON•', level: 5 }));
   it('review count beats calibrating', () => expect(b({ calibrating: true, review: { red: 0, yellow: 1 } })).toMatchObject({ text: '1', level: 4 }));
   it('D5: an open mark (IN) beats review counts, pending and calibrating', () =>
-    expect(b({ inMark: true, review: { red: 3, yellow: 2 }, pending: 2, calibrating: true })).toMatchObject({ text: 'IN', color: COLORS.green, level: 3 }));
+    expect(b({ inMark: true, review: { red: 3, yellow: 2 }, pending: 2, calibrating: true })).toMatchObject({ text: 'REC', color: COLORS.red, level: 3 }));
   it('D5: IN loses to an alert and to dead letters', () => {
     expect(b({ inMark: true, alert: { code: 'X' } }).text).toBe('ERR');
     expect(b({ inMark: true, dead: 1 }).text).toBe('1!');
   });
   it('F9-B03 pending count (grey) beats ON/OFF', () => expect(b({ pending: 2 })).toMatchObject({ text: '↑2', color: COLORS.grey }));
   it('F9-B05 disarmed, nothing else → OFF', () => expect(b({ armed: false })).toMatchObject({ text: 'OFF', color: COLORS.grey }));
-  it('in mark → IN green', () => expect(b({ inMark: true })).toMatchObject({ text: 'IN', color: COLORS.green }));
+  it('in mark → REC red (F3b)', () => expect(b({ inMark: true })).toMatchObject({ text: 'REC', color: COLORS.red }));
   it('F9-R08 disarmed never hides reds or unsent captures', () => {
     expect(b({ armed: false, review: { red: 1, yellow: 0 } }).text).toBe('1');
     expect(b({ armed: false, pending: 2 }).text).toBe('↑2');
@@ -92,7 +92,7 @@ describe('F9-B09 table: every combination', () => {
                                 : 6;
                       expect(r.level).toBe(expected);
                       if (alert || dead || (red && !(armed && inMark))) expect(r.color).toBe(COLORS.red);
-                      if (!alert && !dead && armed && inMark) expect(r.text).toBe('IN');
+                      if (!alert && !dead && armed && inMark) expect(r.text).toBe('REC');
                       if (pending && r.level >= 5) expect(r.text.startsWith('↑')).toBe(true);
                       expect(r.text.replace('•', '').length).toBeLessThanOrEqual(4);
                     }

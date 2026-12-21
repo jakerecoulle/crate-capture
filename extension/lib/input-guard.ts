@@ -9,6 +9,8 @@ export const NO_INPUT_AFTER_MS = 3000;
 export const INPUT_POLL_MS = 500;
 /** While no input, the offscreen re-sends the state this often (the background re-checks audible tabs). */
 export const NO_INPUT_RESEND_MS = 2000;
+/** The popup says "receiving audio" when the current zero run is shorter than this. */
+export const RECEIVING_MAX_SILENT_S = 0.5;
 
 /** What the worklet reports (InputMeter.snapshot). */
 export interface MeterSample {
@@ -26,13 +28,14 @@ export interface TrackInfo {
 
 /** capture_health.input (capture-meta/1, optional) and the popup diagnostics. */
 export interface InputHealth {
-  /** true: the input is absent (empty quanta climbing) or digital silence for >= NO_INPUT_AFTER_MS */
+  /** true: the input has been absent or exact digital silence for >= NO_INPUT_AFTER_MS, right now */
   no_input: boolean;
-  /** EMPTY_INPUT: the worklet input has no channels; SILENT: channels present, all zeros */
+  /** EMPTY_INPUT: no input channels at the moment; SILENT: channels present, all zeros. Stateful: it clears
+   *  as soon as a non-zero sample arrives (review B2: never latched) */
   reason: 'EMPTY_INPUT' | 'SILENT' | null;
   /** quanta with no input channels since arming (= capture_health.dropped_quanta) */
   empty_quanta: number;
-  /** empty quanta that appeared after the ring started (the part that means a broken graph) */
+  /** diagnostic only: empty quanta that appeared after the ring started */
   empty_quanta_since_start: number;
   /** current run of exact zeros, seconds */
   silent_s: number;
@@ -53,7 +56,9 @@ const r3 = (x: number) => Math.round(x * 1000) / 1000;
 export function inputHealth(s: MeterSample, sampleRate: number, track: TrackInfo | undefined, baseEmpty: number): InputHealth {
   const since = Math.max(0, s.emptyQuanta - baseEmpty);
   const silentMs = (s.silentFrames / sampleRate) * 1000;
-  const reason = since > 0 ? 'EMPTY_INPUT' : silentMs >= NO_INPUT_AFTER_MS ? 'SILENT' : null;
+  // Review B2: judged on the CURRENT run only (silentFrames resets on any non-zero sample, and counts empty
+  // quanta too), so one empty block never turns anything red and recovery clears it.
+  const reason = silentMs < NO_INPUT_AFTER_MS ? null : s.inputChannels === 0 ? 'EMPTY_INPUT' : 'SILENT';
   return {
     no_input: reason !== null,
     reason,
@@ -80,21 +85,40 @@ export function shouldReport(prev: { noInput: boolean; at: number } | undefined,
  * normal (the sample is paused): it is red only when Chrome reports sound somewhere. Empty quanta are
  * always red (the audio graph is broken).
  */
+/** "Title (host)" of a tab for messages; title truncated. */
+export function tabLabel(t: { title?: string; url?: string } | undefined): string {
+  if (!t) return 'an unknown tab';
+  let host = '';
+  try {
+    host = t.url ? new URL(t.url).host : '';
+  } catch {
+    host = '';
+  }
+  const title = (t.title ?? '').trim();
+  const short = title.length > 60 ? `${title.slice(0, 57)}…` : title;
+  return short && host ? `"${short}" (${host})` : short ? `"${short}"` : host || 'an untitled tab';
+}
+
 export function noInputAlert(
-  h: Pick<InputHealth, 'no_input' | 'reason' | 'silent_s' | 'empty_quanta_since_start' | 'track_ready_state' | 'track_muted'>,
-  audible: { armedTab: boolean; otherTabs: number },
+  h: InputHealth,
+  audible: { armedTab: boolean; otherTabs: number; armedLabel?: string; otherLabels?: string[] },
+  hotkey = '⌃⇧S',
 ): string | undefined {
   if (!h.no_input) return undefined;
+  const armed = audible.armedLabel ?? 'the armed tab';
   const track = `track ${h.track_ready_state ?? '?'}${h.track_muted ? ', muted (no audio delivered)' : ''}`;
-  if (h.reason === 'EMPTY_INPUT') {
-    return `The capture gets no input (${h.empty_quanta_since_start} empty audio blocks; ${track}). Nothing is being recorded. Re-arm the tab (⌥⇧S on it).`;
-  }
   const s = Math.round(h.silent_s);
+  if (h.reason === 'EMPTY_INPUT') {
+    return `The capture of ${armed} has had no input for ${s} s (${track}). Nothing is being recorded. Re-arm the tab (${hotkey} on it).`;
+  }
   if (audible.armedTab) {
-    return `Chrome says the armed tab is playing, but the capture has received only silence for ${s} s (${track}). Nothing is being recorded. Re-arm the tab (⌥⇧S on it); if it persists, reload the page.`;
+    return `Chrome says ${armed} is playing, but the capture has received only silence for ${s} s (${track}). Nothing is being recorded. Re-arm the tab (${hotkey} on it); if it persists, reload the page.`;
   }
-  if (audible.otherTabs > 0) {
-    return `Sound is playing in another tab, but the armed tab has been silent for ${s} s. Arm the tab that plays (⌥⇧S on it).`;
+  // Review S4: once the armed tab has played, the user picked the right tab; a paused sample with music
+  // elsewhere is not an alert.
+  if (audible.otherTabs > 0 && h.sound_s === 0) {
+    const where = audible.otherLabels?.length ? audible.otherLabels.join(', ') : 'another tab';
+    return `Sound is playing in ${where}, but the armed tab ${armed} has been silent since arming. Arm the tab that plays (${hotkey} on it).`;
   }
-  return undefined; // nothing plays anywhere: silence is expected
+  return undefined; // nothing plays anywhere, or a paused sample: silence is expected
 }

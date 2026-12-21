@@ -100,14 +100,15 @@ def test_s1_ingest_reasons_are_set_at_ingest(home):
     assert json.loads(got[silent]) == ["SILENT_CAPTURE"] and json.loads(got[loud]) == []
     assert cap.ingest_reasons({"capture_health": {"peak": 0}}) == ["SILENT_CAPTURE"]
     assert cap.ingest_reasons({"capture_health": {"peak": None}}) == []
-    # F3b: no sound since arming → CAPTURE_NO_INPUT as well; quiet music that played before is not
+    # F3b: silent region + dead input at mark out → CAPTURE_NO_INPUT as well
     dead = {"no_input": True, "reason": "SILENT", "silent_s": 114.0, "sound_s": 0, "empty_quanta": 0}
     both = ["SILENT_CAPTURE", "CAPTURE_NO_INPUT"]
     assert cap.ingest_reasons({"capture_health": {"peak": 0, "input": dead}}) == both
-    heard = {**dead, "sound_s": 12.5}
-    assert cap.ingest_reasons({"capture_health": {"peak": 0, "input": heard}}) == ["SILENT_CAPTURE"]
-    empty = {"no_input": True, "reason": "EMPTY_INPUT", "silent_s": 0, "sound_s": 3, "empty_quanta": 40}
-    assert cap.ingest_reasons({"capture_health": {"peak": 0.4, "input": empty}}) == ["CAPTURE_NO_INPUT"]
+    live = {**dead, "no_input": False, "reason": None, "silent_s": 1.0}
+    assert cap.ingest_reasons({"capture_health": {"peak": 0, "input": live}}) == ["SILENT_CAPTURE"]
+    # review B2: audio in the region is never flagged, whatever the meter said
+    empty = {"no_input": True, "reason": "EMPTY_INPUT", "silent_s": 4, "sound_s": 3, "empty_quanta": 40}
+    assert cap.ingest_reasons({"capture_health": {"peak": 0.4, "input": empty}}) == []
 
 
 def test_s3_alert_failed_is_one_row_with_a_count(client):

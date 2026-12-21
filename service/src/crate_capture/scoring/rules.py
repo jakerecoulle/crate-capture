@@ -153,7 +153,7 @@ REASONS: dict[str, Reason] = dict(
             "CAPTURE_NO_INPUT",
             "system",
             "red",
-            "The tab capture delivered no audio since arming (or its input had no channels): not the music",
+            "Silent region and a dead capture input (no audio from the tab): not the music",
         ),
         _r("UNSAVED_CLIP", "system", "red", "The Live clip has no file path (not saved)"),
         _r("INSERT_FAILED", "system", "red", "The device could not insert the clip"),

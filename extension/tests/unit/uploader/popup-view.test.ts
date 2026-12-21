@@ -1,6 +1,6 @@
 // F9 popup view: dead letters with Download WAV + Retry, escaping (P12), calibrating (P20/P21), unknown != empty (P24).
 import { describe, expect, it } from 'vitest';
-import { ago, alertsHtml, esc, inputHtml, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from '../../../entrypoints/popup/view';
+import { ago, alertsHtml, elapsed, esc, inputHtml, statusHtml, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from '../../../entrypoints/popup/view';
 import type { OutboxSummary } from '../../../lib/uploader';
 
 const XSS = '<img src=x onerror=alert(1)>';
@@ -126,5 +126,29 @@ describe('inputHtml (F3b diagnostics)', () => {
   });
   it('a muted track is shown and the state is escaped', () => {
     expect(inputHtml({ ...base, silent_s: 1, track_muted: true, track_ready_state: '<x>' }, true)).toMatch(/track &lt;x&gt;, <b>muted<\/b>/);
+  });
+});
+
+describe('statusHtml (F3b: is it recording?)', () => {
+  const tab = { label: '"Book Of Verse" (samplette.io)' };
+  it('not armed', () => expect(statusHtml({ armed: false }, 1, '⌃⇧S', 0)).toMatch(/Not armed.*⌃⇧S/));
+  it('armed names the tab (review B1) and says when it is not this tab', () => {
+    expect(statusHtml({ armed: true, tabId: 5, tab }, 5, '⌃⇧S', 0)).toMatch(/Armed: &quot;Book Of Verse&quot; \(samplette.io\)<div class="small">press ⌃⇧S to mark/);
+    expect(statusHtml({ armed: true, tabId: 5, tab }, 6, '⌃⇧S', 0)).toMatch(/not this tab/);
+  });
+  it('recording with elapsed time since the in mark', () => {
+    expect(statusHtml({ armed: true, tabId: 5, tab, inMark: { at: 1000 } }, 5, '⌃⇧S', 1000 + 75_000)).toMatch(/● Recording: .*samplette.io.*1:15/);
+  });
+  it('escapes the title', () => expect(statusHtml({ armed: true, tabId: 5, tab: { label: XSS } }, 5, 'k', 0)).not.toContain('<img'));
+  it('elapsed', () => expect([elapsed(0), elapsed(61_500), elapsed(-5)]).toEqual(['0:00', '1:01', '0:00']));
+});
+
+describe('lastCaptureHtml stale alert (F3b)', () => {
+  const last = { capture_id: 'a', state: 'done', seconds: 3, peak: 0, at: 0, alert: { code: 'SILENT_CAPTURE', message: 'silence' } };
+  it('current alert is red; stale alert is grey history', () => {
+    expect(lastCaptureHtml(last)).toContain('class="bad"');
+    const h = lastCaptureHtml({ ...last, alertStale: true });
+    expect(h).not.toContain('class="bad"');
+    expect(h).toMatch(/Earlier: that capture was SILENT_CAPTURE/);
   });
 });

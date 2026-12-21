@@ -2,7 +2,7 @@
 // (Download WAV / Retry / Dismiss), service state (review counts, calibrating, stub warning), review list, settings.
 // It reads state from the service worker only; the worker is the one that talks to the service.
 import { checkDurability, durabilityWarning } from '../../lib/storage';
-import { alertsHtml, esc, inputHtml, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from './view';
+import { alertsHtml, esc, inputHtml, statusHtml, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from './view';
 
 const $ = (id: string) => document.getElementById(id)!;
 
@@ -20,6 +20,14 @@ function put(id: string, html: string) {
 }
 
 let settingsLoaded = false;
+let hotkey = '⌃⇧S'; // replaced by the user's actual shortcut (chrome://extensions/shortcuts)
+void chrome.commands.getAll().then((cs) => {
+  const k = cs.find((c) => c.name === 'mark')?.shortcut;
+  if (k) {
+    hotkey = k;
+    $('hotkey').textContent = k;
+  }
+});
 let base = '';
 let askPersist = true; // F3 follow-up: request persist() once per popup open, estimate() per refresh
 
@@ -33,12 +41,8 @@ async function refresh() {
   askPersist = false;
   put('persist', warn ? `<div class="bad">${esc(warn)}</div>` : '');
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  put(
-    'armed',
-    st.armed
-      ? `Armed${st.tabId === tab?.id ? ' (this tab)' : ' (another tab)'}${st.inMark ? ', <b>in mark set</b>' : ''}${st.tabMuted ? ' (tab muted: still recorded)' : ''}`
-      : 'Not armed.',
-  );
+  put('status', statusHtml(st, tab?.id, hotkey, Date.now()));
+  put('armed', st.armed && st.tabMuted ? 'Tab muted: still recorded.' : '');
   // F3b: live input health from the offscreen meter (status.input), with the background's audible check.
   const ih = st.input ? { ...st.input, audible: r.inputHealth?.tabId === st.tabId ? r.inputHealth.audible : undefined } : undefined;
   put('input', inputHtml(ih, !!st.armed));

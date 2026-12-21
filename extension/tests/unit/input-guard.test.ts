@@ -1,7 +1,7 @@
 // F3b: input meter (worklet) + input health / CAPTURE_NO_INPUT decision.
 import { describe, expect, it } from 'vitest';
 import { InputMeter } from '../../public/ring-worklet.js';
-import { inputHealth, NO_INPUT_AFTER_MS, noInputAlert, shouldReport, NO_INPUT_RESEND_MS } from '../../lib/input-guard';
+import { inputHealth, NO_INPUT_AFTER_MS, noInputAlert, shouldReport, NO_INPUT_RESEND_MS, tabLabel } from '../../lib/input-guard';
 
 const SR = 44100;
 const q = (v: number) => [new Float32Array(128).fill(v), new Float32Array(128).fill(v)];
@@ -57,14 +57,25 @@ describe('inputHealth', () => {
     expect(inputHealth(m.snapshot(), SR, live, 0)).toMatchObject({ no_input: false, reason: null });
   });
 
-  it('empty quanta after the ring started are no input at once; startup ones are not', () => {
+  it('review B2: one empty block never goes red; >= 3 s empty is EMPTY_INPUT; audio clears it (not latched)', () => {
     const m = new InputMeter();
-    m.feed([], 128); // before the source was connected
-    m.feed(q(0.3), 128);
-    const base = m.snapshot().emptyQuanta;
-    expect(inputHealth(m.snapshot(), SR, live, base).no_input).toBe(false);
-    m.feed([], 128);
-    expect(inputHealth(m.snapshot(), SR, live, base)).toMatchObject({ no_input: true, reason: 'EMPTY_INPUT', empty_quanta_since_start: 1 });
+    feedSeconds(m, 1, q(0.3));
+    m.feed([], 128); // a single empty block
+    feedSeconds(m, 1, q(0.3));
+    expect(inputHealth(m.snapshot(), SR, live, 0)).toMatchObject({ no_input: false, reason: null, empty_quanta: 1 });
+    feedSeconds(m, 3.1, []); // input gone for 3 s
+    const dead = inputHealth(m.snapshot(), SR, live, 0);
+    expect(dead).toMatchObject({ no_input: true, reason: 'EMPTY_INPUT' });
+    m.feed(q(0.3), 128); // audio is back
+    expect(inputHealth(m.snapshot(), SR, live, 0)).toMatchObject({ no_input: false, reason: null });
+    expect(inputHealth(m.snapshot(), SR, live, 0).empty_quanta).toBeGreaterThan(1000); // diagnostic only
+  });
+
+  it('review S3: quiet music (-100 dBFS, never exact zero) is never no input', () => {
+    const m = new InputMeter();
+    feedSeconds(m, 5, q(1e-5));
+    expect(m.snapshot().silentFrames).toBe(0);
+    expect(inputHealth(m.snapshot(), SR, live, 0).no_input).toBe(false);
   });
 
   it('reports the track state (no track → nulls)', () => {
@@ -88,23 +99,48 @@ describe('shouldReport', () => {
 });
 
 describe('noInputAlert (CAPTURE_NO_INPUT)', () => {
-  const silent = { no_input: true, reason: 'SILENT' as const, silent_s: 12.4, empty_quanta_since_start: 0, track_ready_state: 'live', track_muted: false };
-  it('red when the armed tab is audible but the input is silent (the user report)', () => {
-    expect(noInputAlert(silent, { armedTab: true, otherTabs: 0 })).toMatch(/armed tab is playing.*silence for 12 s/);
+  const silent = {
+    no_input: true,
+    reason: 'SILENT' as const,
+    silent_s: 12.4,
+    sound_s: 0,
+    empty_quanta: 0,
+    empty_quanta_since_start: 0,
+    input_channels: 2,
+    track_ready_state: 'live',
+    track_muted: false,
+    track_enabled: true,
+  };
+  const label = '"Book Of Verse" (samplette.io)';
+  it('red when the armed tab is audible but the input is silent (the user report), naming the tab', () => {
+    expect(noInputAlert(silent, { armedTab: true, otherTabs: 0, armedLabel: label })).toMatch(/Chrome says "Book Of Verse" \(samplette.io\) is playing.*silence for 12 s/);
   });
-  it('red when another tab plays and the armed one is silent (wrong tab armed)', () => {
-    expect(noInputAlert(silent, { armedTab: false, otherTabs: 1 })).toMatch(/another tab/);
+  it('red when another tab plays and the armed one never played (wrong tab armed), naming both', () => {
+    const m = noInputAlert(silent, { armedTab: false, otherTabs: 1, armedLabel: label, otherLabels: ['"Mix" (www.youtube.com)'] });
+    expect(m).toMatch(/playing in "Mix" \(www.youtube.com\), but the armed tab "Book Of Verse"/);
+  });
+  it('review S4: the armed tab played before (paused sample), music elsewhere → no alert', () => {
+    expect(noInputAlert({ ...silent, sound_s: 40 }, { armedTab: false, otherTabs: 1 })).toBeUndefined();
   });
   it('not red when nothing plays anywhere (paused sample)', () => {
     expect(noInputAlert(silent, { armedTab: false, otherTabs: 0 })).toBeUndefined();
   });
-  it('empty input is always red', () => {
-    expect(noInputAlert({ ...silent, reason: 'EMPTY_INPUT', empty_quanta_since_start: 7 }, { armedTab: false, otherTabs: 0 })).toMatch(/7 empty audio blocks/);
+  it('EMPTY_INPUT (>= 3 s, current) is red whatever plays', () => {
+    expect(noInputAlert({ ...silent, reason: 'EMPTY_INPUT' }, { armedTab: false, otherTabs: 0 }, '⌃⇧S')).toMatch(/no input for 12 s.*⌃⇧S/);
   });
   it('a muted track is named', () => {
     expect(noInputAlert({ ...silent, track_muted: true }, { armedTab: true, otherTabs: 0 })).toMatch(/muted \(no audio delivered\)/);
   });
   it('healthy input: no alert', () => {
     expect(noInputAlert({ ...silent, no_input: false, reason: null }, { armedTab: true, otherTabs: 3 })).toBeUndefined();
+  });
+});
+
+describe('tabLabel', () => {
+  it('title + host, truncated; fallbacks', () => {
+    expect(tabLabel({ title: 'Book Of Verse', url: 'https://samplette.io/' })).toBe('"Book Of Verse" (samplette.io)');
+    expect(tabLabel({ title: 'x'.repeat(80), url: 'https://a.b/' })).toMatch(/^"x{57}…" \(a\.b\)$/);
+    expect(tabLabel({ url: 'https://a.b/' })).toBe('a.b');
+    expect(tabLabel(undefined)).toBe('an unknown tab');
   });
 });

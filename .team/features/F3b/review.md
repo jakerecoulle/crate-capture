@@ -69,3 +69,17 @@ The failure on the first run was at `tests/e2e/capture.spec.ts:627`: `expect(pop
 ## Verdict
 
 **CHANGES REQUESTED**: B1 (armed tab identity in the popup) and B2 (EMPTY_INPUT latch / false red at ingest). S1 should land with them, since it is the same "never silently disarm" promise.
+
+## Author response (round 1)
+
+| Item | Status | Change |
+|---|---|---|
+| B1 armed tab identity | fixed | `tabs` permission; `status().tab = {title, url, label}`; popup top line `Armed: "<title>" (<host>)` / `● Recording: … m:ss` / `Not armed`, `(not this tab)` when relevant; every CAPTURE_NO_INPUT / CAPTURE_FAILED message names the tabs (`tabLabel`). Unit (statusHtml, tabLabel) + e2e (`status.tab.label`, popup `#status` text). |
+| B2 EMPTY_INPUT latch | fixed | `inputHealth` judges the CURRENT run only: no_input iff the zero/empty run >= 3 s; EMPTY_INPUT iff that run is empty now. Cumulative empty quanta are diagnostics only. Ingest: CAPTURE_NO_INPUT iff region peak == 0 AND input.no_input at mark out (peak 0.4 + EMPTY_INPUT → no reason). Unit: single empty block stays green, 3 s empty red, audio clears. e2e: empty → not red at 1.5 s → red → restore → cleared → clean capture with `input.no_input false`. |
+| S1 disarm after stream id | fixed | offscreen `start()` opens the new stream (getUserMedia) before `stop()`; `arm()` failure reports `previous`: "<tab> is still armed" or "The previously armed tab <tab> was disarmed: re-arm it". e2e asserts "is still armed". |
+| S2 flaky :627 | fixed (race found) | Two races: Chrome's `audible` flag lags the first report, and the test read `lastAlert`, which mirrors the newest condition of ANY code. The offscreen re-reports every 2 s and `A.raise` updates the message; the test now reads `alerts.CAPTURE_NO_INPUT` and waits for the precise message. 8x repeat run recorded in bench.md. |
+| S3 quiet intro | fixed (unit) | InputMeter fed 5 s at 1e-5 → silentFrames 0, no_input false. |
+| S4 paused sample + music elsewhere | fixed | "another tab" alert only when the armed tab has had no sound since arming. Unit test. |
+| Nits | fixed | import moved up; `noInputAlert` takes `InputHealth`; `RECEIVING_MAX_SILENT_S`. |
+
+Leader/user additions in the same push: popup status line (Recording / Armed / Not armed with elapsed time), red `REC` badge while marking (errors still win), stale SILENT_CAPTURE shown as grey history once audio is coming in again (no SIL badge), mark shortcut `MacCtrl+Shift+S` (⌃⇧S) on Mac / `Ctrl+Shift+S` elsewhere, messages use the user's actual shortcut (`chrome.commands.getAll`), checklist updated.

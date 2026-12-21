@@ -612,19 +612,31 @@ test('F3b: armed tab plays but the capture input is silent → red CAPTURE_NO_IN
   try {
     const { tabId } = await open(ctx, sw, '/tone440');
     expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
-    expect((await cc(sw, 'status')).input).toMatchObject({ no_input: false });
+    const st0 = await cc(sw, 'status');
+    expect(st0.input).toMatchObject({ no_input: false });
+    expect(st0.tab.label).toMatch(/"crate-capture test" \(127\.0\.0\.1:\d+\)/); // review B1: the armed tab is named
+    // Recording is visible: badge REC while the in mark is open.
+    expect((await cc(sw, 'mark', 'hotkey')).phase).toBe('in');
+    await waitFor(async () => ((await badgeAndAlerts(sw)).badge === 'REC' ? true : undefined), 3000);
+    const popup = await ctx.newPage();
+    await popup.goto(`chrome-extension://${EXT_ID}/popup.html`);
+    await expect(popup.locator('#status')).toContainText(/● Recording: "crate-capture test" \(127\.0\.0\.1:\d+\)/);
+    await popup.close();
     await cc(sw, 'testInput', 'silent'); // the tab still plays (audible), the input gets exact zeros
     const t0 = Date.now();
-    const st = await waitFor(async () => {
+    await waitFor(async () => {
       const a = await badgeAndAlerts(sw);
-      return a.alerts.includes('CAPTURE_NO_INPUT') && a.badge === 'ERR' ? a : undefined;
+      return a.alerts.includes('CAPTURE_NO_INPUT') && a.badge === 'ERR' ? a : undefined; // errors beat REC
     }, 8000);
     const ms = Date.now() - t0;
-    expect(st.badge).toBe('ERR');
     expect(ms).toBeLessThan(5000); // 3 s rule + 0.5 s poll + messaging
-    const pop: any = await sw.evaluate(async () => (await chrome.storage.local.get('lastAlert')).lastAlert);
-    expect(pop.code).toBe('CAPTURE_NO_INPUT');
-    expect(pop.message).toMatch(/armed tab is playing/);
+    // Race (review S2): Chrome's audible flag and the 'lastAlert' mirror (newest condition of ANY code) can lag
+    // the first report; the offscreen re-reports every 2 s and raise() updates the message. Read the
+    // CAPTURE_NO_INPUT condition itself and wait for the precise message.
+    const pop: any = await waitFor(async () => {
+      const a: any = await sw.evaluate(async () => ((await chrome.storage.local.get('alerts')).alerts as any)?.CAPTURE_NO_INPUT);
+      return /"crate-capture test" \(127\.0\.0\.1:\d+\) is playing/.test(a?.message ?? '') ? a : undefined;
+    }, 6000);
     const ih: any = await sw.evaluate(async () => (await chrome.storage.local.get('inputHealth')).inputHealth);
     expect(ih).toMatchObject({ tabId, no_input: true, reason: 'SILENT', audible: { armedTab: true } });
     await cc(sw, 'testInput', 'restore');
@@ -635,19 +647,33 @@ test('F3b: armed tab plays but the capture input is silent → red CAPTURE_NO_IN
   }
 });
 
-test('F3b: worklet input loses its channels → CAPTURE_NO_INPUT within 1.5 s (EMPTY_INPUT)', async () => {
+test('F3b: worklet input loses its channels for 3 s → CAPTURE_NO_INPUT (EMPTY_INPUT); recovery clears it', async () => {
   const { ctx, sw } = await launch();
   try {
-    const { tabId } = await open(ctx, sw, '/tone440');
+    const { page: p, tabId } = await open(ctx, sw, '/tone440');
     expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
     await cc(sw, 'testInput', 'empty');
     const t0 = Date.now();
+    await p.waitForTimeout(1500);
+    expect((await badgeAndAlerts(sw)).alerts).not.toContain('CAPTURE_NO_INPUT'); // review B2: not on a short gap
     await waitFor(async () => ((await badgeAndAlerts(sw)).alerts.includes('CAPTURE_NO_INPUT') ? true : undefined), 5000);
-    expect(Date.now() - t0).toBeLessThan(1500);
+    expect(Date.now() - t0).toBeLessThan(5000);
     await waitFor(async () => ((await badgeAndAlerts(sw)).badge === 'ERR' ? true : undefined), 2000);
     const ih: any = await sw.evaluate(async () => (await chrome.storage.local.get('inputHealth')).inputHealth);
     expect(ih.reason).toBe('EMPTY_INPUT');
     expect(ih.empty_quanta_since_start).toBeGreaterThan(0);
+    // Real recovery clears it (not latched), and a capture with audio afterwards is clean.
+    await cc(sw, 'testInput', 'restore');
+    await waitFor(async () => {
+      const a = await badgeAndAlerts(sw);
+      return !a.alerts.includes('CAPTURE_NO_INPUT') && a.badge !== 'ERR' ? true : undefined;
+    }, 5000);
+    expect((await cc(sw, 'mark', 'hotkey')).phase).toBe('in');
+    await p.waitForTimeout(1000);
+    const out = await cc(sw, 'mark', 'hotkey');
+    expect(out.peak).toBeGreaterThan(0.1);
+    await cc(sw, 'drain');
+    expect(received[0].meta.capture_health.input).toMatchObject({ no_input: false, reason: null });
   } finally {
     await ctx.close();
   }
@@ -665,8 +691,11 @@ test('F3b: wrong tab armed (silent tab armed, music in another tab) → CAPTURE_
     await music.goto(`${base}/tone440`);
     await quiet.bringToFront();
     await waitFor(async () => ((await badgeAndAlerts(sw)).alerts.includes('CAPTURE_NO_INPUT') ? true : undefined), 8000);
-    const pop: any = await sw.evaluate(async () => (await chrome.storage.local.get('lastAlert')).lastAlert);
-    expect(pop.message).toMatch(/another tab/);
+    const pop: any = await waitFor(async () => {
+      const a: any = await sw.evaluate(async () => ((await chrome.storage.local.get('alerts')).alerts as any)?.CAPTURE_NO_INPUT);
+      return /Sound is playing in "crate-capture test" \(127\.0\.0\.1:\d+\)/.test(a?.message ?? '') ? a : undefined;
+    }, 6000);
+    expect(pop.message).toMatch(/the armed tab "crate-capture test"/);
     // Re-arming the tab that plays clears it.
     const musicTab = (await sw.evaluate(async (u) => (await chrome.tabs.query({ url: u + '/tone440' }))[0]?.id, base)) as number;
     expect((await cc(sw, 'arm', musicTab)).ok).toBe(true);
@@ -676,7 +705,7 @@ test('F3b: wrong tab armed (silent tab armed, music in another tab) → CAPTURE_
   }
 });
 
-test('F3b: ⌥⇧S on a tab that cannot be captured → red CAPTURE_FAILED, the armed tab stays armed', async () => {
+test('F3b: ⌃⇧S on a tab that cannot be captured → red CAPTURE_FAILED, the armed tab stays armed', async () => {
   const { ctx, sw } = await launch();
   try {
     const { page: p, tabId } = await open(ctx, sw, '/tone440');
@@ -697,6 +726,8 @@ test('F3b: ⌥⇧S on a tab that cannot be captured → red CAPTURE_FAILED, the 
       return x.alerts.includes('CAPTURE_FAILED') && x.badge === 'ERR' ? x : undefined;
     }, 3000);
     expect(a.badge).toBe('ERR');
+    const failed: any = await sw.evaluate(async () => ((await chrome.storage.local.get('alerts')).alerts as any)?.CAPTURE_FAILED);
+    expect(failed.message).toMatch(/"crate-capture test" \(127\.0\.0\.1:\d+\) is still armed/);
     // The original tab still captures.
     await p.bringToFront();
     expect((await cc(sw, 'mark', 'hotkey')).phase).toBe('in');

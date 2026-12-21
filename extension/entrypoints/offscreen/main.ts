@@ -108,11 +108,14 @@ const marks = createMarkController({
 });
 
 async function start(m: { streamId: string; tabId: number; muted?: boolean; lastTrack?: TimelineMessage }) {
-  stop();
-  stream = await navigator.mediaDevices.getUserMedia({
+  // Review S1: open the new tab's stream BEFORE releasing the current capture, so a tab that cannot be
+  // captured leaves the armed tab armed (a re-arm of the same tab was already stopped by the background).
+  const next = await navigator.mediaDevices.getUserMedia({
     audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: m.streamId } } as any,
     video: false,
   });
+  stop();
+  stream = next;
   ctx = new AudioContext(); // default = output device rate; the WAV is written at ctx.sampleRate
   if (ctx.state !== 'running') await ctx.resume().catch(() => undefined);
   await ctx.audioWorklet.addModule(chrome.runtime.getURL('/ring-worklet.js'));
