@@ -256,5 +256,6 @@ def test_c08_sigterm_while_polling(tmp_path):
         t0 = time.monotonic()
         svc.stop()
         t.join(timeout=15)
-        assert time.monotonic() - t0 < 12
+        assert time.monotonic() - t0 < 3  # F6b: the parked poll is answered at once, not cancelled after 5 s
         assert svc.proc.returncode is not None
+        assert res.get("r", {}).get("events") == [], res  # a clean empty 200, not a 500

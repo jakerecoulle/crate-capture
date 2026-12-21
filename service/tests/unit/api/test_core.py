@@ -216,6 +216,8 @@ def test_s05_stub_alert_logs_warning_and_records(client, caplog):
     assert any("not implemented" in r.message and r.levelno == logging.WARNING for r in caplog.records)
     from crate_capture import alerts
 
+    # F13 (N15/N73): off macOS the channel never pretends (the suite runs as on CI, see tests/conftest.py)
+    assert alerts.notifier().platform == "linux"
     assert alerts.notify(capture_id=cid, level="green", reasons=[], title="x") is True
     assert alerts.notify(capture_id=cid, level="red", reasons=["X"], title="x") is False
 

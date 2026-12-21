@@ -33,6 +33,10 @@
     "stale": {
       "type": "boolean"
     },
+    "redelivery": {
+      "description": "F6b: capture.insert previously delivered to another instance that never acked it (crash, or released at shutdown). The device checks for an existing track before inserting.",
+      "type": "boolean"
+    },
     "payload": {
       "type": "object"
     }
