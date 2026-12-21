@@ -7,3 +7,6 @@
 - (minor, F20) SELFTEST row 12: legacy `js` engine parity on Live not run (v8 only in production); FakeLom covers both. Row 6 and row 10 are covered by readback rather than a visual warp-view check. (from the F2 done-check)
 - (minor, F8) n1 and n2 from the F2 re-review: enforce last marker at clip.wav end in plan validation; map PREVIOUS_INSERT_FAILED. (from the F2 done-check)
 - (minor, F2→F8/F20) Run the SELFTEST at tempo 97 (rows 8 and 9) and Live rows L22–L29 (transport playing, stress, odd paths, big set) during release (F20). Reject ops with a missing id or mode. Reject paths containing `..` (F8 checks them before sending). Add tests U23, U36 and U37. Check js-engine parity. (from F2 assurance and quality)
+- (minor, F3 quality) Popup calls persist() on every 1 s refresh; request once, estimate() per tick. Owner: F9 (touches popup).
+- (minor, F3 quality) Run manual F3-M01..M11 (branded Chrome, popup Arm, global hotkey, 48/96 kHz outputs) at F20; R2 stays "tested" until then. Document `mark_offset_ms` in the setup doc.
+- (minor, F3 quality) Confirm `capture-e2e` is green on GitHub Actions at merge (not observed for this branch).
