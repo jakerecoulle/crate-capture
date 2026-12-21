@@ -134,13 +134,11 @@ def giantsteps(root: Path, n: int = 20) -> None:
     audio = sorted((root / "audio").glob("*.mp3"))[:n]
     for mp3 in audio:
         label_f = root / "keys_gs+" / (mp3.name.removesuffix(".mp3") + ".txt")
-        if not label_f.is_file():
-            label_f = next(iter((root).rglob(mp3.name.split(".")[0] + "*.txt")), None)
-        label = label_f.read_text().strip() if label_f else None
-        try:
-            label = parse_key(label) if label else None
-        except Exception:
-            label = None
+        raw = label_f.read_text().strip() if label_f.is_file() else ""
+        # keys_gs+ adds a mode flavour ("F minor dorian"); "X | Y" (ambiguous) and "other" are skipped
+        label = None
+        if raw and "|" not in raw and len(raw.split()) >= 2 and raw.split()[1] in ("major", "minor"):
+            label = parse_key(" ".join(raw.split()[:2]))
         a = load_audio(mp3, formats=ANY_SNDFILE)
         t0 = time.perf_counter()
         s = extract_signals(a.samples, a.sr, models=models)
