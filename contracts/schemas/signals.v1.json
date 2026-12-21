@@ -51,6 +51,7 @@
       }
     },
     "beats_clip_s": {"type": "array", "items": {"type": "number"}},
+    "notes": {"description": "Estimator notes (informational, UPPER_SNAKE), e.g. T_ES_IMPLAUSIBLE when t_es was nulled for being outside 20-400 BPM", "type": "array", "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]+$"}, "uniqueItems": true},
     "lsfit": {
       "type": ["object", "null"],
       "required": ["period_s", "intercept_s"],
