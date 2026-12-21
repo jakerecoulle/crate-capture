@@ -49,7 +49,7 @@ class Mono:
 def syncer(client, sync_dir: Path | None, mono=None, **cfg_over) -> sync.Syncer:
     ctx = client.app.state.ctx
     cfg = replace(ctx.cfg, sync_dir=sync_dir, **cfg_over)
-    return sync.Syncer(replace(ctx, cfg=cfg), monotonic=mono or Mono())
+    return sync.Syncer(replace(ctx, cfg=cfg), monotonic=mono or Mono(), quiet_s=0)
 
 
 def deliver(client, n: int = 1, **kw) -> list[str]:

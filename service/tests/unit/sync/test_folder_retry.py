@@ -215,9 +215,11 @@ def test_s52_restart_scan_picks_up_old_unsynced(home):
     root = home / "Cloud" / "crate"  # absent during the first run
     with _on(home, root) as c:
         ids = deliver(c, 3)
-        time.sleep(0.1)
+        deadline = time.monotonic() + 5
+        while not errors(c, "SYNC_DIR_INVALID"):  # after the quiet period
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
         assert c.get("/v1/status").json()["sync_backlog"] == 3
-        assert errors(c, "SYNC_DIR_INVALID")
     sync.shutdown()
     root.mkdir(parents=True)
     with _on(home, root) as c:  # restart: the first delivery starts the worker, whose scan finds all
@@ -232,8 +234,12 @@ def test_s60_errors_coalesced_and_in_status(home):
     with _on(home, root) as c:
         deliver(c, 5)
         deadline = time.monotonic() + 5
-        while sum(e["count"] for e in errors(c, "SYNC_DIR_INVALID")) < 5 and time.monotonic() < deadline:
+        while not errors(c, "SYNC_DIR_INVALID") and time.monotonic() < deadline:
             time.sleep(0.01)
+        s = syncer(c, root)
+        for _ in range(4):  # four more retry passes
+            s.kick(rescan=True)
+            s.tick()
         (e,) = errors(c, "SYNC_DIR_INVALID")  # one row, counted
         assert e["count"] >= 5
         st = c.get("/v1/status").json()
@@ -338,3 +344,22 @@ def test_s84_logs_ids_and_sizes_only(off_client, root, caplog):
     (rec,) = [r for r in caplog.records if r.getMessage() == "capture synced"]
     assert rec.capture_id == cid and rec.bytes_copied > 0
     assert "Song" not in str(vars(rec)) and "Artist" not in str(vars(rec))
+
+
+def test_s26_copy_waits_for_a_quiet_pipeline(off_client, root):
+    (cid,) = deliver(off_client)
+    ctx = off_client.app.state.ctx
+    s = sync.Syncer(replace(ctx, cfg=replace(ctx.cfg, sync_dir=root)), quiet_s=0.2, max_defer_s=0.4)
+    s.enqueue(cid)  # just delivered: wait quiet_s
+    t0 = time.monotonic()
+    assert s.sync_capture(cid) is sync.Outcome.OK
+    assert 0.2 <= time.monotonic() - t0 < 0.4
+    with ctx.store.tx() as conn:  # another capture waits for analysis: defer, but at most max_defer_s
+        conn.execute("UPDATE captures SET synced_at=NULL WHERE capture_id=?", (cid,))
+        conn.execute(
+            "INSERT INTO captures(capture_id, state, sha256, dir, meta, created_at, updated_at)"
+            " VALUES ('busy', 'received', '', '', '{}', 0, 0)"
+        )
+    t0 = time.monotonic()
+    assert s.sync_capture(cid) is sync.Outcome.OK
+    assert 0.4 <= time.monotonic() - t0 < 1.0

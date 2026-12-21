@@ -29,6 +29,7 @@ class Syncer:
 `after_delivery` -> `configure(ctx)` (starts a daemon thread for this ctx once; a new ctx replaces the old worker) -> `enqueue(id)` -> worker:
 1. **Scan** at start and every `sync_retry_s` (floor 1 s): `SELECT capture_id ... WHERE synced_at IS NULL AND state IN (delivering, inserted, inboxed, dismissed, insert_failed)` ORDER BY created_at -> FIFO queue (dedup set). This is the restart recovery and the retry (A3 order kept).
 2. **Per capture** (no DB lock held while copying):
+   - first wait for a quiet pipeline (added after the bench): 0.5 s since the last delivery and no capture in `received`/`analyzing`, capped at 60 s. This happens before any file or DB work.
    - root check: `sync_dir.is_dir()` (follows symlinks; broken link = absent), not equal to / inside / containing the library (resolved) -> else `SYNC_DIR_INVALID`, stop the pass, queue cleared (the next scan refills it). **Never mkdir the root** (A4); `YYYY`, `MM`, `<id>` created one level at a time with `mkdir(exist_ok=True)` (no `parents=True`).
    - dest = `sync_dir/<YYYY>/<MM>/<id>` from the library dir's last 3 parts (same layout), validated by regex (no traversal).
    - sweep our stale tmp files in `<id>/` (pattern `.<name>.<pid>.<hex>.tmp`).

@@ -51,6 +51,11 @@ CHUNK = 1024 * 1024
 MIN_RETRY_S = 1.0
 SOURCE_MISSING_PASSES = 3
 LOG_EVERY_S = 3600.0
+QUIET_S = 0.5
+"""A copy starts only after this long without a new delivery and while no capture waits for analysis,
+so the copy's disk and CPU never compete with the next insertion (R6: off the critical path)."""
+MAX_DEFER_S = 60.0
+"""A pipeline that stays busy longer than this (a stuck capture) does not hold sync back forever."""
 
 _ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _YEAR = re.compile(r"^\d{4}$")
@@ -161,10 +166,19 @@ class _Source:
 
 
 class Syncer:
-    def __init__(self, ctx: AppContext, *, monotonic: Callable[[], float] = time.monotonic):
+    def __init__(
+        self,
+        ctx: AppContext,
+        *,
+        monotonic: Callable[[], float] = time.monotonic,
+        quiet_s: float = QUIET_S,
+        max_defer_s: float = MAX_DEFER_S,
+    ):
         self.ctx = ctx
         self.cfg = ctx.cfg
         self._mono = monotonic
+        self.quiet_s, self.max_defer_s = quiet_s, max_defer_s
+        self._last_enqueue = time.monotonic()
         self._cond = threading.Condition()
         self._queue: collections.deque[str] = collections.deque()
         self._queued: set[str] = set()
@@ -193,6 +207,7 @@ class Syncer:
 
     def enqueue(self, capture_id: str) -> None:
         with self._cond:
+            self._last_enqueue = time.monotonic()
             if capture_id not in self._queued:
                 self._queued.add(capture_id)
                 self._queue.append(capture_id)
@@ -284,6 +299,7 @@ class Syncer:
             return Outcome.SKIPPED
         self.attempts[capture_id] += 1
         try:
+            self._wait_quiet()  # before any file or DB work, even the root check and its error row
             root = self._check_root()
             src_dir, rel = _layout(capture_id, Path(row["dir"]))
             sources = _sources(src_dir, row["sha256"])
@@ -312,6 +328,25 @@ class Syncer:
             },
         )
         return Outcome.OK
+
+    def _pipeline_busy(self) -> bool:
+        with self.ctx.store.read() as conn:
+            return (
+                conn.execute(
+                    "SELECT 1 FROM captures WHERE state IN ('received', 'analyzing') LIMIT 1"
+                ).fetchone()
+                is not None
+            )
+
+    def _wait_quiet(self) -> None:
+        """Defer the copy while captures are arriving or being analysed (at most ``max_defer_s``)."""
+        if self.quiet_s <= 0:
+            return
+        deadline = time.monotonic() + self.max_defer_s
+        while not self._stopped.is_set() and time.monotonic() < deadline:
+            if time.monotonic() - self._last_enqueue >= self.quiet_s and not self._pipeline_busy():
+                return
+            self._stopped.wait(0.05)
 
     def _check_root(self) -> Path:
         root = self.cfg.sync_dir
