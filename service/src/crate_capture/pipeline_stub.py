@@ -25,7 +25,7 @@ from . import events
 from .config import fault
 from .library import AudioMismatch, UnsupportedAudio, wav_info
 from .logging import get_logger
-from .scoring import REASONS, ScoreContext, TrackInfo, failure_result
+from .scoring import ScoreContext, TrackInfo, failure_result
 from .store import captures as cap
 
 if TYPE_CHECKING:
@@ -197,9 +197,7 @@ class StubPipeline:
         except Exception:
             region = meta["region"]
             clip_len = (region["out_frame"] - region["in_frame"]) / meta["audio"]["sample_rate"]
-        # BUFFER_UNREADABLE is registered in F5's REASONS by the leader; until then the result says
-        # ANALYSIS_FAILED and last_error / last_errors carry BUFFER_UNREADABLE.
-        reason = code if code in REASONS else "ANALYSIS_FAILED"
+        reason = code  # ANALYSIS_FAILED or BUFFER_UNREADABLE: both red system reasons in F5's REASONS
         extra = tuple(r for r in json.loads(row.get("ingest_reasons") or "[]") if r != reason)
         sc = ScoreContext(clip_len_s=clip_len, capture_id=cid, track=track_info(meta), system_reasons=extra)
         result = failure_result(reason, sc, ctx.thresholds)

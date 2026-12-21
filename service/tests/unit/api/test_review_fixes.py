@@ -40,8 +40,8 @@ def test_b1_unreadable_buffer_goes_red_and_queue_moves_on(home, damage):
         contracts.validate("capture", body_a)
         assert body_a["level"] == "red" and body_a["needs_review"] is True
         assert body_a["last_error"]["code"] == "BUFFER_UNREADABLE"
-        expected = "BUFFER_UNREADABLE" if "BUFFER_UNREADABLE" in REASONS else "ANALYSIS_FAILED"
-        assert expected in body_a["result"]["system"]["reasons"]
+        assert body_a["result"]["system"] == {"level": "red", "reasons": ["BUFFER_UNREADABLE"]}
+        assert REASONS["BUFFER_UNREADABLE"].severity("system") == "red"
         assert body_a["attempts"] == 1  # unrecoverable: finalised at once, not retried
         assert body_b["result"]["system"]["reasons"] == ["ANALYZER_UNAVAILABLE"]
         evs = Device(c).poll()["events"]
