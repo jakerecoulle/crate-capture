@@ -74,3 +74,18 @@ can see without audio novelty; list it beside T05 in bench.md §6 so assurance X
 `test_cut_off_by_one`, `test_bsf_missing_ring_wrap_inside_buffer`, `test_timeline_jitter_flicker`, `test_float_nan_region_peak`,
 `test_one_silent_channel_quiet_song_split` (behaviour OK). Each M/m test asserts the current (wrong) behaviour; flip the
 assertion when fixing.
+
+## Author response (R1 fixes)
+
+| # | Status | Where |
+|---|---|---|
+| M1 | **Fixed** per leader ruling. `region_active_s` is measured on the region. < 1.0 s active → red `CLIP_TOO_SHORT`; leading/trailing silence > 1.0 s or < 50 % active → yellow `REGION_HAS_GAP`. Your two cases are now red (`test_m1_region_almost_all_silence_is_red`, `test_m1_region_silence_then_a_little_of_b_is_red`), plus edge tests. | `segment.py` plan_segment |
+| M2 | **Fixed** per leader ruling: note + ERROR log at > 6 dB (factor 2) or zero vs non-zero. It stays a note, not a level change (leader). 0.71 vs 0.10 is noted. | `_peaks_disagree` |
+| m1 | **Fixed**: `prepare()` checks rate, frames and channels with `sf.info` before `cut_clip`; tested that no clip.wav is left. | `prepare` |
+| m2 | **Logged**: grid-bound silence is documented in bench.md; the confidence.md row note is for whoever edits that table (F5). | bench.md §7 |
+| m3 | **Logged** as a follow-up for F10 (measure scraper latency, maybe widen the guard). | bench.md §7 |
+| m4 | **Logged** beside T05 in bench.md §6 for assurance X02. | bench.md §6 |
+| nit NaN | **Fixed**: non-finite block → peak 1.0 with no RuntimeWarning. | `cut.py` |
+| nit `_region_peak` | **Fixed**: inlined. | |
+
+Tests: 150 passed in segment, 867 passed in the service suite; ruff clean.

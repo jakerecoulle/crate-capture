@@ -6,8 +6,8 @@ Branch `team/f7-segment`, macOS arm64, Python 3.12 via `uv`. 2026-12-21.
 
 ```
 cd service
-uv run pytest -q tests/unit/segment          # 136 passed in 2.06 s
-uv run pytest -q -m "not slow and not mac"   # 828 passed (whole service suite)
+uv run pytest -q tests/unit/segment          # 150 passed in 1.71 s (after review R1 fixes)
+uv run pytest -q -m "not slow and not mac"   # 867 passed (whole service suite, main merged)
 uv run ruff check src tests && uv run ruff format --check src tests   # clean
 ```
 `test_segment.py` 83, `test_cut.py` 49, `test_properties.py` 4 (hypothesis: H01 300 examples, H02/H04 100, H05 40).
@@ -80,12 +80,20 @@ unchanged so `active_s` is the same function as F4's. At the usual 48 kHz it is 
 | tie | Exact tie between two runs → the earlier one. |
 | meta | `metadata_for_run`: Samplette tempo and key are used only when the Samplette youtube_id equals the run's track. Otherwise they are dropped with a note. Stops another song's metadata from setting the value through M4. |
 
+| M1 (review) | The region itself is measured too (`region_active_s`). Active audio in the region < 1.0 s → red `CLIP_TOO_SHORT`. Leading or trailing silence > 1.0 s, or < 50 % active → yellow `REGION_HAS_GAP`. 0.1 s music + 29.9 s silence → red. |
+| M2 (review) | `PEAK_MISMATCH` note (+ ERROR log) when meta peak and sample peak differ by > 6 dB or zero vs non-zero. Note only, no level change. |
+| m1 (review) | `prepare()` checks rate, frames and channels against the file before cutting: no clip.wav is written for a rejected meta. |
+
 **Timeline missing + two songs, no gap (T05).** Result: only `TIMELINE_MISSING` (yellow). F7 cannot see a crossfade. This is the known
 residual risk: phase jumps, estimator disagreement and the yellow cap are what stop it being green. Assurance X02 checks it.
 
+**One-entry Samplette timeline + an unscraped track change (review m4).** Quieter than T05: no reason at all, and the first
+track's metadata is used. F7 has no audio-novelty detector; same residual as T05, assurance X02 should cover both.
+
 ## 7. Known weaknesses / for the leader
 
-- The new codes are not in F5's `REASONS` yet (ruling: follow-up). Until then `score()` rejects them as caller reasons, so F12 must add the rows first.
+- The five new codes are in F5's `REASONS` on main (e8e9fba, merged here).
 - The segment constants live in `SegmentParams` defaults because `thresholds.toml` has no `[segment]` table and F5's loader is strict.
+- Timeline latency beyond ±250 ms (scraper poll, review m3) is not modelled: follow-up for F10 to measure it.
 - `SILENT_INPUT` uses F4's mono mix. An anti-phase stereo region is not `SILENT_CAPTURE`, but it is `SILENT_INPUT` (red either way).
 - Silence is measured on the 50 ms grid, so a 1.50 s gap that is not aligned to the grid can count as 29 frames and not split (pinned in tests with aligned gaps).

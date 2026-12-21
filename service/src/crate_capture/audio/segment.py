@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import soundfile as sf
 
 from crate_capture.audio import io
 from crate_capture.audio.cut import ClipInfo, cut_clip
@@ -47,6 +48,13 @@ class SegmentParams:
     """Audio this near a track change is not in any run; a region edge this near: TRACK_BOUNDARY_NEAR."""
     silent_active_s: float = 1.0
     clip_min_s: float = 1.0
+    """Clip shorter than this, or with less active audio than this: CLIP_TOO_SHORT (red)."""
+    gap_edge_s: float = 1.0
+    """Leading or trailing silence in the region longer than this: REGION_HAS_GAP."""
+    region_active_min: float = 0.5
+    """Active share of the region below this: REGION_HAS_GAP."""
+    peak_mismatch_db: float = 20.0 * math.log10(2.0)
+    """Meta peak vs sample peak further apart than this (a factor of 2): note PEAK_MISMATCH."""
     frame_s: float = io.FRAME_S
 
     def __post_init__(self) -> None:
@@ -54,7 +62,13 @@ class SegmentParams:
             v = getattr(self, k)
             if not (isinstance(v, int | float) and math.isfinite(v) and v > 0):
                 raise ValueError(f"SegmentParams.{k} must be a finite number > 0, got {v!r}")
-        for k in ("boundary_guard_s", "silent_active_s"):
+        for k in (
+            "boundary_guard_s",
+            "silent_active_s",
+            "gap_edge_s",
+            "region_active_min",
+            "peak_mismatch_db",
+        ):
             v = getattr(self, k)
             if not (isinstance(v, int | float) and math.isfinite(v) and v >= 0):
                 raise ValueError(f"SegmentParams.{k} must be a finite number >= 0, got {v!r}")
@@ -91,6 +105,8 @@ class SegmentPlan:
     timeline_present: bool
     region_spans_tracks: bool
     reasons: tuple[str, ...]
+    region_active_s: float = 0.0
+    """Active seconds of the region itself (``clip.wav``), on the region's own 50 ms grid."""
     track: dict[str, Any] | None = None
     boundaries: tuple[int, ...] = ()
     """Rebased track-change frames inside the buffer (for tests and the bench)."""
@@ -277,8 +293,13 @@ def _edge_label(frame: int, side: str, n: int, zones: list[Zone]) -> str:
     return "max"
 
 
-def _region_peak(mono: np.ndarray, a: int, b: int) -> float:
-    return io.peak(mono[a:b])
+def _peaks_disagree(meta_pk: float, pk: float, db: float) -> bool:
+    """Zero vs non-zero, or more than ``db`` apart (review M2: a free end-to-end alignment check)."""
+    if (meta_pk == 0.0) != (pk == 0.0):
+        return True
+    if meta_pk == 0.0:
+        return False
+    return abs(20.0 * math.log10(pk / meta_pk)) > db
 
 
 def plan_segment(
@@ -349,16 +370,28 @@ def plan_segment(
     bounded = (_edge_label(seg[0], "start", n, zones), _edge_label(seg[1], "end", n, zones))
     active = io.active_seconds(mono[seg[0] : seg[1]], sr, p.silence_dbfs, p.frame_s)
 
-    if (b - a) / sr < p.clip_min_s:
+    # The region itself (what Live gets): review M1. Leading/trailing silence > gap_edge_s or under half
+    # active -> REGION_HAS_GAP; under clip_min_s of active audio (or of clip) -> CLIP_TOO_SHORT.
+    rdb = io.frame_dbfs(mono[a:b], sr, p.frame_s)
+    rsil = rdb < p.silence_dbfs
+    region_active = float(np.count_nonzero(~rsil) * p.frame_s)
+    lead = int(np.argmax(~rsil)) if (~rsil).any() else len(rsil)
+    trail = int(np.argmax(~rsil[::-1])) if (~rsil).any() else len(rsil)
+    if (b - a) / sr < p.clip_min_s or region_active < p.clip_min_s:
         reasons.append("CLIP_TOO_SHORT")
+    elif (
+        max(lead, trail) * p.frame_s > p.gap_edge_s + 1e-9
+        or region_active < p.region_active_min * len(rsil) * p.frame_s
+    ):
+        reasons.append("REGION_HAS_GAP")
     h = meta.get("capture_health") or {}
     if h.get("clamped_start") is True:
         reasons.append("REGION_CLAMPED")
-    pk = _region_peak(mono, a, b) if region_peak is None else float(region_peak)
+    pk = io.peak(mono[a:b]) if region_peak is None else float(region_peak)
     meta_pk = h.get("peak")
     if pk == 0.0:
         reasons.append("SILENT_CAPTURE")
-    if meta_pk is not None and (meta_pk == 0.0) != (pk == 0.0):
+    if meta_pk is not None and _peaks_disagree(float(meta_pk), pk, p.peak_mismatch_db):
         notes.append("PEAK_MISMATCH")
         log.error(
             "region peak from the samples disagrees with capture_health.peak",
@@ -381,6 +414,7 @@ def plan_segment(
         segment=seg,
         bounded_by=bounded,
         active_s=active,
+        region_active_s=region_active,
         timeline_present=tl.present,
         region_spans_tracks=spans,
         reasons=tuple(sorted(dict.fromkeys(reasons))),
@@ -425,6 +459,16 @@ def prepare(
 
     Raises ``SegmentError`` / ``CutError`` / ``io.UnsupportedAudio``; never substitutes a default segment.
     """
+    try:
+        info = sf.info(str(buffer_path))
+    except Exception as e:  # missing / unreadable: same error type as io.load_audio
+        raise io.UnsupportedAudio(f"unreadable audio: {buffer_path}: {e}") from e
+    audio = meta.get("audio") or {}
+    for key, have in (("sample_rate", info.samplerate), ("frames", info.frames), ("channels", info.channels)):
+        if audio.get(key) not in (None, have):
+            raise SegmentError(
+                f"meta audio.{key} {audio.get(key)} != file {have}"
+            )  # before any clip is written
     region = meta.get("region") or {}
     clip = cut_clip(buffer_path, region.get("in_frame"), region.get("out_frame"), Path(clip_path))
     au = io.load_audio(buffer_path)

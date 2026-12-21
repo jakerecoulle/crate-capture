@@ -13,10 +13,11 @@ from crate_capture.audio.segment import (
     SegmentParams,
     metadata_for_run,
     plan_segment,
+    prepare,
     silence_runs,
 )
 
-from .buffers import make_buffer, make_meta, mono
+from .buffers import make_buffer, make_meta, mono, write_wav
 
 SR = 8000
 
@@ -524,3 +525,71 @@ def test_metadata_used_only_for_the_runs_track():
     assert metadata_for_run(m, plan_segment(y, SR, m)) == (None, None, "META_OTHER_TRACK")
     m = _with_samplette(make_meta(len(y), SR, region_s=(120, 150)), "B")
     assert metadata_for_run(m, plan_segment(y, SR, m)) == (None, None, "META_TRACK_UNKNOWN")
+
+
+# ---------------------------------------------------------------- review R1 fixes (M1, M2)
+
+
+def gap_buffer():
+    y, _ = make_buffer([("A", 60, "tone:220"), ("gap", 40, "silence"), ("B", 80, "tone:330")], SR)
+    return mono(y)
+
+
+def test_m1_region_almost_all_silence_is_red():
+    p = plan(gap_buffer(), region_s=(59.9, 90), tracks=[(0, "A")])  # 0.1 s music + 29.9 s silence
+    assert "CLIP_TOO_SHORT" in p.reasons and p.level == "red" and p.skip_analysis
+    assert p.region_active_s == pytest.approx(0.1, abs=0.05)
+
+
+def test_m1_region_silence_then_a_little_of_b_is_red():
+    p = plan(gap_buffer(), region_s=(70, 100.2), tracks=[(0, "A")])
+    assert "CLIP_TOO_SHORT" in p.reasons and p.level == "red"
+
+
+@pytest.mark.parametrize(
+    ("region", "gap"),
+    [((58, 75), True), ((55, 61.5), True), ((55, 60.9), False), ((99, 130), False), ((98.5, 130), True)],
+)
+def test_m1_leading_or_trailing_silence_over_1s_is_gap(region, gap):
+    p = plan(gap_buffer(), region_s=region, tracks=[(0, "A")])
+    assert ("REGION_HAS_GAP" in p.reasons) is gap
+    assert "CLIP_TOO_SHORT" not in p.reasons
+
+
+def test_m1_under_half_active_is_gap():
+    y, _ = make_buffer(
+        [
+            ("A", 10, "tone:220"),
+            ("q", 0.9, "silence"),
+            ("B", 1.0, "tone:220"),
+            ("q2", 0.9, "silence"),
+            ("C", 10, "tone:220"),
+        ],
+        SR,
+    )
+    p = plan(mono(y), region=(int(10.0 * SR), int(12.8 * SR)), tracks=[(0, "A")])
+    assert p.reasons == ("REGION_HAS_GAP",)  # 1.0 of 2.8 s active (36 %), edges 0.9 s each
+    y2, _ = make_buffer([("A", 10, "level:-60"), ("B", 1.2, "tone:220"), ("C", 10, "level:-60")], SR)
+    p2 = plan(mono(y2), region=(int(9.5 * SR), int(11.9 * SR)), tracks=[(0, "A")])
+    assert p2.reasons == ()  # 1.2 of 2.4 s active, edges 0.5 / 0.7 s: exactly 50 % is not under half
+
+
+@pytest.mark.parametrize(
+    ("meta_pk", "noted"), [(0.71, True), (0.19, False), (0.21, True), (0.05, True), (0.1, False)]
+)
+def test_m2_peak_mismatch_over_6db(meta_pk, noted):
+    y, _ = ab()  # tone peak 0.1
+    p = plan(y, region_s=(120, 150), tracks=[(0, "A")], peak=meta_pk)
+    assert ("PEAK_MISMATCH" in p.notes) is noted
+    assert p.reasons == ()  # a note, never a level change
+
+
+def test_m1_prepare_validates_before_cutting(tmp_path):
+    y, _ = make_buffer([("A", 5, "tone:220")], 8000, 2)
+    src = write_wav(tmp_path / "b.wav", y, 8000)
+    for key, val in (("sample_rate", 44100), ("frames", 3), ("channels", 1)):
+        meta = make_meta(len(y), 8000, (1, 2), channels=2)
+        meta["audio"][key] = val
+        with pytest.raises(SegmentError):
+            prepare(src, meta, tmp_path / "clip.wav")
+        assert not (tmp_path / "clip.wav").exists()

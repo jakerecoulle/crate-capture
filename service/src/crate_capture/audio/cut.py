@@ -132,8 +132,11 @@ def cut_clip(
                 for blk in _stream(src, in_frame, n, dtype):
                     h.update(_le(blk))
                     if blk.size:
-                        m = np.nanmax(np.abs(blk.astype(np.float64)))
-                        pk = max(pk, float(m) if np.isfinite(m) else 1.0)
+                        x = np.abs(blk.astype(np.float64))
+                        if not np.isfinite(x).all():  # NaN/Inf in a float buffer: not silent
+                            pk = max(pk, _scale(dtype))
+                        else:
+                            pk = max(pk, float(x.max()))
                     out.write(blk)
             want = h.hexdigest()
             if dest.exists():

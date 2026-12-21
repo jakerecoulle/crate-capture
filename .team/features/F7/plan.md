@@ -79,11 +79,11 @@ metadata_for_run(meta, plan) -> (t_meta, k_meta, note | None)
 |---|---|---|
 | `REGION_SPANS_TRACKS` | red | a boundary strictly inside (in, out) |
 | `TRACK_BOUNDARY_NEAR` | yellow | a boundary within 0.25 s of `in` or `out` (inside or outside) |
-| `REGION_HAS_GAP` | yellow | a silence run lies inside or across the region and no boundary is in it |
+| `REGION_HAS_GAP` | yellow | a silence run strictly inside the region (no boundary in it); or leading/trailing silence > 1.0 s; or < 50 % of the region active |
 | `TIMELINE_MISSING` | yellow | no identified track entry |
 | `META_INCOMPLETE` | yellow | `buffer_start_frame` missing, or the timeline does not fit the buffer |
 | `REGION_CLAMPED` | yellow | `capture_health.clamped_start == true` |
-| `CLIP_TOO_SHORT` | red | clip < 1.0 s |
+| `CLIP_TOO_SHORT` | red | clip < 1.0 s, or < 1.0 s of active audio in the region |
 | `SILENT_CAPTURE` | red | region peak recomputed from the samples is 0 (samples win; mismatch with meta -> note) |
 | `SILENT_INPUT` | red | segment `active_s < 1` |
 
