@@ -1,0 +1,13 @@
+.DS_Store
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+.output/
+.wxt/
+dist/
+.env*
+!.env.example
+*.wav
+!**/fixtures/**/*.wav
+.pytest_cache/

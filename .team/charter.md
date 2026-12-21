@@ -1,0 +1,38 @@
+# Charter: crate-capture
+
+**Goal:** one hotkey on samplette.io puts the playing sample into the open Ableton Live set as a new, warped audio track labeled with BPM and key — and loudly flags any result the system isn't confident about.
+
+Full approved design: `.team/inputs/design-doc.md`.
+
+## Requirements
+- **R1 (top priority)** Every BPM and key result carries a green/yellow/red confidence; yellow/red always alert the user (clip color + "?" name, device "Needs review" list, macOS notification, extension badge). Silent-error rate (wrong-but-green ÷ all green) is measured on a golden set and gated in CI.
+- **R2** Capture: arm a Samplette tab once; hotkey marks in/out; lossless WAV (PCM) of the marked region plus the whole ring buffer for analysis; Samplette metadata (title, artist, year, YouTube id, key/tempo when present) attached.
+- **R3** Analysis: BPM, first downbeat, key (with runner-up), fused with metadata per the fusion rule.
+- **R4** Insert: Max for Live device creates a new audio track, loads the clip, names track (artist – title) and clip (BPM · key), colors by confidence, warps to project tempo (downbeat on beat 0).
+- **R5** Analyze-in-Live: selecting an audio clip (or dropping a file) shows key/BPM/confidence in the device; Apply writes name/color/warp.
+- **R6** Cloud copy of every capture, off the critical path, tolerant of being offline.
+- **R7** Runs locally for $0: launchd-managed service, unpacked extension, frozen .amxd.
+- **R8** CI on GitHub Actions: unit tests for all parts, golden-set accuracy + calibration gate for analysis.
+- **R9** Robustness: device queues events while Node for Max is down; service survives restarts; no data loss on failure.
+
+## Deliverables
+1. Monorepo `crate-capture` (GitHub, private): `extension/`, `service/`, `device/`, `docs/`, `.github/workflows/`.
+2. Install/run docs (one-page setup), launchd plist, build scripts.
+3. Golden-set harness + calibration report (labels supplied by user; synthetic fixtures meanwhile).
+4. Green CI.
+
+## Non-goals (v1)
+Other DAWs; automatic stems; dragging session clips onto the device; downloading from YouTube; multi-user/auth; v2 cloud worker (Modal/Supabase) unless the user creates accounts.
+
+## Priorities
+R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
+
+## Authority
+- **Leader decides:** design trade-offs within scope, choosing architect proposals, feature order, deferring minor concerns, local commits/merges, **pushing to GitHub, creating the repo, GitHub Actions/CI/CD** (user authorized 2026-12-20).
+- **Ask the user:** scope changes, anything costing money or creating accounts (R2, Supabase, Modal, Chrome Web Store), publishing, deleting data, labeling the golden set (needs their ears), taste calls on UX.
+- **Cloud copy v1:** a configurable local sync folder (e.g. iCloud Drive / Google Drive desktop folder) — no new accounts.
+
+## Decision log
+- 2026-12-20 — Design doc approved by user; used as charter source. User said "lets go, max swarm", so architecture starts without a separate charter confirmation.
+- 2026-12-20 — Repo name `crate-capture` (sibling of user's `crate-dig`), private on GitHub.
+- 2026-12-20 — v1 cloud copy = sync folder; R2/Supabase/Modal deferred until user opts into accounts.
