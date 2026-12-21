@@ -43,3 +43,7 @@ Data: `.team/features/F9/it/results.json` (all measurements), spec and config al
 | 3 | Coverage gap (not a defect) | Not run here: a real 10 min outage (bench specs skipped; failure counts, not wall time, were exercised), branded Chrome, real storage quota, OS notification dismissal by click (dismiss done through the popup button), manual M01-M04 on the user's Mac. | n/a | leader: schedule M01-M04 with F20 |
 
 Not defects, for the record: the dead-letter notification count equals the number of dead captures; `chrome.notifications.clear` is called twice for SERVICE_UNREACHABLE in T2 (dismiss, then recovery), while the "alert cleared" event fires once.
+
+## Re-run on tip
+
+Tip 19783a6 (plus assurance commits) merged with main 2779197 in a throwaway worktree: vitest 341 passed, `wxt build` ok, `it/` 8 of 8 pass, 70 schema checks 0 failed. Verdict unchanged: **SHIP WITH FOLLOW-UPS** (concerns 1-3 stand; no new findings).
