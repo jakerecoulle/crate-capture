@@ -45,6 +45,7 @@ class Store:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=FULL")  # an acked capture survives power loss
+        self.conn.execute("PRAGMA fullfsync=ON")  # macOS: F_FULLFSYNC, not just the drive cache
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.execute("PRAGMA busy_timeout=5000")
         self._depth = 0

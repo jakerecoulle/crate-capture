@@ -13,11 +13,13 @@ tests can make each one fail or record the call order.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import shutil
 import struct
+import sys
 import time
 import uuid
 from dataclasses import dataclass
@@ -35,8 +37,19 @@ TMP = ".tmp"
 # --- OS hooks (monkeypatched by fault-injection tests) ---------------------------------------------------
 
 
-def _fsync(fd: int) -> None:
+def _sync_fd(fd: int) -> None:
+    """On macOS ``fsync`` only reaches the drive's cache; ``F_FULLFSYNC`` reaches the platter/flash."""
+    if sys.platform == "darwin":
+        try:
+            fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
+            return
+        except OSError:
+            pass  # not supported by this filesystem: fall back
     os.fsync(fd)
+
+
+def _fsync(fd: int) -> None:
+    _sync_fd(fd)
 
 
 def _rename(src: Path, dst: Path) -> None:
@@ -46,7 +59,7 @@ def _rename(src: Path, dst: Path) -> None:
 def _fsync_dir(path: Path) -> None:
     fd = os.open(path, os.O_RDONLY)
     try:
-        os.fsync(fd)
+        _sync_fd(fd)
     finally:
         os.close(fd)
 

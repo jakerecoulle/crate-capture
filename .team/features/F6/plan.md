@@ -15,7 +15,7 @@ Inputs: spec §3.1, §3.3, §3.4, §6 F6, amendments B1/m5/T17, wave-2 rulings F
 | `library.py` | Write-once library. `Library.ingest_tmp()`, `commit()` (fsync file → rename → fsync dir), `sweep_tmp()`, WAV header parser (`wav_info`: PCM s16/s24/f32, mono/stereo, EXTENSIBLE; else `UnsupportedAudio`), `write_region()` (frame-exact byte slice, the stub's own slicer, ruling A1), `write_json()` |
 | `events.py` | `EventHub` (thread-safe wake for parked long-polls), `append_insert()`, `poll()`, `ack()`, lease and cursor logic, stale/offline flags, retention prune |
 | `pipeline_stub.py` | `StubPipeline` (implements the `Pipeline` protocol in `app.py`): picks `received` captures in arrival order; attempts+1 committed first; cuts `clip.wav`; `failure_result("ANALYZER_UNAVAILABLE")` (or `SILENT_CAPTURE` when `peak == 0`, ruling A8); result file + DB result + insert event in one txn; attempts==3 → `ANALYSIS_FAILED` |
-| `alerts.py`, `sync.py` | No-op stubs that **do not pretend**: `alerts.notify()` logs WARNING "alert channel not implemented", records an `ALERT_UNAVAILABLE`… see decision D7; `sync.backlog()` returns 0 when no sync dir is configured |
+| `alerts.py`, `sync.py` | No-op stubs that **do not pretend**: `alerts.notify()` logs WARNING "alert channel not implemented" and returns False (caller records `ALERT_FAILED`, D7); `sync.backlog()` returns 0 when no sync dir is configured |
 | `app.py` | `create_app(config, *, pipeline=None, clock=None)`. Lifespan: open store, migrate, sweep tmp, recover `analyzing → received`, re-append missing events for `delivering` rows, prune events, start pipeline. Middleware: Host check (421), Origin check (403). Error handlers → `error.v1`. Auto-includes every `api/*` module's `router` |
 | `api/captures.py` | `POST /v1/captures` (streaming multipart), `GET /v1/captures/{id}`, `GET /v1/captures`, `GET /v1/captures/{id}/audio/{clip,buffer}`, `POST …/redeliver`, `POST …/dismiss` |
 | `api/events.py` | `GET /v1/events`, `POST /v1/events/{seq}/ack` |
@@ -43,6 +43,8 @@ Device: GET /events (lease) ──► ack ──► CAS delivering → inserted 
 - **needs_review** (A6): every non-green capture until reviewed; dismiss doesn't clear it.
 
 ## Decisions (beyond spec/rulings)
+
+Final list, with numbers as built: bench.md §4.
 
 - D1 Error statuses not in §3.1: 500 `INTERNAL` (r=true) for storage failures and bugs; 421 `MISDIRECTED` (Host, A9); 409 `ACK_CONFLICT` (A5); 400 `BAD_REQUEST`.
 - D2 Lists sort oldest first (`created_at`), limit default 50, max 500.
