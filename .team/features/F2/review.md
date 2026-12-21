@@ -84,3 +84,28 @@ None beyond the majors below. M1 alone blocks acceptance until a re-run of SELFT
 - **M5 fixed.** FakeLom now has the tail, the 2-reported-marker floor and no-op adds on an occupied beat, with one test each. The self-test test uses a 41-track set. SELFTEST.md asks for a fresh set (any track count).
 - m1 fixed (see M4). m3 fixed (`track_id`, `track_name` on `CLIP_CREATE_FAILED`). m4 fixed (casing note removed: main is UPPER; `clip_mode=region`). m5 fixed (docs say 6 rounds max, 2 observed in FakeLom).
 - m2 argued: LiveAPI exposes no stable id for `live_set` across engines to compare against. The role check plus the before/after id diff (exactly one new track) is the effective guard.
+
+## Re-review (2026-12-21, commits 2adc176 + d5a00b2)
+
+**Verdict: APPROVE**
+
+What I checked:
+- `node --test` in `device/`: 87/87 pass. Python unittests: 10/10 pass.
+- `git diff 2950a6b..HEAD`.
+- The Live 12.4.16 logs `st2.txt` (pass=28, fail=0) and `st3.txt` (7/7 duplicates; m6 gives 19, 59, 14).
+
+| # | Status | Evidence |
+|---|---|---|
+| M1 tail marker | Resolved | `isTail`/`unmatched` in `lom.js` ignore exactly one marker at `last + 1/32`. In Live, `markers_equal_plan` passes for all 3 fixtures, and `tail_marker` is reported. |
+| M2 `color_index` | Resolved | `set_clip_color` stores `color_index_set` before any failure marking. `COLOR_INDEX` = 19/59/14, and readback checks it (`color_index` passes in st2). |
+| M3 duplicate masking | Resolved | The found clip is verified with `readback`. A mismatch gives `PREVIOUS_INSERT_FAILED`, with no edit. The gap for a clip-less `? capture failed` track is documented. |
+| M4 equality only with replace | Resolved | `validate` requires `set_warping` and `remove_existing_warp_markers` before the first add, and equality is now always checked. |
+| M5 FakeLom vs Live | Resolved | FakeLom now models the tail and the 2-reported-marker floor. A replay test covers the first Live log, and the real SELFTEST passes. |
+| m1, m3, m4, m5 | Resolved | — |
+| m2 | Argument accepted | The id diff (exactly one new track) is the effective guard. |
+
+New minors (non-blocking; follow-ups):
+- **n1.** The tail segment plays at Live's guessed tempo. It is harmless only when the plan's last marker sits at the file end, which is how the fixtures now do it. Nothing enforces this for production plans.
+  - Add a note to F5/F8: the last marker goes at `clip.wav` end, or `validate` warns when it does not.
+- **n2.** `PREVIOUS_INSERT_FAILED` also fires if the user renames or recolours a successfully inserted clip before a crash-redelivery. Rare, and loud rather than wrong. F8 should map the code, and the ack error-code list should include it.
+- **n3.** For acceptance, not this merge: SELFTEST rows 7–9 (8 bars by ear at 120/97, new set at 97) are still pending with the user. Both Live runs used the 41-track set, not a fresh one.
