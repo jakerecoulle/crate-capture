@@ -40,7 +40,7 @@ def base_signals() -> dict[str, Any]:
             "beats_per_bar": 4,
         },
         "sk_top": [["D minor", 0.41], ["F major", 0.22]],
-        "sk_margin": 0.19,
+        "sk_margin": 0.6,
         "sk_vote": 0.83,
         "es_key": ["D minor", 0.74],
         "t_meta": None,

@@ -50,7 +50,7 @@ def signals(bpm: float, key: str, es_key: str | None = None) -> dict:
         "schema": "signals/1", "active_s": 79.0, "n_beats": 118, "t_bt": bpm, "t_es": bpm, "c_es": 3.5,
         "drift": 0.006, "ibi_cv": 0.012, "phase_jumps": 0,
         "downbeat": {"n": 29, "spacing_mode": 4, "spacing_share": 0.93, "anchor_s": 0.412, "beats_per_bar": 4},
-        "sk_top": [[key, 0.41], ["F major", 0.22]], "sk_margin": 0.19, "sk_vote": 0.83,
+        "sk_top": [[key, 0.41], ["F major", 0.22]], "sk_margin": 0.6, "sk_vote": 0.83,
         "es_key": [es_key or key, 0.74], "t_meta": None, "k_meta": None,
         "health": {"dropped_quanta": 0, "playback_rate": None, "timeline_present": True, "region_spans_tracks": False},
         "beats_clip_s": [0.412 + i * p for i in range(118)], "lsfit": {"period_s": p, "intercept_s": 0.412},

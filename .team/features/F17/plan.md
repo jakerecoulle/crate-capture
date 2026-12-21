@@ -2,10 +2,10 @@
 
 Branch `team/f17-reviews`. Author: developer. 2026-12-21.
 
-**Missing rulings.** `wave3-rulings.md` has no F17 section yet (only F12/F13/F16). Per its rule ("when unsure,
-take the R1-safe reading, log it in plan.md") I adopt the test plan's suggested answers A1-A12 and F14 A3
-(a bare Apply is not a label). Every choice below marked **[D#]** is such a reading; the leader can overturn
-any of them.
+**Rulings.** Written before `wave3-rulings.md` had an F17 section, using the test plan's suggested A1-A12
+(R1-safe readings, marked **[D#]**). The F17 rulings landed later (merged from main) and accept A1-A12 and
+F14 A3 as suggested; one stricter choice remains: the service's own origins are allowed only on the page's
+routes, not everywhere (D7).
 
 ## Files
 
