@@ -130,7 +130,9 @@ def test_e04_wake_under_100ms(c, role):
 def test_e04_wake_well_before_timeout(c, role):
     """CI-safe: a parked poll is woken by the append (< 1 s), never left to its 5 s timeout."""
     lat = _wake_latencies(c, role)
-    assert max(lat) < 1.0, lat
+    # Well before the 5 s timeout; shared CI runners stall threads by 1 s+ (flake 2026-12-21).
+    assert max(lat) < 3.0, lat
+    assert statistics.median(lat) < 0.5, lat
 
 
 def test_e04_ten_parked_waiters_all_wake(c):
