@@ -1,0 +1,64 @@
+# F11 golden gate (spec §4.6, amendment M3). Snapshots only: no audio, no model weights (CRATE_CI=1).
+# Called by ci.yml on every PR and push (no path filter: it is cheap), so `ci-ok` sees its result; F18's
+# release workflow reuses it through workflow_call.
+name: golden
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UV_PYTHON_PREFERENCE: only-managed
+  CRATE_CI: "1"   # S-KEY loader refuses to load non-commercial weights; snapshot extraction refuses to run
+
+jobs:
+  golden:
+    name: golden
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: service
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version-file: service/pyproject.toml
+          enable-cache: true
+          cache-dependency-glob: service/uv.lock
+      - name: uv sync --frozen
+        run: uv sync --frozen
+      - name: Gate G1-G7 on the committed snapshots
+        run: uv run --frozen crate-golden eval --json "$RUNNER_TEMP/golden.json" --report "$RUNNER_TEMP/calibration-report.md"
+      - name: Mutation test (accept-everything thresholds must fail the gate with G3)
+        run: |
+          set +e
+          uv run --frozen crate-golden eval \
+            --snapshots tests/golden/known_wrong.jsonl \
+            --labels tests/golden/known_wrong_labels.csv \
+            --baseline tests/golden/known_wrong_baseline.json \
+            --silver tests/golden/none.csv \
+            --thresholds tests/golden/mutant_thresholds.toml | tee "$RUNNER_TEMP/mutant.txt"
+          code=${PIPESTATUS[0]}
+          set -e
+          if [[ "$code" != "1" ]]; then echo "::error::mutation run exited $code (want 1: a gate failure)"; exit 1; fi
+          grep -q '^G3 FAIL' "$RUNNER_TEMP/mutant.txt" || { echo "::error::mutation run did not fail G3"; exit 1; }
+          grep -q '^G1 PASS' "$RUNNER_TEMP/mutant.txt" || { echo "::error::mutation run failed G1 (stale known_wrong)"; exit 1; }
+          echo "mutation test OK: the gate fails on accept-everything thresholds"
+      - name: Harness tests
+        run: uv run --frozen pytest -q tests/golden
+      - name: Upload calibration report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: calibration-report
+          path: |
+            ${{ runner.temp }}/calibration-report.md
+            ${{ runner.temp }}/golden.json
+            ${{ runner.temp }}/mutant.txt
+          if-no-files-found: warn

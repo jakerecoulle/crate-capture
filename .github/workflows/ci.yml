@@ -315,10 +315,13 @@ jobs:
       - name: Lint the rendered launchd template
         run: uv run --no-project --python 3.12 scripts/ci/plist_lint.py
 
+  golden:   # F11 golden gate (ruling A20): every PR, snapshots only, < 2 min
+    uses: ./.github/workflows/golden.yml
+
   ci-ok:
     # The only required check. Pass = changes succeeded and every other job passed or was skipped.
     name: ci-ok
-    needs: [changes, service, contracts, extension, capture-e2e, device, plist-lint]
+    needs: [changes, service, contracts, extension, capture-e2e, device, plist-lint, golden]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
