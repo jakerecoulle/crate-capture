@@ -1,9 +1,9 @@
 # Chrome capture: 5-minute checklist
 
-Tick each box, then tell Claude which (if any) failed.
+Just tell Claude the numbers that passed or failed, e.g. "2–5 ok, 6 failed". Claude ticks the boxes.
 
 **Setup (1 min)**
-- [ ] 1. Open `chrome://extensions`, turn on **Developer mode** (top right), click **Load unpacked**, and pick this folder:
+- [x] 1. Open `chrome://extensions`, turn on **Developer mode** (top right), click **Load unpacked**, and pick this folder:
       **Dev › crate-capture › CrateCapture-Chrome** (full path: `/Users/me/Dev/crate-capture/CrateCapture-Chrome`).
       Tip: in the picker, press **⌘⇧G** and paste that path. ✅ It loads with no red errors.
 
