@@ -345,13 +345,13 @@ def test_e16_lease_expiry(c, clock):
     a.poll()
     clock.advance(1)
     assert b.poll()["lease"] == "observer"
-    clock.advance(58.5)  # holder silent 59.5 s: keeps it
+    clock.advance(28.5)  # holder silent 29.5 s: keeps it (F6b TTL 30 s)
     assert b.poll()["lease"] == "observer"
-    clock.advance(1)  # holder silent 60.5 s: lost
+    clock.advance(1)  # holder silent 30.5 s: lost
     assert b.poll()["lease"] == "inserter"
     assert a.poll()["lease"] == "observer"
     assert c.get("/v1/status").json()["inserter"]["instance"] == b.instance
-    clock.advance(61)
+    clock.advance(31)
     assert c.get("/v1/status").json()["inserter"] is None
 
 
@@ -394,7 +394,7 @@ def test_e17_flapping_never_loses_or_duplicates(c, clock):
     acked: dict[int, str] = {}
     for i in range(50):
         d = devs[i % 2]
-        clock.advance(61 if i % 5 == 0 else 1)  # a holder silent > 60 s loses the lease
+        clock.advance(61 if i % 5 == 0 else 1)  # a holder silent > TTL loses the lease
         b = d.poll()
         for e in b["events"]:
             if e["type"] == "capture.insert":

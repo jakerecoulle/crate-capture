@@ -34,9 +34,17 @@ class Config:
     port: int = DEFAULT_PORT
     stale_after_s: float = 7200.0
     offline_window_s: float = 60.0
-    lease_timeout_s: float = 60.0
+    lease_timeout_s: float = 30.0
+    """Lease TTL (F6b): a holder that has not renewed (poll, ack) for this long loses the lease. Covers the
+    device's op list (15 s) + ack (10 s) gap with margin; an in-flight insert is protected separately."""
+    inflight_timeout_s: float = 60.0
+    """F6b review B1: an insert delivered to an instance stays bound to it (never delivered to another one)
+    until acked or this long after delivery, whatever the lease does. Then it goes out flagged redelivery."""
+    lease_renew_s: float = 5.0
+    """F6b: a parked long-poll re-touches the lease this often, so the TTL is independent of the poll
+    timeout. ``load_config`` keeps ``2 * lease_renew_s <= lease_timeout_s``."""
     poll_default_timeout_s: float = 25.0
-    poll_max_timeout_s: float = 30.0  # < lease_timeout_s: a parked holder never looks silent
+    poll_max_timeout_s: float = 30.0
     poll_batch: int = 20
     max_audio_bytes: int = 256 * 1024 * 1024
     max_meta_bytes: int = 1024 * 1024
@@ -149,6 +157,13 @@ def load_config(env: Mapping[str, str] = os.environ) -> Config:
             cfg = replace(cfg, port=int(env["CRATE_CAPTURE_PORT"]))
         except ValueError as e:
             raise ConfigError(f"CRATE_CAPTURE_PORT must be an integer: {e}") from e
+    if not (0 < cfg.lease_renew_s and 2 * cfg.lease_renew_s <= cfg.lease_timeout_s):
+        raise ConfigError(
+            f"lease_renew_s ({cfg.lease_renew_s}) must be > 0 and at most half of lease_timeout_s"
+            f" ({cfg.lease_timeout_s})"
+        )
+    if cfg.inflight_timeout_s < cfg.lease_timeout_s:
+        raise ConfigError("inflight_timeout_s must be >= lease_timeout_s")
     if not 0 <= cfg.port < 65536:
         raise ConfigError(f"port {cfg.port} out of range")
     check_library_path(cfg.library_dir, env)
