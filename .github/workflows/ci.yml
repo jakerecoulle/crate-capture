@@ -160,7 +160,8 @@ jobs:
           # Python: service/tests/contract. Node: whichever of extension/device is on this branch.
           for dir in service/tests extension/tests device/test; do
             [[ -d "${dir%%/*}" ]] || continue
-            if grep -rqs "contracts/examples" "$dir"; then
+            # matches "contracts/examples" and path joins like "contracts" / "examples"
+            if grep -rqsE 'contracts[^A-Za-z0-9]{1,8}examples' "$dir"; then
               echo "ok: $dir reads contracts/examples"
             else
               echo "::warning::$dir has no test that reads contracts/examples (Wave 1 clarification, F1)"
