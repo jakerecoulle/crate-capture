@@ -10,7 +10,7 @@ I could not drive Live: the computer-use access request for Ableton Live timed o
 |---|---|---|
 | Fixtures | `uv run --python 3.12 --with numpy --with soundfile python device/spike/make_fixtures.py` + onset check | 120 BPM / 16.75 s, first click at 0.25002 s; 93 BPM / 21.645 s, first click at 0.50002 s (1-sample sine zero crossing) |
 | .amxd container format | Parsed Live's bundled `Max Audio Effect.amxd`: `ampf`,u32 4,`aaaa`,`meta`,u32 4,u32 0,`ptch`,u32 len, JSON + `\n\0`. `amxdtype` 1633771873 = 'aaaa'. Our reader round-trips the template's JSON | Header format matches; Live loading our file is **unverified** |
-| `insert.js` runs end to end | `node --test device/spike/test/` (vm context, fake LiveAPI/Task/Dict with deferred `warping`) | 6/6 pass. Detects the accepted form, units, race LOST vs LANDED, loud FAIL when no form works |
+| `insert.js` runs end to end | `node --test device/spike/test/*.test.mjs` (vm context, fake LiveAPI/Task/Dict with deferred `warping`) | 6/6 pass. Detects the accepted form, units, race LOST vs LANDED, loud FAIL when no form works |
 | Bug found by the fake | first version never set `warping=1` before probing | fixed (explicit "enable warping" step + check) |
 | OSC codec in `s2.py` | encode/decode round trip incl. UTF-8 `·` | ok |
 

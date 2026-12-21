@@ -14,7 +14,7 @@ Answers four unknowns in Live 12.4.16 / Max 9.1.5:
 - `insert.js` — ES5 script loaded twice: `[v8 insert.js v8]` and `[js insert.js js]`.
 - `fixtures/` — `click_120bpm_lead0.25s.wav`, `click_93bpm_lead0.5s.wav` + `manifest.json` (accented click = downbeat). Rebuild: `uv run --python 3.12 --with numpy --with soundfile python device/spike/make_fixtures.py`.
 - `s2.py` — optional driver: sends OSC to the device (UDP 47011), prints its log (UDP 47012).
-- `test/insert.test.mjs` — `node --test device/spike/test/` against a fake LOM (proves the script runs; not proof about Live).
+- `test/insert.test.mjs` — `node --test device/spike/test/*.test.mjs` against a fake LOM (proves the script runs; not proof about Live).
 
 ## Run it (≈ 2 minutes)
 1. In Live: **File › New Live Set** (the test adds 4 audio tracks; don't use a set you care about).

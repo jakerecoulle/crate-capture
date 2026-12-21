@@ -1,4 +1,4 @@
-// node --test device/spike/test/
+// node --test device/spike/test/*.test.mjs
 // Loads insert.js the way Max does (global script) inside a vm context with a
 // fake LiveAPI / Task / Dict / File. The fake LOM is NOT ground truth for Live;
 // it only proves the script runs end to end and its checks are wired right.
