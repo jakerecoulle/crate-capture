@@ -58,7 +58,9 @@
         "buffer_filled_s": {"type": "number", "minimum": 0},
         "playback_rate": {"type": ["number", "null"], "exclusiveMinimum": 0},
         "peak": {"description": "Max |sample| of the region, 0..1. 0 => SILENT_CAPTURE (S3)", "type": ["number", "null"], "minimum": 0, "maximum": 1},
-        "tab_muted": {"description": "true => SILENT_CAPTURE (S3)", "type": ["boolean", "null"]}
+        "tab_muted": {"description": "Informational only: muting a tab does NOT silence tab capture (F3 bench). SILENT_CAPTURE is decided by peak alone", "type": ["boolean", "null"]},
+        "buffer_start_frame": {"description": "Absolute timeline frame (since arming) of buffer frame 0; relates region frames to timeline frames", "type": "integer", "minimum": 0},
+        "clamped_start": {"description": "true when the mark-in was older than the ring and the region start was clamped to the oldest frame", "type": "boolean"}
       }
     },
     "samplette": {

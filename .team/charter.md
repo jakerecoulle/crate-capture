@@ -55,3 +55,4 @@ R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
 - 2026-12-20 — USER: about 100 labelled songs (≥30 gold greens) before green counts as verified. Until then it shows 'calibrating'. Labels come from normal use (✅/❌ after listening). Q13 closed.
 - 2026-12-20 — Wave 1 clarifications from the test plans were decided by the leader (see the implementation.md tail).
 - 2026-12-20 — Error codes are UPPER_SNAKE everywhere (error_body.code, ack, /status), matching the reason codes. This resolves the F2/F0 mismatch and the F6/F13 follow-up.
+- 2026-12-21 — SILENT_CAPTURE is peak-only (a muted tab still captures audio). F2 Live SELFTEST ALL PASS (28/28, then 7/7 duplicates); color_index green 19 / yellow 59 / red 14.
