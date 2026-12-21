@@ -75,3 +75,11 @@
 
 ## F6 e04 CI flake (again, 2026-12-21)
 - test_e04_ten_parked_waiters_all_wake failed once on PR #101 CI; a rerun passed. It's a timing test on a shared runner. Severity: minor (CI noise; adds about 8 min per hit). Owner: F6 author. Use an event-based wait, not wall-clock.
+
+## F16 sync, assurance minors (2026-12-21)
+- Under constant captures (one every 0.3 s) the first copy takes about 60 s and the backlog drains at roughly 1 per minute. Tune the quiet-pipeline wait. Minor.
+- The SYNC_DIR_INVALID count reads like an event total, and the SOURCE_MISSING count resets on restart. Review nits N1–N7 are still open. Minor.
+
+## F13 alerts, assurance minors (2026-12-21)
+- notify_system has no production caller yet. Wire it from the service's system-red paths. Minor.
+- No real banner was seen on screen in CI. The user confirmed banners appear on their Mac. Minor.
