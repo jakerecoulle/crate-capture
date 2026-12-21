@@ -35,4 +35,12 @@ Every result path requires a non-null level; green forces all dimensions green; 
 ## To flip to PASS
 Assurance records the F0-R15 mutation and F0-X01 results (a short `assurance.md`), and gap 2 is logged in `.team/followups.md` with an id (or fixed).
 
-**BLOCK**
+**BLOCK** (superseded by the re-check below)
+
+## Re-check (2026-12-20, at 84b4702)
+- `make test`: 163 passed, 1 deselected. Assurance report `assurance.md` (56a2386) is present: SHIP WITH FOLLOW-UPS, F0-R15 mutation went red (4 failed). Gap 1 (DoD item 5) is closed.
+- Gap 2 (error-code casing) is logged by the leader as an F6/F13 follow-up (the entry is not in this branch's `followups.md`; it lives on main). Accepted.
+- ajv cross-check (F0-X01) and the real ubuntu sync move to F1 CI: accepted as follow-ups, not blockers.
+- Traceability: F0's share of R1 and R8 is `built`/`tested`; R8 stays open until F1.
+
+**PASS**
