@@ -49,4 +49,4 @@ Bug found by the bench and fixed: audits answered on the page were posted as `la
 
 ## pytest
 `make test` after merging main: 1505 passed; F17 adds 182 tests in `service/tests/unit/reviews`, including the node run of
-`core_test.mjs`). `crate-golden eval` on exported tmp corpora never exits 2 (T10, T85, T87).
+`core_test.mjs`. `crate-golden eval` on exported tmp corpora never exits 2 (T10, T85, T87).
