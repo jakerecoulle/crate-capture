@@ -2,7 +2,7 @@
 
 Reviewer: peer developer. Branch `team/f6b-lease` @ 7b897fb, PR #102.
 
-## Verdict: **CHANGES REQUESTED**
+## Verdict: **APPROVE** (rev 2, c160e24; see "Re-review" at the end). Rev 1 was CHANGES REQUESTED.
 
 One blocking issue: the 20 s TTL is shorter than a live holder's real gap between renewals, so a second
 Live instance can take over mid-insert and insert the same capture again. Everything else is sound. Release,
@@ -97,3 +97,42 @@ Cheap to add here as well.
 - **S2 fixed.** Release requires `application/json` (400 otherwise); test added.
 - **Nits fixed.** `release()` lost `now`; cli comment names uvicorn 0.58.
 - Known cost: one insert in flight with a crashed instance holds back later inserts up to 60 s (order kept on purpose).
+
+## Re-review (rev 2, c160e24): **APPROVE**
+
+### What I ran
+- `ruff check` / `ruff format --check`: clean.
+- `CRATE_CI=1 pytest -m "not slow and not mac"`: **1341 passed**, 24 deselected.
+- `test_f6b_lease.py` (23 tests): passed on each of the runs I saw complete (30-33 s per run).
+- Fake-clock probes, deleted afterwards:
+
+| Probe | Result |
+|---|---|
+| P1 A has an insert, silent 31 s; B polls as inserter | B holds the lease and gets **no events**. A's ack returns 200 and B gets nothing after it. **B1 fixed.** |
+| P2 late ack: A silent 61 s, B gets it | `redelivery: true` reaches B; A's late ack is 409 `NOT_LEASE_HOLDER`; B's ack 200 |
+| P3 release while in flight | B gets `redelivery: true` immediately; A's ack after that is 409 |
+| P4 crash (no release) with 3 inserts, the first acked | B@31 s: lease, no events (seq 2 bound to A). B@61 s: seq 2 and 3, both `redelivery: true`. Order kept. |
+| P5 A releases, then its own poll retakes | see N1 |
+
+- B2: the race test now counts executed inserts (`test_f6b_lease.py:288-325`). The author verified that it
+  fails with 21 executed when the binding is disabled.
+
+### Should fix (cross-feature, not blocking F6b)
+**S3. `redelivery: true` only helps once F8 acts on it.** `device/src/node/*.mjs` has no `redelivery` handling
+(grep). A double insert remains possible in two cases:
+- (a) Clean shutdown in the ack window. The insert lands in Live, the ack is in flight, SIGTERM runs
+  `stop()` (`main.mjs:538`), which aborts the ack and then releases. `release()` unbinds at once
+  (`events.py:197`), so B re-inserts.
+- (b) An ack that can't land within 60 s.
+
+The server side is correct. The leader should open an F8/F14 ticket: on `redelivery: true`, look for an
+existing track for that capture_id before inserting. If one exists, ack `duplicate`.
+
+### Nits
+**N1. A self-retake after release leaves the insert unprotected.** `events.py:297-301`
+`release()` sets `delivered_at=NULL` but keeps `delivered_to`. If the same instance's poll then retakes the
+lease, `_bind` takes neither branch (`to == me`), so `delivered_at` stays NULL. If that instance then goes
+silent past the TTL, the next holder gets the insert at once with no 60 s in-flight protection (P5: B@31 s got
+seq 1). This is rare: release only happens at shutdown. Fix: when `to == me and at is None`, set
+`delivered_at = now`.
+- The docstring at `events.py:12` still says "TTL, 20 s".
