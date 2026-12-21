@@ -410,3 +410,10 @@ def test_cp_upper_matches_scipy(k, n):
 def test_cp_edges():
     assert cp_upper(0, 0) is None and cp_upper(5, 5) == 1.0
     assert cp_upper(0, 30) == pytest.approx(0.0950, abs=1e-4)
+
+
+def test_secondary_never_changes_gates(th):
+    snaps, labels = corpus(30)
+    sec = [snap(f"ds/{i}", signals(), STAMP, "secondary", {"bpm": 50.0, "key": "A minor"}) for i in range(40)]
+    a, b = run(snaps, labels, th), run(snaps, labels, th, secondary=sec)
+    assert [g.line() for g in a.gates] == [g.line() for g in b.gates] and len(b.secondary) == 40

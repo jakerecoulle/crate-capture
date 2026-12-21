@@ -473,15 +473,14 @@ def evaluate(
 
     # G6 -----------------------------------------------------------------------------------------------
     bad6 = []
-    for c in clips + sec:
+    for c in clips:
         p = level_problems(c.result)
         if p:
             bad6.append(f"{c.clip_id}: {p[0]}")
-    gates.append(
-        Gate(
-            "G6", not bad6, f"{len(clips) + len(sec) - len(bad6)}/{len(clips) + len(sec)} results valid", bad6
-        )
-    )
+    gates.append(Gate("G6", not bad6, f"{len(clips) - len(bad6)}/{len(clips)} results valid", bad6))
+    bad_sec = [c.clip_id for c in sec if level_problems(c.result)]
+    if bad_sec:  # secondary never changes the exit code (SV03), but an invalid result is still loud
+        warnings.append(f"{len(bad_sec)} secondary results are invalid (G6 rules): {bad_sec[:5]}")
 
     # G7 (M3 accuracy regression, on the clips present in both runs) ------------------------------------
     bad7, d7 = [], []

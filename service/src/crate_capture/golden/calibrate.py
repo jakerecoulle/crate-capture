@@ -183,6 +183,14 @@ def calibrate(snaps: list[Snapshot], th: Thresholds) -> tuple[list[str], dict[st
     bd = bpm_wrong_green_detail(base)
     L += _table(["clip", "label", "result", "ratio"], bd) if bd else ["None."]
 
+    band = [c for c in base if c.bpm_wrong is not None and "OCTAVE_AMBIGUOUS" in c.result["bpm"]["reasons"]]
+    nb_wrong = sum(bool(c.bpm_wrong) for c in band)
+    L += [
+        "",
+        f"Octave-risk band [{th.bpm.octave_risk_low:g}, {th.bpm.octave_risk_high:g}] BPM (OCTAVE_AMBIGUOUS): "
+        f"{len(band)} labelled clips capped at yellow; {nb_wrong} were really wrong (caught), "
+        f"{len(band) - nb_wrong} were right (false alarms).",
+    ]
     proposal: dict[str, Any] = {}
     for dim, grid, apply, names in (
         ("key", list(itertools.product(KEY_MARGINS, KEY_VOTES)), key_apply, ("margin_min", "vote_min")),
