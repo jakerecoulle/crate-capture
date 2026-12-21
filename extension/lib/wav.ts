@@ -1,0 +1,86 @@
+// Minimal PCM WAV encoder/decoder (RIFF, WAVE_FORMAT_PCM, 16- or 24-bit, little-endian).
+
+export type BitDepth = 16 | 24;
+
+export function encodeWav(channels: Float32Array[], sampleRate: number, bitDepth: BitDepth): ArrayBuffer {
+  const nch = channels.length;
+  const frames = nch ? channels[0].length : 0;
+  const bps = bitDepth / 8;
+  const blockAlign = nch * bps;
+  const dataBytes = frames * blockAlign;
+  const buf = new ArrayBuffer(44 + dataBytes);
+  const v = new DataView(buf);
+  const str = (o: number, s: string) => [...s].forEach((ch, i) => v.setUint8(o + i, ch.charCodeAt(0)));
+  str(0, 'RIFF');
+  v.setUint32(4, 36 + dataBytes, true);
+  str(8, 'WAVE');
+  str(12, 'fmt ');
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); // PCM
+  v.setUint16(22, nch, true);
+  v.setUint32(24, sampleRate, true);
+  v.setUint32(28, sampleRate * blockAlign, true);
+  v.setUint16(32, blockAlign, true);
+  v.setUint16(34, bitDepth, true);
+  str(36, 'data');
+  v.setUint32(40, dataBytes, true);
+
+  const max = bitDepth === 16 ? 0x7fff : 0x7fffff;
+  let o = 44;
+  for (let i = 0; i < frames; i++) {
+    for (let c = 0; c < nch; c++) {
+      const x = Math.max(-1, Math.min(1, channels[c][i]));
+      const s = Math.round(x * max); // symmetric; -1 → -max (never -max-1)
+      if (bitDepth === 16) {
+        v.setInt16(o, s, true);
+      } else {
+        v.setUint8(o, s & 0xff);
+        v.setUint8(o + 1, (s >> 8) & 0xff);
+        v.setInt8(o + 2, s >> 16);
+      }
+      o += bps;
+    }
+  }
+  return buf;
+}
+
+export interface DecodedWav {
+  sampleRate: number;
+  bitDepth: number;
+  channels: Float32Array[];
+}
+
+export function decodeWav(input: ArrayBuffer | Uint8Array): DecodedWav {
+  const u8 = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const v = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const tag = (o: number) => String.fromCharCode(...u8.subarray(o, o + 4));
+  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') throw new Error('not a RIFF/WAVE file');
+  let o = 12;
+  let fmt: { nch: number; sr: number; bits: number } | undefined;
+  while (o + 8 <= u8.length) {
+    const id = tag(o);
+    const size = v.getUint32(o + 4, true);
+    const body = o + 8;
+    if (id === 'fmt ') {
+      if (v.getUint16(body, true) !== 1) throw new Error('not PCM');
+      fmt = { nch: v.getUint16(body + 2, true), sr: v.getUint32(body + 4, true), bits: v.getUint16(body + 14, true) };
+    } else if (id === 'data') {
+      if (!fmt) throw new Error('data before fmt');
+      const bps = fmt.bits / 8;
+      const frames = Math.floor(size / (bps * fmt.nch));
+      const chs = Array.from({ length: fmt.nch }, () => new Float32Array(frames));
+      let p = body;
+      for (let i = 0; i < frames; i++) {
+        for (let c = 0; c < fmt.nch; c++) {
+          if (fmt.bits === 16) chs[c][i] = v.getInt16(p, true) / 0x7fff;
+          else if (fmt.bits === 24) chs[c][i] = ((v.getInt8(p + 2) << 16) | (v.getUint8(p + 1) << 8) | v.getUint8(p)) / 0x7fffff;
+          else throw new Error(`unsupported bit depth ${fmt.bits}`);
+          p += bps;
+        }
+      }
+      return { sampleRate: fmt.sr, bitDepth: fmt.bits, channels: chs };
+    }
+    o = body + size + (size & 1);
+  }
+  throw new Error('no data chunk');
+}
