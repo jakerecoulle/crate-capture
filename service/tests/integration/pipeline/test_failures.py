@@ -397,14 +397,12 @@ def test_s1_models_missing_every_capture_red_fast(home):
 
 def test_s3_recycle_on_rss_cap_is_not_an_attempt(home):
     """Review S3 / A14: a child whose peak RSS passes the cap is recycled after its job; the job counts."""
-    pipe = pipeline(max_rss_bytes=1)
+    pipe = pipeline(max_rss_bytes=1, eager_boot=False)
     with app_client(home, pipe) as c:
-        first = None
         for i in range(2):
             y, _ = clicks(25, first=0.05 * i)
             meta, audio = capture(y, (2.0, 22.0), tracks=[(0.0, f"r{i}")])
             body = run_capture(c, meta, audio)
-            assert body["state"] == "delivering" and body["attempts"] == 1
-            if i == 0:
-                first = pipe.stats["boots"]
-        assert pipe.stats["recycles"] == 2 and pipe.stats["boots"] == first + 1
+            assert body["state"] == "delivering" and body["attempts"] == 1  # a recycle is not an attempt
+            assert pipe.stats["recycles"] == i + 1 and pipe._child is None  # recycled right after the job
+        assert pipe.stats["boots"] == 2 and pipe.stats["jobs"] == 2

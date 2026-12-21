@@ -459,7 +459,9 @@ def test_x04_pipeline_codes_registered():
         "ANALYSIS_TIMEOUT",
         "BAD_REQUEST",
     }
-    not_reasons = {"CRATE_ANALYZER_MODELS", "CRATE_ANALYZER_ARGS", "PEAK_MISMATCH", "DEFAULT_MODELS"}
+    not_reasons = {"PEAK_MISMATCH", "DEFAULT_MODELS"} | {
+        x for x in lits if x.startswith("CRATE_")
+    }  # env names
     reasons_used = lits - error_codes - not_reasons
     assert reasons_used <= set(REASONS), reasons_used - set(REASONS)
     for code in (
