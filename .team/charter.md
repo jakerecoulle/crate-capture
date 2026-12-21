@@ -54,3 +54,4 @@ R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
 - 2026-12-20 — Quality BLOCK resolved by amendments: B1 badge reads /status, B2 F3 owns a minimal background and popup, macOS CI weekly ($0), capture e2e on xvfb, accuracy gates, META_RESOLVED fuses to the agreeing pair. Q7/Q12 decided by the leader. Q13 (labeling) goes to the user.
 - 2026-12-20 — USER: about 100 labelled songs (≥30 gold greens) before green counts as verified. Until then it shows 'calibrating'. Labels come from normal use (✅/❌ after listening). Q13 closed.
 - 2026-12-20 — Wave 1 clarifications from the test plans were decided by the leader (see the implementation.md tail).
+- 2026-12-20 — Error codes are UPPER_SNAKE everywhere (error_body.code, ack, /status), matching the reason codes. This resolves the F2/F0 mismatch and the F6/F13 follow-up.
