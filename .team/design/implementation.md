@@ -673,4 +673,4 @@ Device-dependent rows (R4, R5, parts of R1 and R9) reach "verified" only with a 
 - The manifest **must** include `host_permissions: ["http://127.0.0.1/*"]`. Without it the POST fails as CORS. With it there is no local-network prompt.
 - Write the WAV at `ctx.sampleRate`, which is the output device rate. The service resamples.
 - **New R1 rule (F3/F7):** a muted tab records pure digital silence with no error. If a capture's peak is 0, or the tab is muted, it raises a red alert `SILENT_CAPTURE` and is never analysed.
-- Still open: whether the hotkey alone (no click) arms capture. Use `extension/scripts/hotkey-probe.mjs` with the user. Fallback if it doesn't: arm with one click on the extension icon per tab.
+- **The hotkey alone arms capture (user probe, 2026-12-20).** The first press of ⌥⇧S on an unarmed tab armed it in 26 ms and marked in; the second press marked out (5.78 s, which matches the 5.79 s wall clock). No click is needed. Mac users see Alt as ⌥ Option, so the docs and UI show ⌥⇧S.

@@ -50,3 +50,4 @@ R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
 - 2026-12-20 — USER: capture stays as designed (works on any tab, not only Samplette; personal use, user accepts Samplette ToS risk). USER approved downloading public labeled datasets (GTZAN + key/tempo annotations, GiantSteps Key/Tempo, ~2–3 GB) to ~/Dev/crate-capture-data (outside git); secondary evidence only, never the silent-error gate.
 - 2026-12-20 — Spec synthesized (`design/implementation.md`, F0–F20 in four waves). S2 is folded in: exact clip region, warp marker form B in seconds, ≥2 markers. Q1 (Samplette terms) and Q2 (datasets) were already answered yes by the user. Q3 (name shows the warp tempo, not the Samplette value): leader keeps the earlier logged rule "name BPM == warp BPM".
 - 2026-12-20 — S3 is folded into the spec. Silent capture is a red alert. The hotkey-only arm awaits the user's 1-minute probe.
+- 2026-12-20 — Hotkey-only arming is confirmed by the user's probe. No click fallback is needed.
