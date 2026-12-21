@@ -175,6 +175,9 @@ REASONS: dict[str, Reason] = dict(
             "red",
             "A human review (audit, Needs review, /label) found a green wrong: alert, result unchanged",
         ),
+        _r("SYNC_FAILED", "system", "info", "A copy to the sync folder failed; retried later"),
+        _r("SYNC_DIR_INVALID", "system", "info", "Sync folder missing or unusable; nothing copied"),
+        _r("SYNC_SOURCE_MISSING", "system", "info", "A capture file left the library before sync"),
     ]
 )
 

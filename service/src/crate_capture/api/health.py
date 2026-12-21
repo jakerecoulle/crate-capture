@@ -158,4 +158,5 @@ def status(request: Request) -> dict:
         "needs_review": {"red": review.get("red", 0), "yellow": review.get("yellow", 0)},
         "pipeline": ctx.pipeline.name,
         "warnings": warnings,
+        "alerts": alerts.status(),  # F13 A5: {ok, last_failure_at}
     }

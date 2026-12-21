@@ -113,6 +113,7 @@ class AppContext:
                 reasons=payload["reasons"],
                 title=payload["clip_name"],
             )
+        sync.configure(self)
         sync.enqueue(capture_id)
 
 
@@ -196,11 +197,14 @@ def create_app(
                 **rec,
             },
         )
+        alerts.set_failure_sink(ctx.record_error)  # F13: a failed summary records ALERT_FAILED
         pipeline.start(ctx)
+        sync.kick_backlog(ctx)
         try:
             yield
         finally:
             pipeline.stop()
+            alerts.shutdown()  # F13 A3: flush a pending summary before the DB closes
             store.close()
             lock.close()
             log.info("service stopped")
