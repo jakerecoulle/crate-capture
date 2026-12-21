@@ -1,5 +1,5 @@
-"""F12 with the REAL models in the child (T42 local, T91, T95, T96). ``slow``: never in PR CI (S-KEY weights are
-non-commercial; ``CRATE_CI=1`` refuses them). Needs ``crate-capture fetch-models``.
+"""F12 with the REAL models in the child (T42 local, T91, T95, T96). ``slow``: never in PR CI (S-KEY
+weights are non-commercial; ``CRATE_CI=1`` refuses them). Needs ``crate-capture fetch-models``.
 """
 
 from __future__ import annotations

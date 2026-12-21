@@ -7,7 +7,7 @@ and its insert event in ONE transaction. Every finalisation calls ``ctx.after_de
 State machine (§3.4): received --(attempts += 1, committed first)--> analyzing --(result + event, one txn)-->
 delivering. A failed attempt (crash, 120 s timeout, garbage, rejected result, model boot failure) goes back to
 ``received``; a pick with ``attempts == 3`` finalises red: ``ANALYZER_UNAVAILABLE`` if the models never
-loaded (A4; such a capture needs ``redeliver`` after the models are fixed), else ``ANALYSIS_FAILED``. An
+loaded (A4; re-analysis after a model fix is a follow-up: redeliver re-sends), else ``ANALYSIS_FAILED``. An
 unreadable buffer finalises at once, red ``BUFFER_UNREADABLE``.
 
 ``CRATE_FAULT`` points (F19): ``analyzing`` (was ``stub_analyzing``), ``after_result`` (result computed, not
@@ -161,6 +161,7 @@ class AnalysisPipeline:
         self._thread: threading.Thread | None = None
         self._child: ChildProcess | None = None
         self._booting = False
+        self._booting_child: ChildProcess | None = None
         self._boot_error: str | None = None
         self._boot_failures = 0
         self._next_boot_at = 0.0
@@ -185,9 +186,9 @@ class AnalysisPipeline:
     def stop(self) -> None:
         self._stop.set()
         self._wake.set()
-        child = self._child
-        if child is not None:
-            child.kill()  # a running job fails at once; the worker requeues it without an error
+        for child in (self._child, self._booting_child):
+            if child is not None:
+                child.kill()  # a running job fails at once; the worker requeues it without an error
         if self._thread:
             self._thread.join(timeout=8)
         if self._child is not None:
@@ -267,11 +268,14 @@ class AnalysisPipeline:
         if self._stop.is_set():
             raise ChildBootError("service stopping")
         child = ChildProcess(self.models, self.models_args, nice=self.nice)
+        self._booting_child = child  # stop() kills a child that is still loading its models
         self._booting = True
         self.stats["boots"] += 1
         try:
             child.start(self.boot_timeout_s)
         except ChildBootError as e:
+            if self._stop.is_set():
+                raise
             msg = str(e)
             self._boot_failures += 1
             self.stats["boot_failures"] += 1
@@ -286,6 +290,7 @@ class AnalysisPipeline:
             raise
         finally:
             self._booting = False
+            self._booting_child = None
         self._boot_error, self._boot_failures, self._next_boot_at = None, 0, 0.0
         self._logged_boot_errors.clear()
         self._child = child

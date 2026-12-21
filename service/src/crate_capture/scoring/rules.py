@@ -140,8 +140,7 @@ REASONS: dict[str, Reason] = dict(
             "system",
             "red",
             "The analysis models could not load (3 tries), or analysis of an existing Live clip failed "
-            "(clip only gets a ? prefix). A capture with this code needs `redeliver` once the models "
-            "are fixed",
+            "(clip only gets a ? prefix). Fix the models, then re-analyse (follow-up command)",
         ),
         _r("REGION_SPANS_TRACKS", "system", "red", "The marked region crosses a track change"),
         _r("SILENT_INPUT", "system", "red", "Under 1 s of non-silent audio in the segment"),
