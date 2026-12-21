@@ -1,26 +1,28 @@
 // crate-capture device brain (F8), run by Node for Max: [node.script main.mjs @autostart 1].
-// Spec §3.3 and §5 (Node side); rulings .team/design/wave2-rulings.md F8 A1-A16.
+// Spec §3.3 and §5 (Node side); rulings .team/design/wave2-rulings.md F8 A1-A16 + review R1 rulings (B1, B2, S1).
 //
 // Loop: long-poll /v1/events as the inserter -> plan (plan.mjs) -> lom.js executor -> readback -> ack.
-//   * one op list at a time, and no poll while it runs (A10)
-//   * ack only after the executor's result, which ends with the readback op
-//   * a pending ack blocks inserter polling until it lands (A9)
+//   * one op list at a time (inserts and F14 Apply share one lock), and no poll while it runs (A10)
+//   * ack only after the executor's result, and only after F8 checked the readback against its own plan (S1)
+//   * a pending ack blocks every poll until it lands (A9); a 4xx-rejected ack is permanent for that
+//     event: never re-run in Live, repeats only re-POST the stored ack with backoff 1 s .. 60 s (B1)
 //   * stale (or missing stale, A7) -> ack inboxed, no Live call
 //   * lease "observer" -> never run ops; poll as observer; take over when /status shows the holder silent
+//   * the lease identity is a random id per Node boot; device-id is only a log label (B2)
 //   * service errors -> backoff 1, 2, 5, 10 s; status dot: ok | observer | service down | error
 // Max messages (when max-api is present):
-//   in : /lom/result <json>   (from [v8 lom.js])   retry <capture_id>   takeover   stop   start
-//   out: exec <json> (to lom.js)   status <s>   ui <json>   instance <uuid>
+//   in : /lom/result <json>, /lom/log <line> (from [v8 lom.js])   retry <capture_id>   takeover   stop   start
+//   out: exec <json> and lom ping (to lom.js)   status <s>   ui <name> <json>   instance <uuid> <label>
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { createClient, DEFAULT_BASE, ServiceDown, ServiceError } from "./client.mjs";
-import { planInsert, validateEnvelope, validateInsert, validateRequest, uiSummary } from "./plan.mjs";
+import { createClient, DEFAULT_BASE, ServiceError } from "./client.mjs";
+import { planInsert, validateEnvelope, validateInsert, validateRequest, uiSummary, COLOR_INDEX, TOL_S } from "./plan.mjs";
 
-export const VERSION = "f8-1";
+export const VERSION = "f8-2";
 export const STATUS = Object.freeze({ STARTING: "starting", OK: "ok", OBSERVER: "observer", DOWN: "service down",
   ERROR: "error", STOPPED: "stopped" });
 export const DEFAULTS = Object.freeze({
@@ -28,15 +30,21 @@ export const DEFAULTS = Object.freeze({
   pollTimeoutS: 25,
   opTimeoutMs: 15000,            // §5: 15 s per op list
   backoffMs: [1000, 2000, 5000, 10000],
+  rejectBackoffMs: [1000, 60000],// B1: first repeat after 1 s, doubling, capped at 60 s
   observerCheckMs: 30000,        // how often an observer looks at /status for a silent holder
   holderSilenceS: 60,            // §3.3: a holder silent > 60 s loses the lease
   ackTimeoutMs: 10000,
   errorMessageMax: 500,
+  hungResetMs: 60000,            // S6: a request this overdue while lom.js answers pings is given up
+  pingEveryMs: 5000,
 });
 export const INSTANCE_FILE = path.join(os.homedir(), "Library", "Application Support", "crate-capture", "device-id");
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const TAIL_BEATS = 0.03125;      // Live's tail pseudo-marker, 1/32 beat after the last real marker
+const TOL_BEAT = 1e-6;
 
-// ---------------------------------------------------------------- instance id (A11)
+// ---------------------------------------------------------------- identity (A11 as amended by B2)
+// The machine label persisted in device-id (A11): for logs only.
 export function loadInstanceId(file = INSTANCE_FILE, fsx = fsSync) {
   try {
     const s = fsx.readFileSync(file, "utf8").trim();
@@ -47,19 +55,26 @@ export function loadInstanceId(file = INSTANCE_FILE, fsx = fsSync) {
     fsx.mkdirSync(path.dirname(file), { recursive: true });
     fsx.writeFileSync(file + ".tmp", id + "\n");
     fsx.renameSync(file + ".tmp", file);
-  } catch { /* read-only home: the id lives for this process only */ }
+  } catch { /* read-only home: the label lives for this process only */ }
   return id;
+}
+// B2: the lease identity is random per Node boot and never persisted, so two copies of the device
+// (even on one machine, same device-id file) are two instances and the sticky lease makes one an observer.
+export function bootIdentity(file = INSTANCE_FILE, fsx = fsSync) {
+  return { instance: crypto.randomUUID(), label: loadInstanceId(file, fsx) };
 }
 
 // ---------------------------------------------------------------- lom.js bridge
 // send(json) delivers "exec <json>" to lom.js; lom.js answers "/lom/result <json>" -> onResult(json).
 // exec() never sends a request that fails validateRequest (missing id/mode, '..' paths).
-// After a timeout the executor counts as hung until that request's late result arrives (A8).
-export function createLomBridge(send, { log = () => {} } = {}) {
+// After a timeout the executor counts as hung until that request's late result arrives (A8), lom.js
+// reports "device ready" (it was reloaded, S6), or resetIfStale() gives up on it.
+export function createLomBridge(send, { log = () => {}, ping = null, now = () => Date.now() } = {}) {
   const pending = new Map();   // id -> {resolve, timer}
-  const hung = new Set();      // ids that timed out and have not answered yet
+  const hung = new Map();      // id -> time it timed out
   let lateResults = [];
-  return {
+  let lastPong = 0;
+  const bridge = {
     exec(req, timeoutMs) {
       const bad = validateRequest(req);
       if (bad) return Promise.resolve({ id: req?.id, status: "failed", error: bad, not_sent: true });
@@ -69,7 +84,7 @@ export function createLomBridge(send, { log = () => {} } = {}) {
       return new Promise((resolve) => {
         const timer = setTimeout(() => {
           pending.delete(req.id);
-          hung.add(req.id);
+          hung.set(req.id, now());
           resolve({ id: req.id, status: "failed", timed_out: true,
             error: { code: "EXECUTOR_TIMEOUT", message: `no result from lom.js within ${timeoutMs} ms` } });
         }, timeoutMs);
@@ -89,10 +104,71 @@ export function createLomBridge(send, { log = () => {} } = {}) {
       if (hung.delete(id)) { lateResults.push(res); log("WARN", `late lom.js result for ${id}: ${res.status} (already acked failed)`); return; }
       log("INFO", `lom.js result for unknown id ${JSON.stringify(id)} ignored`);
     },
+    // /lom/log lines: "device ready ..." on (re)load, "pong ..." on ping
+    onLog(line) {
+      const s = String(line);
+      if (/^device ready/.test(s) && hung.size) { log("WARN", `lom.js reloaded; giving up on ${[...hung.keys()].join(", ")}`); hung.clear(); }
+      if (/^pong/.test(s)) lastPong = now();
+    },
+    ping() { if (ping) try { ping(); } catch { /* reported by the hung state */ } },
+    // S6: lom.js answers pings but a timed-out request is still silent after `ms`: its state is gone.
+    resetIfStale(ms) {
+      if (!hung.size) return false;
+      const oldest = Math.min(...hung.values());
+      if (now() - oldest >= ms && lastPong > oldest) {
+        log("WARN", `lom.js alive but ${[...hung.keys()].join(", ")} silent for ${now() - oldest} ms; executor reset`);
+        hung.clear();
+        return true;
+      }
+      return false;
+    },
     hung: () => hung.size > 0,
     takeLateResults() { const r = lateResults; lateResults = []; return r; },
-    reset() { hung.clear(); },    // device reload: lom.js state is gone
+    reset() { hung.clear(); },
   };
+  return bridge;
+}
+
+// ---------------------------------------------------------------- readback check (S1)
+// F8 checks the readback against its own plan; lom.js's status and check list are not enough.
+// Returns null when it matches, else a reason.
+export async function checkReadback(rb, { plan, ev, real, realpath = (p) => fs.realpath(p) }) {
+  if (!rb || typeof rb !== "object" || Array.isArray(rb)) return "the readback is missing";
+  if (Array.isArray(rb.checks)) {
+    const failed = rb.checks.filter((c) => !c || c.ok !== true);
+    if (failed.length) return "lom.js checks failed: " + failed.map((c) => c?.name).join(", ");
+  }
+  const arg = (name, i) => plan.ops.find((o) => o[0] === name)?.[i];
+  const want = { track_name: arg("set_track_name", 2), clip_name: arg("set_clip_name", 2), color_index: COLOR_INDEX[ev.payload.level] };
+  for (const k of ["track_name", "clip_name"]) {
+    if (rb[k] !== want[k]) return `${k} ${JSON.stringify(rb[k])} is not ${JSON.stringify(want[k])}`;
+  }
+  if (rb.color_index !== want.color_index) return `color_index ${rb.color_index} is not ${want.color_index} (${ev.payload.level})`;
+  if (typeof rb.file_path !== "string") return "the readback has no file_path";
+  if (rb.file_path !== real) {
+    let rp = null;
+    try { rp = await realpath(rb.file_path); } catch { /* compare as given */ }
+    if (rp !== real) return `file_path ${rb.file_path} is not ${real}`;
+  }
+  const planned = plan.ops.filter((o) => o[0] === "add_warp_marker").map((o) => ({ beat_time: o[2], sample_time: o[3] }));
+  if (!planned.length) return null;                // warp.mode none (A2): Live's own warp, no check
+  if (rb.warping !== 1) return `warping ${rb.warping} is not 1`;
+  const last = planned[planned.length - 1];
+  if (Math.abs(last.sample_time - ev.payload.clip_len_s) > TOL_S) return `last marker ${last.sample_time} s is not clip_len_s ${ev.payload.clip_len_s}`;
+  if (!Array.isArray(rb.warp_markers)) return "the readback has no warp_markers";
+  let got = rb.warp_markers.filter((m) => m && Number.isFinite(m.beat_time) && Number.isFinite(m.sample_time));
+  if (got.length !== rb.warp_markers.length) return "the readback has malformed warp markers";
+  const tail = got.filter((m) => Math.abs(m.beat_time - (last.beat_time + TAIL_BEATS)) <= TOL_BEAT);
+  if (tail.length === 1) got = got.filter((m) => m !== tail[0]);
+  if (got.length !== planned.length) return `${got.length} warp markers in Live, ${planned.length} planned`;
+  got = [...got].sort((a, b) => a.beat_time - b.beat_time);
+  for (let i = 0; i < planned.length; i++) {
+    const g = got[i], p = planned[i];
+    if (Math.abs(g.beat_time - p.beat_time) > TOL_BEAT || Math.abs(g.sample_time - p.sample_time) > TOL_S) {
+      return `warp marker ${i} is ${g.beat_time}b@${g.sample_time}s, planned ${p.beat_time}b@${p.sample_time}s`;
+    }
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------- the brain
@@ -106,11 +182,12 @@ const sleep = (ms, signal) => new Promise((resolve) => {
 const realFs = { stat: (p) => fs.stat(p), realpath: (p) => fs.realpath(p) };
 
 export function createBrain({
-  client, lom, instance, config = {}, fsx = realFs, log: logFn, now = () => Date.now(), sink = null,
+  client, lom, instance, config = {}, fsx = realFs, log: logFn, now = () => Date.now(), sink = null, label = null,
 } = {}) {
   if (!client || !lom || !instance) throw new Error("createBrain needs client, lom and instance");
   const cfg = { ...DEFAULTS, ...config };
   const log = logFn ?? ((level, msg) => { if (level !== "DEBUG") console.error(`[crate-capture ${level}] ${msg}`); });
+  const bootNonce = crypto.randomBytes(3).toString("hex");   // m3: request ids never repeat across boots
   let ui = {};
   let uiErrAt = 0;
   let running = false;
@@ -118,15 +195,21 @@ export function createBrain({
   let abort = null;
   let status = null;
   let mode = "inserter";            // what we ask for; the service decides the lease
-  let afterInserter = 0;            // highest seq the service accepted from us (a hint only, §3.3)
+  let afterInserter = 0;            // contiguous watermark of handled seqs (S3); a hint only, §3.3
   let afterObserver = 0;
   let lastStatusCheck = 0;
   let backoffIdx = 0;
   let pendingAck = null;            // {seq, body, summary}
+  const rejected = new Map();       // B1: seq -> {body, summary, delayMs, nextAt, code}
   let libraryRoot = null;
+  let healthDue = true;             // S2: re-read /health after boot and after every recovery
+  let warnedNoRoot = false;
   let attempt = 0;
   let quick = true;                 // first poll after boot or an error returns at once, so the status dot is right
-  const counters = { polls: 0, poll_errors: 0, acks: {}, ack_errors: 0, ops_sent: 0 };
+  let execChain = Promise.resolve();// S5: inserts and Apply share one lock
+  let execBusy = false;
+  let lastPing = 0;
+  const counters = { polls: 0, poll_errors: 0, acks: {}, ack_errors: 0, ack_rejected: 0, ops_sent: 0 };
 
   // `sink` (the Max outlets) always gets every call; `ui` is the replaceable F14 hook set.
   function emit(name, arg) {
@@ -146,6 +229,7 @@ export function createBrain({
   }
   function setStatus(s, detail) {
     if (s === status) return;
+    if (s === STATUS.DOWN || s === STATUS.STARTING) healthDue = true;
     status = s;
     log("INFO", `status ${s}${detail ? " (" + detail + ")" : ""}`);
     emit("onStatus", { status: s, detail: detail ?? null });
@@ -155,6 +239,11 @@ export function createBrain({
     backoffIdx++;
     await sleep(ms, abort.signal);
   }
+  function exclusive(fn) {
+    const run = execChain.then(async () => { execBusy = true; try { return await fn(); } finally { execBusy = false; } });
+    execChain = run.then(() => {}, () => {});
+    return run;
+  }
 
   // ---- acks
   function queueAck(ev, body, summary) {
@@ -162,14 +251,14 @@ export function createBrain({
     if (full.error) full.error = { code: full.error.code, message: String(full.error.message ?? "").slice(0, cfg.errorMessageMax) };
     pendingAck = { seq: ev.seq, body: full, summary };
   }
-  // true: done (accepted or dropped for good); false: retry later
+  // true: done (accepted, or rejected for good); false: retry later
   async function deliverAck() {
     const { seq, body, summary } = pendingAck;
     try {
       await client.ack(seq, body, { timeout: cfg.ackTimeoutMs, signal: abort.signal });
       counters.acks[body.status] = (counters.acks[body.status] ?? 0) + 1;
       pendingAck = null;
-      if (seq > afterInserter) afterInserter = seq;
+      rejected.delete(seq);
       log("INFO", `ack ${seq} ${body.status}${body.error ? " " + body.error.code : ""}`);
       emit("onAck", { seq, status: body.status, error: body.error ?? null, summary });
       return true;
@@ -177,22 +266,49 @@ export function createBrain({
       counters.ack_errors++;
       if (e instanceof ServiceError && !e.retryable && e.status < 500) {
         pendingAck = null;
-        const code = e.code;
-        log("ERROR", `ack ${seq} ${body.status} rejected: ${e.message}`);
-        emit("onAckRejected", { seq, status: body.status, code, message: e.message, summary });
-        if (e.status === 409 && /LEASE/i.test(code)) {
+        emit("onAckRejected", { seq, status: body.status, code: e.code, message: e.message, summary });
+        if (e.status === 409 && /LEASE/i.test(e.code)) {
           // another instance holds the lease now (V06): it will get this event again
+          log("ERROR", `ack ${seq} ${body.status} rejected: ${e.message}`);
           mode = "observer"; lastStatusCheck = now();
-          emit("onError", { code: "LEASE_LOST", message: "Another Live instance took over inserting captures" });
-        } else if (e.status === 404 || e.status === 409) {
-          if (seq > afterInserter) afterInserter = seq;   // purged, or already acked with another status
+          emit("onError", { code: "LEASE_LOST", message: "Another Live instance took over inserting captures. " +
+            "This capture may also appear in the other Live set (m1)." });
+          return true;
         }
+        if (e.status === 404 || (e.status === 409 && e.code === "ACK_CONFLICT")) {
+          log("WARN", `ack ${seq} ${body.status}: ${e.message} (event gone or acked already)`);
+          rejected.delete(seq);
+          markHandled(seq);
+          return true;
+        }
+        // B1: permanent for this event. Never re-run it in Live; repeats re-POST this body with backoff.
+        const prev = rejected.get(seq);
+        const delayMs = prev ? Math.min(prev.delayMs * 2, cfg.rejectBackoffMs[1]) : cfg.rejectBackoffMs[0];
+        rejected.set(seq, { body, summary, delayMs, nextAt: now() + delayMs, code: e.code });
+        counters.ack_rejected++;
+        log("ERROR", `ACK_REJECTED seq ${seq} ${body.status}: ${e.message}; next try in ${delayMs} ms, never re-run in Live`);
+        emit("onError", { code: "ACK_REJECTED", seq, capture_id: summary?.capture_id ?? null, status: body.status,
+          service_code: e.code, message: e.message, retry_in_ms: delayMs });
+        markHandled(seq);
         return true;
       }
       log("WARN", `ack ${seq} not delivered, will retry: ${e.message}`);
       setStatus(STATUS.DOWN, "ack pending");
       return false;
     }
+  }
+
+  // ---- S3: contiguous watermark over one batch
+  let batchSeqs = null;           // sorted seqs of the current batch
+  let batchHandled = null;        // Set of handled seqs
+  function markHandled(seq) { batchHandled?.add(seq); }
+  function settleWatermark(res) {
+    if (!batchSeqs) return;
+    let w = Number.isInteger(res.cursor) ? res.cursor : 0;
+    for (const s of batchSeqs) { if (!batchHandled.has(s)) break; if (s > w) w = s; }
+    if (res.lease === "inserter") afterInserter = w;
+    else afterObserver = Math.max(afterObserver, w);
+    batchSeqs = batchHandled = null;
   }
 
   // ---- events
@@ -210,6 +326,7 @@ export function createBrain({
     };
     const bad = validateInsert(ev);
     if (bad) return fail(bad.code, bad.message);
+    if (healthDue) await refreshHealth();
     const p = ev.payload.clip_path;
     let real;
     try {
@@ -223,18 +340,23 @@ export function createBrain({
     if (libraryRoot && !(real === libraryRoot || real.startsWith(libraryRoot.replace(/\/+$/, "") + "/"))) {
       return fail("BAD_PATH", `${real} is outside the library ${libraryRoot}`);
     }
-    const plan = planInsert(ev, { clipPath: real, attempt: ++attempt });
+    const plan = planInsert(ev, { clipPath: real, attempt: `${bootNonce}.${++attempt}` });
     if (!plan.ok) return fail(plan.error.code, plan.error.message);
     counters.ops_sent++;
-    const res = await lom.exec(plan.request, cfg.opTimeoutMs);
+    const res = (await exclusive(() => lom.exec(plan.request, cfg.opTimeoutMs))) ?? { status: undefined };
     if (res.timed_out) {
       setStatus(STATUS.ERROR, "Live executor not responding");
       return fail(res.error.code, res.error.message);
     }
     const rb = res.readback && typeof res.readback === "object" && !Array.isArray(res.readback) ? res.readback : null;
     if (res.status === "inserted" || res.status === "duplicate") {
-      const why = await verifyReadback(rb, real);
-      if (why) return fail("READBACK_MISMATCH", `lom.js said ${res.status} but ${why}`, rb ? { readback: rb } : {});
+      const why = await checkReadback(rb, { plan: plan.request, ev, real, realpath: fsx.realpath });
+      if (why) {
+        // S1: the insert failed (red alert on the service). The clip in Live keeps lom.js's colours:
+        // lom.js has no op to recolour a clip outside apply mode (m2, logged as a follow-up).
+        log("ERROR", `READBACK_MISMATCH seq ${ev.seq}: ${why}`);
+        return fail("READBACK_MISMATCH", `lom.js said ${res.status} but ${why}`, rb ? { readback: rb } : {});
+      }
       queueAck(ev, { status: res.status, readback: rb }, summary);
       emit("onInserted", { ...summary, status: res.status, readback: rb });
       return;
@@ -244,61 +366,95 @@ export function createBrain({
     return fail(err.code, err.message ?? "", rb ? { readback: rb } : {});
   }
 
-  // Ack inserted/duplicate only with a readback whose every check passed and whose file is ours (A6).
-  async function verifyReadback(rb, real) {
-    if (!rb) return "the readback is missing";
-    if (!Array.isArray(rb.checks) || rb.checks.length === 0) return "the readback has no checks";
-    const failed = rb.checks.filter((c) => !c || c.ok !== true);
-    if (failed.length) return "readback checks failed: " + failed.map((c) => c?.name).join(", ");
-    if (typeof rb.file_path !== "string") return "the readback has no file_path";
-    if (rb.file_path !== real) {
-      let rp = null;
-      try { rp = await fsx.realpath(rb.file_path); } catch { /* compare as given */ }
-      if (rp !== real) return `file_path ${rb.file_path} is not ${real}`;
-    }
-    return null;
+  // B1: a repeat of a rejected seq. Returns "skip" (not yet due) or the deliverAck() result.
+  async function repeatRejected(ev) {
+    const r = rejected.get(ev.seq);
+    if (now() < r.nextAt) return "skip";
+    pendingAck = { seq: ev.seq, body: r.body, summary: r.summary };
+    log("WARN", `seq ${ev.seq} redelivered after ACK_REJECTED; re-sending the stored ${r.body.status} ack (no Live call)`);
+    return deliverAck();
   }
 
   async function handleBatch(res) {
     const seen = new Set();
-    for (const ev of res.events) {
-      if (!running) return;
-      const env = validateEnvelope(ev);
-      if (env) {
-        if (ev && ev.type === "capture.insert" && Number.isInteger(ev.seq) && ev.seq >= 1 && res.lease === "inserter") {
-          queueAck(ev, { status: "failed", error: env }, uiSummary(ev));
-          if (!(await deliverAck())) return;
-        } else {
-          log("ERROR", `skipping malformed event: ${env.message}`);
-          emit("onError", { code: "INVALID_EVENT", message: env.message });
-        }
-        continue;
-      }
-      if (seen.has(ev.seq)) { log("WARN", `seq ${ev.seq} twice in one batch; handled once`); continue; }
-      seen.add(ev.seq);
-      if (ev.type === "review.changed") {
-        emit("onReviewChanged", { seq: ev.seq, capture_id: ev.payload?.capture_id ?? ev.capture_id });
-        if (res.lease === "inserter") { if (ev.seq > afterInserter && !pendingAck) afterInserter = ev.seq; }
-        else if (ev.seq > afterObserver) afterObserver = ev.seq;
-        continue;
-      }
-      if (ev.type === "capture.insert") {
-        if (res.lease !== "inserter") {      // V01: an observer never inserts
-          log("ERROR", `observer received capture.insert seq ${ev.seq}; ignored`);
-          emit("onError", { code: "OBSERVER_GOT_INSERT", message: `seq ${ev.seq} ignored (not the lease holder)` });
+    batchSeqs = [...new Set(res.events.map((e) => e?.seq).filter((s) => Number.isInteger(s)))].sort((a, b) => a - b);
+    batchHandled = new Set();
+    let skippedOnly = res.events.length > 0;
+    try {
+      for (const ev of res.events) {
+        if (!running) return;
+        const env = validateEnvelope(ev);
+        if (env) {
+          if (ev && ev.type === "capture.insert" && Number.isInteger(ev.seq) && ev.seq >= 1 && res.lease === "inserter") {
+            queueAck(ev, { status: "failed", error: env }, uiSummary(ev));
+            if (!(await deliverAck())) return;
+            markHandled(ev.seq);
+          } else {
+            log("ERROR", `skipping malformed event: ${env.message}`);
+            emit("onError", { code: "INVALID_EVENT", message: env.message });
+            if (Number.isInteger(ev?.seq)) markHandled(ev.seq);
+          }
+          skippedOnly = false;
           continue;
         }
-        await handleInsert(ev);
-        if (pendingAck && !(await deliverAck())) return;   // A9: stop until the ack lands
-        if (mode === "observer") return;                    // lease lost on that ack: run nothing more
-        continue;
+        if (seen.has(ev.seq)) { log("WARN", `seq ${ev.seq} twice in one batch; handled once`); continue; }
+        seen.add(ev.seq);
+        if (ev.type === "review.changed") {
+          emit("onReviewChanged", { seq: ev.seq, capture_id: ev.payload?.capture_id ?? ev.capture_id });
+          markHandled(ev.seq);
+          skippedOnly = false;
+          continue;
+        }
+        if (ev.type === "capture.insert") {
+          if (res.lease !== "inserter") {      // V01: an observer never inserts
+            log("ERROR", `observer received capture.insert seq ${ev.seq}; ignored`);
+            emit("onError", { code: "OBSERVER_GOT_INSERT", message: `seq ${ev.seq} ignored (not the lease holder)` });
+            continue;
+          }
+          if (rejected.has(ev.seq)) {
+            const r = await repeatRejected(ev);
+            if (r === "skip") { markHandled(ev.seq); continue; }
+            skippedOnly = false;
+            if (!r) return;
+            continue;
+          }
+          skippedOnly = false;
+          await handleInsert(ev);
+          if (pendingAck) {
+            const seq = pendingAck.seq;
+            if (!(await deliverAck())) return;   // A9: stop until the ack lands
+            markHandled(seq);
+          }
+          if (mode === "observer") return;     // lease lost on that ack: run nothing more
+          continue;
+        }
+        // A14 + cross-feature ruling: never acked; the device's watermark moves past it.
+        log("WARN", `unknown event type ${JSON.stringify(ev.type)} seq ${ev.seq} ignored`);
+        emit("onWarning", { code: "UNKNOWN_EVENT_TYPE", seq: ev.seq, type: ev.type });
+        markHandled(ev.seq);
+        skippedOnly = false;
       }
-      // A14: ack.v1 has no "ignored" status, so unknown types are not acked; F6 moves the cursor past them.
-      log("WARN", `unknown event type ${JSON.stringify(ev.type)} seq ${ev.seq} ignored`);
-      emit("onWarning", { code: "UNKNOWN_EVENT_TYPE", seq: ev.seq, type: ev.type });
-      if (res.lease === "inserter") { if (ev.seq > afterInserter && !pendingAck) afterInserter = ev.seq; }
-      else if (ev.seq > afterObserver) afterObserver = ev.seq;
+    } finally {
+      settleWatermark(res);
     }
+    // B1: the batch held only rejected seqs that are not due yet: wait for the earliest step, don't spin.
+    if (skippedOnly && rejected.size) {
+      const next = Math.min(...[...rejected.values()].map((r) => r.nextAt));
+      await sleep(Math.max(0, next - now()), abort.signal);
+    }
+  }
+
+  async function refreshHealth() {
+    healthDue = false;
+    try {
+      const h = await client.health({ signal: abort.signal });
+      if (h && typeof h.library_root === "string" && h.library_root.startsWith("/")) {
+        try { libraryRoot = await fsx.realpath(h.library_root); } catch { libraryRoot = h.library_root; }
+      } else if (!warnedNoRoot) {
+        warnedNoRoot = true;
+        log("WARN", "/health has no library_root: clip paths are checked only for absolute, no '..', .wav (A13 gap)");
+      }
+    } catch { healthDue = true; }
   }
 
   async function maybeTakeOver() {
@@ -315,12 +471,7 @@ export function createBrain({
 
   async function loop() {
     setStatus(STATUS.STARTING);
-    try {
-      const h = await client.health({ signal: abort.signal });
-      if (h && typeof h.library_root === "string" && h.library_root.startsWith("/")) {
-        try { libraryRoot = await fsx.realpath(h.library_root); } catch { libraryRoot = h.library_root; }
-      }
-    } catch { /* service down at boot: the poll loop reports it */ }
+    log("INFO", `instance ${instance}${label ? " (device " + label + ")" : ""} ${VERSION}`);
     while (running) {
       try {
         if (pendingAck) {
@@ -328,14 +479,18 @@ export function createBrain({
           backoffIdx = 0;
         }
         for (const r of lom.takeLateResults?.() ?? []) emit("onLateResult", r);
-        const hung = lom.hung?.() ?? false;
+        let hung = lom.hung?.() ?? false;
+        if (hung) {
+          if (now() - lastPing >= cfg.pingEveryMs) { lastPing = now(); lom.ping?.(); }
+          if (lom.resetIfStale?.(cfg.hungResetMs)) hung = false;
+        }
         if (mode === "observer" && now() - lastStatusCheck >= cfg.observerCheckMs) await maybeTakeOver();
         const role = mode === "inserter" && !hung ? "inserter" : "observer";
         let res;
         try {
           counters.polls++;
           res = await client.poll({ role, instance, after: role === "inserter" ? afterInserter : afterObserver,
-            timeout: quick ? 0 : cfg.pollTimeoutS, signal: abort.signal });
+            timeout: quick || hung ? 0 : cfg.pollTimeoutS, signal: abort.signal });
         } catch (e) {
           if (!running) break;
           counters.poll_errors++;
@@ -352,7 +507,9 @@ export function createBrain({
           if (role === "inserter") { mode = "observer"; lastStatusCheck = now(); }
           setStatus(STATUS.OBSERVER);
         }
+        if (healthDue) await refreshHealth();
         await handleBatch(res);
+        if (hung) await sleep(Math.min(1000, cfg.pollTimeoutS * 1000), abort.signal);   // observer polls at timeout 0
       } catch (e) {     // F09: never die silently
         log("ERROR", `loop: ${e?.stack ?? e}`);
         emit("onError", { code: "LOOP_ERROR", message: String(e?.message ?? e) });
@@ -369,6 +526,7 @@ export function createBrain({
 
   return {
     instance,
+    label,
     client,
     start() {
       if (running) return loopPromise;
@@ -384,6 +542,7 @@ export function createBrain({
     },
     // F14 hook. Replaces the previous handlers; returns an unregister function. Handlers are called
     // fire-and-forget: a throw or a never-settling promise cannot block or stop the loop.
+    // Alerts arrive on onError ({code: LEASE_LOST | ACK_REJECTED | OBSERVER_GOT_INSERT | INVALID_EVENT | LOOP_ERROR}).
     registerUi(handlers) {
       const h = handlers && typeof handlers === "object" ? handlers : {};
       ui = h;
@@ -392,11 +551,26 @@ export function createBrain({
     },
     retry,
     takeOver() { mode = "inserter"; },
-    // For F14 Apply: same executor, same one-at-a-time queue inside lom.js.
-    exec: (req) => lom.exec(req, cfg.opTimeoutMs),
+    // For F14 Apply (S5): same lock as inserts, refused while the executor is hung.
+    exec(req) {
+      if (lom.hung?.()) return Promise.resolve({ id: req?.id, status: "failed", not_sent: true,
+        error: { code: "EXECUTOR_BUSY", message: "Live executor not responding; reload the device" } });
+      return exclusive(() => lom.exec(req, cfg.opTimeoutMs));
+    },
     state: () => ({ status, mode, afterInserter, afterObserver, pendingAck: pendingAck && { seq: pendingAck.seq, status: pendingAck.body.status },
-      hung: lom.hung?.() ?? false, libraryRoot, counters: JSON.parse(JSON.stringify(counters)) }),
+      rejected: [...rejected.keys()], hung: lom.hung?.() ?? false, busy: execBusy, libraryRoot,
+      counters: JSON.parse(JSON.stringify(counters)) }),
   };
+}
+
+// ---------------------------------------------------------------- process lifecycle (A16, R03)
+// uncaughtException: post to the Max console, report "stopped", exit 1 so the patcher restarts Node (F14).
+export function installCrashHandlers(proc, { post, onFatal = () => {}, exitDelayMs = 50 }) {
+  proc.on("uncaughtException", (e) => {
+    post("ERROR", `uncaught: ${e?.stack ?? e}`);
+    try { onFatal(e); } finally { setTimeout(() => proc.exit(1), exitDelayMs); }
+  });
+  proc.on("unhandledRejection", (e) => { post("ERROR", `unhandled rejection: ${e?.stack ?? e}`); });
 }
 
 // ---------------------------------------------------------------- Node for Max entry
@@ -411,20 +585,20 @@ async function startInMax() {
     process.exit(2);
   }
   const post = (level, msg) => { if (level !== "DEBUG") Max.post(`[crate-capture ${level}] ${msg}`); };
-  process.on("uncaughtException", (e) => { post("ERROR", `uncaught: ${e?.stack ?? e}`); Max.outlet("status", STATUS.STOPPED); setTimeout(() => process.exit(1), 50); });
-  process.on("unhandledRejection", (e) => { post("ERROR", `unhandled rejection: ${e?.stack ?? e}`); });
+  installCrashHandlers(process, { post, onFatal: () => Max.outlet("status", STATUS.STOPPED) });
   post("INFO", `boot ${VERSION} node ${process.version} pid ${process.pid}`);   // A15
-  const instance = loadInstanceId();
-  Max.outlet("instance", instance);
-  const lom = createLomBridge((json) => Max.outlet("exec", json), { log: post });
+  const { instance, label } = bootIdentity();
+  Max.outlet("instance", instance, label);
+  const lom = createLomBridge((json) => Max.outlet("exec", json), { log: post, ping: () => Max.outlet("lom", "ping") });
   const sink = {
     onStatus: ({ status }) => Max.outlet("status", status),
     "*": (name, arg) => { if (typeof arg?.retry === "function") { const { retry, ...rest } = arg; arg = rest; } Max.outlet("ui", name, JSON.stringify(arg)); },
   };
-  const brain = createBrain({ client: createClient({ baseUrl: process.env.CRATE_CAPTURE_URL || DEFAULT_BASE }), lom, instance, log: post, sink });
-  // F14 (ui.mjs, same Node process) imports nothing from here; it reads the brain from this global and calls registerUi().
+  const brain = createBrain({ client: createClient({ baseUrl: process.env.CRATE_CAPTURE_URL || DEFAULT_BASE }), lom, instance, label, log: post, sink });
+  // F14 (ui.mjs, same Node process) reads the brain from this global and calls registerUi().
   globalThis.crateCaptureBrain = brain;
   Max.addHandler("/lom/result", (...a) => lom.onResult(a.join(" ")));
+  Max.addHandler("/lom/log", (...a) => lom.onLog(a.join(" ")));
   Max.addHandler("retry", (id) => brain.retry(String(id)).catch((e) => post("ERROR", `retry ${id}: ${e.message}`)));
   Max.addHandler("takeover", () => brain.takeOver());
   Max.addHandler("stop", () => brain.stop());

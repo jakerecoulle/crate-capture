@@ -5,7 +5,7 @@ Branch `team/f8-device-brain`, macOS arm64, Node v24.13.0 (CI uses Node 22). **N
 ## 1. Unit tests
 ```
 cd device && node --test $(find test -name '*.test.mjs' | sort)
-ℹ tests 163  pass 163  fail 0   (~11 s; 77 of them are F8's in test/node/)
+ℹ tests 194  pass 194  fail 0   (~13 s; 108 of them are F8's in test/node/; after review R1)
 ```
 Run 5 times serially and 4 times in parallel: no flakes.
 
@@ -75,7 +75,7 @@ Plan tests W01–W10, L03/L04/L09, P01–P05 check the planner; brain tests O11,
 | A7 | `stale` missing → `inboxed` |
 | A8 | `EXECUTOR_TIMEOUT`; executor hung until the late result; observer polls meanwhile |
 | A9/A10 | pending ack blocks all polling; no poll while ops run |
-| A11 | `~/Library/Application Support/crate-capture/device-id` |
+| A11 | amended by B2: lease identity is random per boot; `~/Library/Application Support/crate-capture/device-id` is a log label only |
 | A12 | control chars stripped, 64 code points; flag check on the final name |
 | A13 | `fs.stat` (missing / dir / 0 bytes → `CLIP_MISSING`); library root used **only if** `/health` returns `library_root` |
 | A14 | **Not applied as written**: `ack.v1` has no `ignored` status. Unknown types are logged + UI warning, not acked (F6 A4 moves the cursor past them) |
@@ -84,3 +84,9 @@ Plan tests W01–W10, L03/L04/L09, P01–P05 check the planner; brain tests O11,
 
 ## 7. Pending (Live rows, not run)
 F8-L90 … L95 and SELFTEST rows 13/14. Patcher wiring needed (F14 owns the `.amxd`): `[node.script main.mjs @autostart 1]` → `[route exec status ui instance]`; `exec` → `[prepend exec]` → `[v8 lom.js v8]`; lom outlet → `[route /lom/result]` → `[prepend /lom/result]` → node.script.
+
+## 8. After review R1
+- B1 (scaled 100×, `rejectBackoffMs` 10–600 ms): a service that answers every ack with 400 and always redelivers got ≤ 10 ack requests per scaled minute (≈ 6 expected: 0, 1, 3, 7, 15, 31 s unscaled), **1** Live run, < 40 polls. Before the fix the reviewer measured 4087 Live scans in 2 s.
+- B2: two device copies, same device-id file, one Live set, sticky lease: one `ok`, one `observer`, 5 captures → 5 tracks, 0 × 409.
+- Bench rerun with the sticky default: unchanged numbers (scenario 8 sticky 20 tracks / latest 21).
+- Flake check: F8 suite run 6× in parallel, all green after making two UI assertions wait instead of race.

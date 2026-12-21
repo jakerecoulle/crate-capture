@@ -28,7 +28,8 @@ export function checkPath(p, { wav = true } = {}) {
   if (typeof p !== "string" || p.length === 0) return { code: "INVALID_EVENT", message: "clip_path must be a non-empty string" };
   if (p.length > PATH_MAX) return { code: "BAD_PATH", message: `clip_path longer than ${PATH_MAX}` };
   if (p.charAt(0) !== "/") return { code: "NOT_ABSOLUTE", message: `clip_path is not absolute: ${p.slice(0, 80)}` };
-  if (p.indexOf("\u0000") >= 0) return { code: "BAD_PATH", message: "clip_path contains NUL" };
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(p)) return { code: "BAD_PATH", message: "clip_path contains a control character" };
   const segs = p.split("/");
   if (segs.some((s) => s === ".." || s === ".")) return { code: "BAD_PATH", message: "clip_path has a '.' or '..' segment" };
   if (wav && !/\.wav$/i.test(p)) return { code: "BAD_PATH", message: "clip_path is not a .wav file" };

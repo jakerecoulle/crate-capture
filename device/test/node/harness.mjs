@@ -49,7 +49,7 @@ export function fakeLomBridge(fake, { hang = false } = {}) {
   return bridge;
 }
 
-export async function rig({ leaseMode = "latest", config = {}, fakeOpts = {}, hang = false, instance, svc, libraryRoot = null, logs } = {}) {
+export async function rig({ leaseMode = "sticky", config = {}, fakeOpts = {}, hang = false, instance, svc, libraryRoot = null, logs } = {}) {
   const dir = tmpLib();
   svc = svc ?? await new FakeService({ leaseMode, libraryRoot }).listen();
   const fake = new FakeLive({ files: {}, ...fakeOpts });

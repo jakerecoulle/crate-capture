@@ -579,8 +579,8 @@ test("M01/M03/M09 unknown type warned and not acked; missing seq skipped; out-of
     r.brain.start();
     await waitFor(() => r.svc.ackOf(e1.seq) && r.svc.ackOf(e2.seq));
     assert.deepEqual(ackReqs(r.svc).map((a) => Number(a.path.split("/")[3])), [e1.seq, e2.seq]);
-    assert.ok(ui(r, "onWarning").some((w) => w.code === "UNKNOWN_EVENT_TYPE"));
-    assert.ok(ui(r, "onError").some((w) => w.code === "INVALID_EVENT"));
+    await waitFor(() => ui(r, "onWarning").some((w) => w.code === "UNKNOWN_EVENT_TYPE"), 2000, "unknown-type warning");
+    await waitFor(() => ui(r, "onError").some((w) => w.code === "INVALID_EVENT"), 2000, "malformed-event error");
     assert.ok(!ackReqs(r.svc).some((a) => a.path.includes("/900/")));
   } finally { await r.done(); }
 });

@@ -64,7 +64,7 @@ handleInsert(ev):
 - **A11:** one file per machine means two devices in one Live set share an instance id. Only the lease protects; `find_clip_by_path` dedupes sequentially.
 - K12 "retry markers once" lives in `lom.js` (it reconciles and retries); F8 maps its `WARP_FAILED`.
 
-## Tests (node --test device/test/node/)
+## Tests (`cd device && node --test test/node/*.test.mjs`; a directory argument fails on Node 24)
 plan: O01 goldens, O02 purity, O03–O08, W01–W10, L01–L04, L09, P01–P06, G02/G03, M07 (every invalid example rejected).
 brain (fake service + FakeLom running real lom.js): A01/K02 order, K01/K05–K07 (FakeLom faults), L05, S01–S05, F01/F02/F05/F06/F07/F08/F10/F11, A03–A07, V01–V05/V07, B01–B08, D01–D05 (T15), U01–U05, R05, M01–M04/M09.
 
@@ -75,3 +75,9 @@ brain (fake service + FakeLom running real lom.js): A01/K02 order, K01/K05–K07
 - The first poll after boot or an error uses `timeout=0`, so the status dot shows `ok`/`observer` at once instead of after 25 s.
 - A 409 lease loss on an ack stops the rest of that batch (no more ops); the event goes to the holder.
 - **For F6 / leader:** bench 8b shows that with a latest-wins lease, two Live instances double-insert (21 tracks for 20 captures). The device handles a sticky lease correctly (observer + takeover via `/status` when the holder is silent > 60 s). Recommend F6 make the lease sticky.
+
+## After review R1 (leader rulings B1, B2, S1)
+- B1: an ack rejected with a non-retryable 4xx (not 404 / ACK_CONFLICT / lease) is permanent for that seq: never re-run in Live; a repeat re-POSTs the stored ack after 1, 2, 4 … 60 s; ERROR `ACK_REJECTED` + `onError` alert; the watermark moves past it so later captures flow.
+- B2: lease identity = `crypto.randomUUID()` per Node boot (`bootIdentity`); `device-id` is a log label only.
+- S1: `checkReadback` compares the readback to F8's own plan (names, color_index for the level, realpath file, full marker set ±2 ms / 1e-6 beat with exactly one tail, last marker = `clip_len_s`).
+- S2 /health re-read after boot and each recovery; S3 contiguous `after` watermark; S5 one lock for inserts and Apply, Apply refused while hung; S6 `device ready` / stale-after-pong resets a hung executor.

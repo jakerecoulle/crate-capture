@@ -6,8 +6,8 @@ import http from "node:http";
 import crypto from "node:crypto";
 
 export class FakeService {
-  constructor({ leaseMode = "latest", holderSilenceS = 60, now = () => Date.now(), libraryRoot = null } = {}) {
-    Object.assign(this, { leaseMode, holderSilenceS, now, libraryRoot });
+  constructor({ leaseMode = "sticky", holderSilenceS = 60, now = () => Date.now(), libraryRoot = null, ignoreAfter = false } = {}) {
+    Object.assign(this, { leaseMode, holderSilenceS, now, libraryRoot, ignoreAfter });
     this.events = [];          // {seq, type, capture_id, created_at, created_offline, stale, payload, ack?}
     this.seq = 0;
     this.holder = null;        // {instance, seenAt}
@@ -138,7 +138,7 @@ export class FakeService {
     const lease = role === "inserter" ? this.takeLease(instance) : "observer";
     const pick = () => {
       if (lease === "inserter") {
-        const from = Math.max(after, this.cursor());
+        const from = this.ignoreAfter ? this.cursor() : Math.max(after, this.cursor());
         return this.events.filter((e) => e.seq > from && !(e.type === "capture.insert" && e.ack)).slice(0, 20);
       }
       return this.events.filter((e) => e.seq > after && e.type === "review.changed").slice(0, 20);

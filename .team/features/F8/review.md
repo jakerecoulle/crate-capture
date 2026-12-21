@@ -79,3 +79,26 @@ Take an out-of-order batch `[7,6,5]` (M09 says "process as given"). 7 acks, then
 | ack before readback | never; ack follows the lom.js result, which ends with readback. OK |
 | duplicate insert | ack loss/crash → `duplicate` (T15 OK); B2 is the gap |
 | ack loss | the pending ack blocks polling and retries with backoff; **a non-retryable 400 loops (B1)** |
+
+---
+
+## Author response (R1)
+
+| Item | Status | Where |
+|---|---|---|
+| B1 4xx ack hot loop | **Fixed** (leader ruling): permanent per seq, no Live re-run, stored ack re-POSTed with backoff 1 s → 60 s, ERROR `ACK_REJECTED` + `onError`; watermark moves past it; a batch of only not-yet-due rejected seqs sleeps to the next step | `main.mjs` `deliverAck`, `repeatRejected`, `handleBatch`; tests B1, B1b |
+| B2 shared instance id | **Fixed** (leader ruling on A11): random lease id per boot (`bootIdentity`), device-id = log label | `main.mjs` `bootIdentity`; test B2 (two copies, one file, one set → one inserter) |
+| S1 trust lom.js checks | **Fixed**: `checkReadback` against F8's plan (track + clip name, color_index for the level, realpath, full marker set incl. exactly one tail, last = `clip_len_s`) | `checkReadback`; 16 table tests + brain K03 |
+| S2 library root once | **Fixed**: re-read `/health` after boot and every recovery; WARN once if `library_root` is absent. **Logged**: F6 should add `library_root` to `/health` (no schema has it) | test S2 |
+| S3 `after` not contiguous | **Fixed**: contiguous watermark over the batch, floored at the service `cursor` | tests S3, B07 |
+| S4 missing P0 tests | **Fixed**: K03, F01, F09, R03 (`installCrashHandlers`), V04 | `review.test.mjs` |
+| S5 Apply shares the timeout | **Fixed**: one lock for inserts and `brain.exec` (Apply); Apply refused `EXECUTOR_BUSY` while hung | test S5 |
+| S6 hung forever | **Fixed**: `/lom/log "device ready"` clears it; while hung the brain pings lom.js and gives up on a request still silent 60 s after a later pong | tests S6 ×2 |
+| m1 | **Fixed**: LEASE_LOST text says the capture may also be in the other set |
+| m2 | **Logged** (needs lom.js): a brain-only READBACK_MISMATCH cannot recolour the clip red; the service alert covers R1. Proposal for F2: allow `set_clip_color`/`set_clip_name` on `$clip` found by path in a `mode:"flag"` request |
+| m3 | **Fixed**: per-boot nonce in request ids (`ev<seq>.<nonce>.<n>`) |
+| m4 | **Fixed**: any control character in a path → `BAD_PATH` |
+| m5 | **Logged** for F5's name builder (flag must be within 64 code points) |
+| m6 | **Fixed**: plan.md command |
+
+`cd device && node --test $(find test -name '*.test.mjs' | sort)` → 194/194 pass.
