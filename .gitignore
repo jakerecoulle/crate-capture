@@ -16,3 +16,5 @@ dist/
 *.egg-info/
 build/
 service/models/cache/
+device/lom.js
+device/selftest-results.log

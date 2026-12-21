@@ -716,3 +716,4 @@ Device-dependent rows (R4, R5, parts of R1 and R9) reach "verified" only with a 
 - **F5:**
   - M4 overrides T11 where they conflict.
   - Metadata agrees with an estimator when they are within 4% (not 2%) or within ±0.5 BPM, whichever is larger. T18 uses that tolerance.
+- **SILENT_CAPTURE (F3 finding, 2026-12-21):** muting a tab does not silence tab capture (peak 0.50 with the tab muted). The rule is **peak only**: if the region's peak is 0, the capture is red `SILENT_CAPTURE`. `tab_muted` is recorded but has no effect on the level. capture-meta gains `capture_health.buffer_start_frame` and `clamped_start`.
