@@ -664,7 +664,7 @@ Device-dependent rows (R4, R5, parts of R1 and R9) reach "verified" only with a 
 
 ## S2 results folded in (leader, 2026-12-20)
 - The S2 spike ran in Live 12.4.16; results are in `team/s2-live-insert` `.team/features/S2/bench.md`.
-- Audio before beat 0 is fine: beat 0 was placed 0.25 s and 0.5 s into the file and it worked. **`clip_mode=exact` stays; `aligned` is not needed.**
+- Audio before beat 0 is fine: beat 0 was placed 0.25 s and 0.5 s into the file and it worked. **`clip_mode=region` (the exact user region) stays; `aligned` is not needed.**
 - The op-executor must write a second warp marker at the analysed BPM, otherwise Live's guessed tempo wins.
 - In Live, `patcher.filepath` is the device folder. Never hand-write the `"project"` block in an `.amxd`: it crashed Live.
 
