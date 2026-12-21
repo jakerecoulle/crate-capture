@@ -17,12 +17,23 @@ const MARK_SECONDS = Number(process.env.MARK_SECONDS ?? 4);
 const SRC_SECONDS = MARK_SECONDS + 10; // one long unique source: <audio loop> is not sample-continuous
 const OUT = resolve(import.meta.dirname, '../../test-results/f3');
 const SPA_FREQS = [330, 440, 550, 660];
+// Exact-audio assertions (correlation, SNR) only hold when nothing resamples or mixes the output.
+// CI (ubuntu, PulseAudio) does: those tests carry @local-only and also skip unless CI_AUDIO_EXACT=1.
+const EXACT = process.env.CI_AUDIO_EXACT === '1';
+const ONSET_S = 2.0; // /onset: silence, then a 440 Hz tone starting exactly here
 
 const source = makeSource(SRC_RATE, SRC_SECONDS);
 const wavs: Record<string, Buffer> = {
   '/source.wav': Buffer.from(encodeWav(source, SRC_RATE, 24)),
   '/silence.wav': Buffer.from(encodeWav([new Float32Array(SRC_RATE * 20), new Float32Array(SRC_RATE * 20)], SRC_RATE, 16)),
 };
+{
+  const [l, rr] = makeSine(SRC_RATE, 8, 440);
+  const n0 = Math.round(ONSET_S * SRC_RATE);
+  l.fill(0, 0, n0);
+  rr.fill(0, 0, n0);
+  wavs['/onset.wav'] = Buffer.from(encodeWav([l, rr], SRC_RATE, 16));
+}
 for (const f of SPA_FREQS) wavs[`/tone/${f}.wav`] = Buffer.from(encodeWav(makeSine(SRC_RATE, 30, f), SRC_RATE, 16));
 
 interface Received {
@@ -95,6 +106,7 @@ test.beforeAll(async () => {
     res.writeHead(200, { 'content-type': 'text/html' });
     if (req.url === '/tone440') return res.end(page('/tone/440.wav'));
     if (req.url === '/silent') return res.end(page('/silence.wav'));
+    if (req.url === '/onset') return res.end(page('/onset.wav'));
     if (req.url?.startsWith('/spa') || req.url?.startsWith('/sample/')) return res.end(page(`/tone/${SPA_FREQS[0]}.wav`, spaScript));
     res.end(page('/source.wav'));
   });
@@ -169,7 +181,7 @@ test('without allowlist, arming without a user gesture is refused', async () => 
   }
 });
 
-test('lossless region, outbox written before upload, whole buffer + meta uploaded once (#13, #14, #84)', async () => {
+test('region length, outbox written before upload, whole buffer + meta uploaded once (#13, #14, #84)', async () => {
   test.setTimeout(90_000 + MARK_SECONDS * 2000);
   const { ctx, sw } = await launch();
   try {
@@ -178,6 +190,8 @@ test('lossless region, outbox written before upload, whole buffer + meta uploade
     expect(arm.ok, JSON.stringify(arm)).toBe(true);
     await p.waitForTimeout(1000);
     const audible = await sw.evaluate(async (id) => (await chrome.tabs.get(id)).audible, tabId);
+    // M2: persistence requested at arm and recorded; durable = persisted OR unlimitedStorage.
+    const persisted = await sw.evaluate(async () => chrome.storage.local.get(['storagePersisted', 'storageUnlimited', 'storageDurable']));
 
     serviceUp = false; // the service is down at mark out: the record must still be durable
     const srcTimeAtIn = await p.evaluate(() => (document.getElementById('a') as HTMLAudioElement).currentTime);
@@ -223,6 +237,7 @@ test('lossless region, outbox written before upload, whole buffer + meta uploade
     expect(m).not.toHaveProperty('samplette'); // non-Samplette tab (#84)
     expect(m.timeline).toEqual([]);
     expect(m.capture_health.dropped_quanta).toBe(0);
+    expect(m.capture_health.mark_latency_ms).toBeCloseTo(out.latencyMs, 0);
 
     // Region length vs the SW wall clock (± 50 ms) and lossless content (correlation, SNR)
     const wavMs = (out.frames / out.sampleRate) * 1000;
@@ -259,20 +274,146 @@ test('lossless region, outbox written before upload, whole buffer + meta uploade
       meta: { ...m, timeline: m.timeline.length },
     };
     writeFileSync(join(OUT, `lossless-${MARK_SECONDS}s.json`), JSON.stringify(results, null, 2));
-    console.log(JSON.stringify({ wavMs, swSpanMs: out.swSpanMs, timing: out.timing, L: L.correlation, R: R.correlation }));
+    console.log(JSON.stringify({ wavMs, swSpanMs: out.swSpanMs, latencyMs: out.latencyMs, persisted, timing: out.timing, L: L.correlation, R: R.correlation }));
 
     expect(audible).toBe(true);
+    expect(persisted.storageUnlimited).toBe(true);
+    expect(persisted.storageDurable).toBe(true);
+    expect(typeof persisted.storagePersisted).toBe('boolean');
     if (MARK_SECONDS < 180) {
       expect(Math.abs(wavMs - out.swSpanMs)).toBeLessThanOrEqual(50);
     } else {
       expect(out.clampedStart).toBe(true);
       expect(out.frames).toBe(180 * out.sampleRate);
     }
+    for (const c of [L, R]) expect(c.rms).toBeGreaterThan(0.05); // audio present; exactness is @local-only
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('lossless PCM: correlation > 0.999 and SNR > 35 dB vs the source @local-only', async () => {
+  test.skip(!EXACT, 'exact audio needs CI_AUDIO_EXACT=1 (local machine, no resampling/mixing): docs/test-local.md');
+  test.setTimeout(90_000 + MARK_SECONDS * 2000);
+  const { ctx, sw } = await launch();
+  try {
+    const { page: p, tabId } = await open(ctx, sw, '/');
+    expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
+    await p.waitForTimeout(500);
+    const srcTimeAtIn = await p.evaluate(() => (document.getElementById('a') as HTMLAudioElement).currentTime);
+    expect((await cc(sw, 'mark', 'hotkey')).phase).toBe('in');
+    await p.waitForTimeout(MARK_SECONDS * 1000);
+    const out = await cc(sw, 'mark', 'hotkey');
+    expect(out.phase).toBe('out');
+    await waitFor(async () => (received.length ? true : undefined), 30_000);
+    const { ch, sr } = regionOf(received[0]);
+    const wavMs = (out.frames / out.sampleRate) * 1000;
+    const hint = srcTimeAtIn + (out.clampedStart ? (out.swSpanMs - wavMs) / 1000 : 0);
+    const L = compare(ch[0], sr, source[0], SRC_RATE, hint);
+    const R = compare(ch[1], sr, source[1], SRC_RATE, hint);
+    writeFileSync(join(OUT, `exact-${MARK_SECONDS}s.json`), JSON.stringify({ out, L, R }, null, 2));
+    console.log(JSON.stringify({ L: [L.correlation, L.snrDb], R: [R.correlation, R.snrDb] }));
     for (const c of [L, R]) {
       expect(c.rms).toBeGreaterThan(0.05);
       expect(c.correlation).toBeGreaterThan(0.999);
       expect(c.snrDb).toBeGreaterThan(35);
     }
+  } finally {
+    await ctx.close();
+  }
+});
+
+/**
+ * Where the region starts relative to the media clock. Returns errorMs = (onset position in the region)
+ * − (ONSET_S − media time at mark in). Positive = the region starts earlier than the media clock.
+ */
+async function onsetRun(offsetMs: number) {
+  received.length = 0;
+  const { ctx, sw } = await launch();
+  try {
+    await cc(sw, 'setMarkOffset', offsetMs);
+    const { page: p, tabId } = await open(ctx, sw, '/onset');
+    expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
+    const now = () => p.evaluate(() => (document.getElementById('a') as HTMLAudioElement).currentTime);
+    await p.waitForFunction((t) => (document.getElementById('a') as HTMLAudioElement).currentTime >= t, ONSET_S - 0.6);
+    const t0 = await now();
+    const inR = await cc(sw, 'mark', 'hotkey');
+    const t1 = await now();
+    expect(inR.phase).toBe('in');
+    await p.waitForTimeout(1500);
+    expect((await cc(sw, 'mark', 'hotkey')).phase).toBe('out');
+    await waitFor(async () => (received.length ? true : undefined));
+    const { ch, sr } = regionOf(received[0]);
+    let onset = -1;
+    for (let i = 0; i < ch[0].length; i++)
+      if (Math.abs(ch[0][i]) > 0.05) {
+        onset = i;
+        break;
+      }
+    expect(onset).toBeGreaterThan(0);
+    const tIn = (t0 + t1) / 2; // media time at mark in (midpoint of the two reads)
+    const expectedMs = (ONSET_S - tIn) * 1000;
+    const gotMs = (onset / sr) * 1000;
+    return { offsetMs, tIn, readSpreadMs: (t1 - t0) * 1000, expectedMs, gotMs, errorMs: gotMs - expectedMs, latencyMs: inR.latencyMs as number, mark_latency_ms: received[0].meta.capture_health.mark_latency_ms };
+  } finally {
+    await ctx.close();
+  }
+}
+
+test('mark latency (M3): region start = media time at mark − applied latency (± 50 ms); mark_offset_ms shifts it', async () => {
+  test.setTimeout(60_000);
+  const a = await onsetRun(0);
+  const b = await onsetRun(200);
+  writeFileSync(join(OUT, 'onset.json'), JSON.stringify([a, b], null, 2));
+  console.log(JSON.stringify([a, b]));
+  // The ring is what the user hears minus the output latency, so the region starts `latencyMs` before the
+  // media clock; what remains is the tab-capture pipeline delay (S3: 24–33 ms), inside the ± 50 ms budget.
+  expect(a.mark_latency_ms).toBeCloseTo(a.latencyMs, 0);
+  expect(Math.abs(a.errorMs - a.latencyMs)).toBeLessThanOrEqual(50);
+  // The user offset moves the region start by exactly that much (± 10 ms run-to-run jitter).
+  expect(b.latencyMs - a.latencyMs).toBeCloseTo(200, 0);
+  expect(Math.abs(b.errorMs - a.errorMs - 200)).toBeLessThanOrEqual(10);
+});
+
+test('failed save is loud, keeps the in mark, and a retry succeeds; double press is ignored (M1, minor 5)', async () => {
+  const { ctx, sw } = await launch();
+  try {
+    const { page: p, tabId } = await open(ctx, sw, '/tone440');
+    expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
+    // Double press: two marks sent at once → in, then an out < 100 ms later is ignored.
+    const [a, b] = await sw.evaluate(() => Promise.all([(globalThis as any).__cc.mark('hotkey'), (globalThis as any).__cc.mark('hotkey')]));
+    expect([a.phase, b.phase]).toEqual(['in', 'ignored']);
+    await p.waitForTimeout(1500);
+    await cc(sw, 'failNextPut');
+    const failed = await cc(sw, 'mark', 'hotkey');
+    expect(failed.phase).toBe('failed');
+    expect(failed.code).toBe('STORAGE_QUOTA');
+    expect(await sw.evaluate(() => chrome.action.getBadgeText({}))).toBe('ERR');
+    const alert: any = await sw.evaluate(async () => (await chrome.storage.local.get('lastAlert')).lastAlert);
+    expect(alert.code).toBe('STORAGE_QUOTA');
+    expect((await cc(sw, 'status')).inMark).toBeTruthy(); // not consumed
+    await p.waitForTimeout(500);
+    const retry = await cc(sw, 'mark', 'hotkey');
+    expect(retry.phase).toBe('out');
+    expect(retry.seconds).toBeGreaterThan(1.8); // still from the original in mark
+    await waitFor(async () => (received.length ? true : undefined));
+    expect(received).toHaveLength(1);
+    expect(await sw.evaluate(async () => (await chrome.storage.local.get('lastAlert')).lastAlert)).toBeUndefined();
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('capture stream ends → red alert CAPTURE_STREAM_ENDED and disarmed (M4)', async () => {
+  const { ctx, sw } = await launch();
+  try {
+    const { tabId } = await open(ctx, sw, '/tone440');
+    expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
+    await cc(sw, 'endTrack');
+    const alert: any = await waitFor(() => sw.evaluate(async () => (await chrome.storage.local.get('lastAlert')).lastAlert), 8000);
+    expect(alert.code).toBe('CAPTURE_STREAM_ENDED');
+    expect(await sw.evaluate(() => chrome.action.getBadgeText({}))).toBe('ERR');
+    expect((await cc(sw, 'status')).armed).toBe(false);
   } finally {
     await ctx.close();
   }
@@ -430,7 +571,9 @@ test('digital silence (peak 0, tab not muted) → SILENT_CAPTURE (R1, F3-E33)', 
   }
 });
 
-test('browser-wide --mute-audio (S3 trap) → peak 0 → SILENT_CAPTURE (R1, F3-R02)', async () => {
+test('browser-wide --mute-audio: SILENT_CAPTURE iff the region peak is 0 (peak-only rule)', async () => {
+  // Locally --mute-audio gives peak 0 (S3 trap); on CI under PulseAudio it does not (peak 0.5).
+  // Either way the alert must follow the peak, and the capture is uploaded once.
   const { ctx, sw } = await launch(true, true);
   try {
     const { page: p, tabId } = await open(ctx, sw, '/tone440');
@@ -438,8 +581,10 @@ test('browser-wide --mute-audio (S3 trap) → peak 0 → SILENT_CAPTURE (R1, F3-
     expect((await cc(sw, 'mark', 'hotkey')).phase).toBe('in');
     await p.waitForTimeout(1500);
     const out = await cc(sw, 'mark', 'hotkey');
-    expect(out.peak).toBe(0);
-    await expectSilent(sw, out, false);
+    await cc(sw, 'drain');
+    expect(out.alert?.code === 'SILENT_CAPTURE').toBe(out.peak === 0);
+    expect(received).toHaveLength(1);
+    expect(received[0].meta.capture_health.peak).toBe(out.peak === 0 ? 0 : expect.any(Number));
   } finally {
     await ctx.close();
   }

@@ -58,3 +58,26 @@ I did not re-run the 200 s wrap; I accept bench.md's run.
 ## Verdict
 
 **CHANGES REQUESTED.** Fix the four majors. 1, 2 and 4 are small. 3 needs a few lines plus one e2e. The minors can go to followups, except 5 and 12, which are cheap.
+
+## Author response (2026-12-21)
+
+All four majors are fixed. Minors 5, 6, 11, 12 and 14 are fixed; the rest are deferred. Also included: the leader's CI split (`@local-only` + `CI_AUDIO_EXACT`, `docs/test-local.md`).
+
+| # | Status | What changed | Proof |
+|---|---|---|---|
+| 1 | **fixed** | The capture is wrapped: an IDB failure returns `phase:'failed'` with code `STORAGE_QUOTA` / `CAPTURE_SAVE_FAILED`. The in mark is consumed only after the commit. The SW raises a red `ERR` badge, a notification and a red popup line (`lastAlert`). Any other command error → `CAPTURE_FAILED` | e2e "failed save is loud…": simulated QuotaExceeded → `ERR` + `lastAlert`, in mark kept, the retry captures from the original in (> 1.8 s), 1 upload, alert cleared |
+| 2 | **fixed, one point argued** | `unlimitedStorage` permission. `navigator.storage.persist()` is called at arm. Recorded: `storagePersisted`, `storageUnlimited`, `storageDurable`. **Argued:** in Chromium 161 `persist()` returns `false` for an extension page even with `unlimitedStorage` (probe: quota 1.3 TB). Unlimited origins are exempt from eviction, so the popup warns only when neither is true. Otherwise the warning would always show. Dropping `done` audio early → deferred to F9 (Download WAV needs it) | e2e region-length test asserts `storageUnlimited` and `storageDurable` are true |
+| 3 | **fixed** | Both marks shift earlier by `outputLatency` (> 0, else `baseLatency`) plus `mark_offset_ms` (chrome.storage, default 0). Clamped ≥ 0. Recorded as `capture_health.mark_latency_ms` (in the schema on main) | New e2e with a 440 Hz onset at 2.000 s: applied 32 ms, region start = media time − 32 ms − 29 ms (the S3 capture delay), within ± 50 ms. `mark_offset_ms=200` moves it by 203 ms |
+| 4 | **fixed** | The track's `ended` event, plus a 1 s watchdog (`readyState === 'ended'`, or the ring frame not advancing for 3 s) → the offscreen doc stops and the SW raises `CAPTURE_STREAM_ENDED` (red `ERR`, notification) and is disarmed | e2e "capture stream ends…" |
+| 5 | **fixed** | Marks are serialized. An out < 100 ms after the in is ignored and the in is kept | Same e2e: two concurrent marks → `in`, `ignored` |
+| 6 | **fixed** | 422 is final in the outbox → `dead` + red alert | vitest `422 → dead` |
+| 7 | deferred → F9 | Ordering after a stale `uploading` record (F9 owns the uploader and its "in order" criterion) | — |
+| 8 | deferred → F10 | Stale Samplette block after leaving Samplette (F10 owns the scraper; it should send a `samplette: null` track event on leave) | — |
+| 9 | deferred → follow-up | Count clipped samples into `capture_health` (needs a schema field) | — |
+| 10 | deferred → F9 | Confirm or log a re-arm that throws away a live ring (popup UX is F9) | — |
+| 11 | **fixed** | The comment now says v1 accepts `track` only | — |
+| 12 | **fixed** | plan.md: timeline frames stay absolute | — |
+| 13 | deferred → follow-up | Cross-context log writes (low impact: debugging aid only) | — |
+| 14 | **fixed** | `start()` calls `ctx.resume()` when not running. The watchdog catches a context that never runs | — |
+
+Tests: vitest 58/58. Playwright 12/12 with `CI_AUDIO_EXACT=1`. On CI (`--grep-invert @local-only`) 11/11 run.

@@ -31,9 +31,11 @@ async function refresh() {
   const st = r.status;
   $('alert').innerHTML = r.lastAlert ? `<div class="bad">${r.lastAlert.code}: ${escape(r.lastAlert.message)}</div>` : '';
   $('persist').innerHTML =
-    r.storagePersisted === false
+    r.storageDurable === false
       ? '<div class="bad">Storage is not persistent: Chrome may delete unsent captures under disk pressure.</div>'
-      : '';
+      : r.storagePersisted === false
+        ? '<div class="muted">persist() denied; unlimitedStorage keeps the outbox safe.</div>'
+        : '';
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   $('armed').innerHTML = st.armed
     ? `Armed${st.tabId === tab?.id ? ' (this tab)' : ' (another tab)'}${st.inMark ? ', <b>in mark set</b>' : ''}${st.tabMuted ? ' (tab muted: still recorded)' : ''}`

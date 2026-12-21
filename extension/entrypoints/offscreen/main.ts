@@ -49,7 +49,8 @@ function markLatencyMs(offsetMs: number): number {
   if (!ctx) return 0;
   const out = (ctx as AudioContext & { outputLatency?: number }).outputLatency;
   const device = typeof out === 'number' && out > 0 ? out : ctx.baseLatency || 0;
-  return device * 1000 + (Number.isFinite(offsetMs) ? offsetMs : 0);
+  // Never negative (schema: mark_latency_ms >= 0); a negative user offset can at most cancel the device latency.
+  return Math.max(0, device * 1000 + (Number.isFinite(offsetMs) ? offsetMs : 0));
 }
 
 /** The ring frame the user was hearing when they pressed: the current frame shifted earlier by the latency. */

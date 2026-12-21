@@ -22,7 +22,7 @@ The offscreen document is the source of truth for armed tab, in-mark and timelin
 | `lib/uuidv7.ts` | `uuidv7(now?, rand?)` |
 | `lib/mark.ts` | `MarkState`, `toggle()`, `resolveRegion(in?, out, sr, oldest)` (no in → last 30 s; clamp to ring), `toBufferFrames()` |
 | `lib/wav.ts` | + `sliceWav(bytes, inFrame, outFrame)` (region WAV for Download), `peakOf(channels, from, to)` |
-| `lib/meta.ts` | `CaptureMeta` type (capture-meta/1), `buildCaptureMeta()`, `normalizeTimeline()` (abs → buffer frames; last event before buffer start clamped to 0), message types `TimelineMessage`, `SampletteMeta` |
+| `lib/meta.ts` | `CaptureMeta` type (capture-meta/1), `buildCaptureMeta()`, `normalizeTimeline()` (frames stay absolute since arming; the latest event at or before the buffer start is kept with its absolute frame), message types `TimelineMessage`, `SampletteMeta` |
 | `lib/outbox.ts` | IDB `crate-capture`/`outbox`: `put/get/list/update/remove`, `claimNext()` (pending→uploading), `sweep(now)` (uploading > 2 min → pending; done > 24 h → delete), `classifyResponse(status, body)` → done/dead/pending |
 | `lib/log.ts` | `log(level, msg, data)` ring of 200 in `chrome.storage.local.log`, `capture_id` when known |
 | `entrypoints/offscreen/main.ts` | start/stop/mark/timeline/ping/regionWav; writes outbox |

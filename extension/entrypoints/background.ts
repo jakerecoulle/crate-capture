@@ -119,10 +119,14 @@ export default defineBackground(() => {
       const lastTrack = (await chrome.storage.session.get(`track:${tabId}`))[`track:${tabId}`] as TimelineMessage | undefined;
       const info = await toOffscreen({ type: 'start', streamId, tabId, muted: !!tab.mutedInfo?.muted, lastTrack });
       if (!info.ok) throw new Error(info.error);
-      // M2: the outbox must not be evicted. Recorded; the popup warns when persistence was denied.
-      await chrome.storage.local.set({ storagePersisted: info.persisted ?? null });
+      // M2: the outbox must not be evicted. navigator.storage.persist() is usually denied for an extension
+      // page (no site engagement), but an origin holding unlimitedStorage is exempt from eviction in Chrome.
+      // Durable = persisted OR unlimitedStorage granted; the popup warns when it is not durable.
+      const unlimited = await chrome.permissions.contains({ permissions: ['unlimitedStorage'] });
+      const storageDurable = info.persisted === true || unlimited;
+      await chrome.storage.local.set({ storagePersisted: info.persisted ?? null, storageUnlimited: unlimited, storageDurable });
+      if (!storageDurable) await log('warn', 'outbox storage is not durable', { persisted: info.persisted, unlimited });
       await chrome.storage.local.remove('lastAlert');
-      if (info.persisted === false) await log('warn', 'persistent storage denied', {});
       await setBadge('ON', '#555555');
       await log('info', `armed via ${via}`, { tabId, ms: Date.now() - t0, sampleRate: info.sampleRate, muted: !!tab.mutedInfo?.muted });
       return { ok: true, ...info, ms: Date.now() - t0 };
@@ -375,6 +379,7 @@ export default defineBackground(() => {
             lastCapture: (await chrome.storage.local.get('lastCapture')).lastCapture,
             lastAlert: (await chrome.storage.local.get('lastAlert')).lastAlert,
             storagePersisted: (await chrome.storage.local.get('storagePersisted')).storagePersisted,
+            storageDurable: (await chrome.storage.local.get('storageDurable')).storageDurable,
             outbox: await outboxSummary(),
           };
         default:

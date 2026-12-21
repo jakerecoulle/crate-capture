@@ -19,7 +19,7 @@ How the Chrome extension captures audio, and what the S3 spike and F3 measured. 
 2. The stream goes to `destination` (the tab stays audible) and to `ring-worklet.js` (180 s, Float32, absolute frame counter since arming).
 3. Mark out: the whole ring up to the out mark → WAV PCM s24le at `ctx.sampleRate` → SHA-256 of the whole file → `capture-meta/1`.
 4. Record + WAV are committed to IndexedDB (`crate-capture` → `outbox`, `audio`) in one transaction **before** any upload.
-5. The service worker POSTs `multipart/form-data` (`meta` = JSON text, `audio` = `buffer.wav`) to `http://127.0.0.1:47823/v1/captures`, oldest first. 2xx → `done` (deleted after 24 h); 400/409/413/415 or `retryable:false` → `dead`; anything else stays `pending` and is retried every minute. `uploading` older than 2 min resets to `pending`.
+5. The service worker POSTs `multipart/form-data` (`meta` = JSON text, `audio` = `buffer.wav`) to `http://127.0.0.1:47823/v1/captures`, oldest first. 2xx → `done` (deleted after 24 h); 400/409/413/415/422 or `retryable:false` → `dead` (422: the stored bytes cannot change, so a retry would fail again); anything else stays `pending` and is retried every minute. `uploading` older than 2 min resets to `pending`.
 
 The offscreen document holds all capture state (armed tab, in mark, timeline). The service worker is suspended after ~30 s idle, so it asks the offscreen doc instead of trusting its memory.
 
@@ -29,13 +29,33 @@ The offscreen document holds all capture state (armed tab, in mark, timeline). T
 - `timeline[].frame`: **absolute** ring frames since arming (monotonic, no rebasing on wrap). `capture_health.buffer_start_frame` is the absolute frame of buffer frame 0, so `buffer frame = frame − buffer_start_frame`. The latest track event at or before the buffer start is kept.
 - An in mark older than the ring is clamped to the oldest held frame: `capture_health.clamped_start = true`.
 
+## Mark latency (M3)
+
+The ring receives audio before it reaches the speakers, so a mark taken "now" would land late by the output latency. Both marks are shifted earlier by `ctx.outputLatency` (when > 0, else `ctx.baseLatency`) plus the user setting `mark_offset_ms` in `chrome.storage.local` (default 0; raise it for Bluetooth headphones). The total is recorded as `capture_health.mark_latency_ms` (never negative).
+
+Measured (Chromium 161, built-in output): applied latency 32 ms; the region then starts 29 ms before the media clock, which is the tab-capture pipeline delay seen in S3. `mark_offset_ms = 200` moves the start by 203 ms.
+
+## Failures are loud (M1, M4)
+
+| Code | When | What the user sees |
+|---|---|---|
+| `STORAGE_QUOTA` / `CAPTURE_SAVE_FAILED` | the IndexedDB write fails at mark out | red `ERR` badge, notification, red popup line; the in mark is kept, so ⌥⇧S again retries while the audio is still in the ring |
+| `CAPTURE_STREAM_ENDED` | the capture track ends or the ring stops advancing for 3 s | red `ERR` badge, notification; the tab is disarmed |
+| `CAPTURE_FAILED` | any other error in a hotkey command | red `ERR` badge, notification |
+
+A second press less than 100 ms after the in mark is ignored (double press). Marks run strictly one at a time.
+
+## Storage (M2)
+
+The manifest requests `unlimitedStorage`, and arming calls `navigator.storage.persist()`. In Chromium 161 `persist()` returns **false** for the extension page even with `unlimitedStorage` (no site engagement). An origin with `unlimitedStorage` is exempt from eviction anyway (quota 1.3 TB here). The extension records `storagePersisted`, `storageUnlimited` and `storageDurable` (= either one) in `chrome.storage.local`. The popup shows a red warning only when the storage is not durable.
+
 ## SILENT_CAPTURE (R1)
 
 Decided by **peak only** (leader decision, main 1038614). If the marked region's peak is exactly 0:
 - the badge turns red `SIL`, a persistent system notification is shown, the popup shows the cause in red;
 - the capture is still uploaded with `capture_health.peak = 0`, so the service inserts it red and never analyses it.
 
-`capture_health.tab_muted` is recorded but never sets the level. Measured in Chromium 161 (headless and headed): muting the tab does **not** silence tab capture (peak 0.50 on a 0.5 sine), and the user still hears it through the offscreen playback. Only the browser-wide `--mute-audio` flag (or a silent source) gives peak 0.
+`capture_health.tab_muted` is recorded but never sets the level. Measured in Chromium 161 (headless and headed): muting the tab does **not** silence tab capture (peak 0.50 on a 0.5 sine), and the user still hears it through the offscreen playback. Only the browser-wide `--mute-audio` flag (locally; not under PulseAudio on CI) or a silent source gives peak 0.
 
 ## Local network access (LNA) and CORS
 
@@ -59,8 +79,8 @@ No LNA prompt or `Access-Control-Request-Private-Network` header in Chromium 161
 ```bash
 cd extension && npm ci && npx playwright install chromium
 npm test                                  # vitest
-npm run e2e                               # wxt build + Playwright (8 tests, ~37 s, plays tones quietly)
-MARK_SECONDS=200 npx playwright test -g lossless   # ring wrap (~4 min)
+npm run e2e                               # wxt build + Playwright (12 tests; @local-only skipped unless CI_AUDIO_EXACT=1)
+CI_AUDIO_EXACT=1 npx playwright test      # everything, see docs/test-local.md
 node scripts/hotkey-probe.mjs 120         # manual: press ⌥⇧S in the window
 S3_NO_HOST=1 npx wxt build && node scripts/lna-probe.mjs .output-nohost/chrome-mv3
 ```
