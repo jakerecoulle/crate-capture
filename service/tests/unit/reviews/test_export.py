@@ -275,6 +275,21 @@ def test_t11_same_audio_one_clip(client, app, out):
     assert (g["bpm_true"], g["key_true"]) == ("171.4", "D minor")
 
 
+def test_t11_newer_failed_capture_does_not_hide_older_gold(client, app, out):
+    """Assurance minor: re-capturing the same audio and failing analysis keeps the labelled clip exported."""
+    from .helpers import wav
+
+    audio = wav(frames=4800, seed=4343)
+    a = seed(app, "octave", audio=audio, created_at=1_800_000_000.0)
+    post(client, review(a, "double", "correct"))
+    seed(app, "failed", audio=audio, created_at=1_800_000_100.0)
+    seed(app, "octave", audio=audio, created_at=1_800_000_200.0, stamp={**PINNED, "estimators_code": "0000"})
+    rep = export(app, out)
+    assert rep.snapshots == 1 and rep.gold_rows == 1
+    assert rep.no_signals == [] and rep.stale == []
+    assert read_csv(out / "labels.csv")[0]["bpm_true"] == "171.4"
+
+
 def test_t12_atonal_exported_as_none(client, app, out):
     cid = seed(app, "green")
     post(client, review(cid, "skip", "wrong", atonal=True))

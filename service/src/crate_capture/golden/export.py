@@ -208,6 +208,15 @@ def _merge(
     return {k: d for k, d in dims.items() if d.value is not rv.UNRESOLVED}
 
 
+def _usable(row: sqlite3.Row, pinned: dict[str, str]) -> bool:
+    """True when this capture can supply the clip's snapshot: signals, pinned full stamp, clip length."""
+    result = json.loads(row["result"])
+    if result.get("signals") is None or not isinstance(row["clip_len_s"], int | float):
+        return False
+    stamp = stamp_of(result)
+    return stamp is not None and sn.stamp_key(stamp) == sn.stamp_key(pinned)
+
+
 def collect(conn: sqlite3.Connection, pinned: dict[str, str]) -> tuple[list, list, list, ExportReport]:
     """Build (snapshots, gold rows, silver rows, report) from the DB. Pure apart from reading clip.wav."""
     rep = ExportReport()
@@ -232,7 +241,10 @@ def collect(conn: sqlite3.Connection, pinned: dict[str, str]) -> tuple[list, lis
     snaps, gold, silver = [], [], []
     for clip, rows in sorted(clips.items()):
         rows.sort(key=lambda r: r["created_at"])
-        latest = rows[-1]
+        # the newest capture whose snapshot is usable; a newer re-capture that failed analysis or carries
+        # another stamp must not hide older labelled gold (assurance minor)
+        usable = [r for r in rows if _usable(r, pinned)]
+        latest = usable[-1] if usable else rows[-1]
         result = json.loads(latest["result"])
         revs = sorted((x for r in rows for x in by_cap.get(r["capture_id"], [])), key=lambda x: x[0])
         sbpm, skey = _silver_from_meta(json.loads(latest["meta"]))

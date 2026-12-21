@@ -140,7 +140,9 @@ def status(request: Request) -> dict:
     return {
         "counts": counts,
         "oldest_non_final_age_s": None if oldest is None else round(max(0.0, now - oldest), 3),
-        "inserter": None if h is None else {"instance": h[0], "last_seen_s": round(h[1], 3)},
+        "inserter": None
+        if h is None
+        else {"instance": h[0], "last_seen_s": round(h[1], 3), "ttl_s": ctx.cfg.lease_timeout_s},
         "unacked_events": unacked,
         "sync_backlog": backlog,
         "last_errors": [

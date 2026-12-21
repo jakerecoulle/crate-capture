@@ -232,3 +232,33 @@ def test_t50_overlong_and_bad_cursor(client):
     err(client.get("/v1/label/queue", params={"cursor": "!!!"}), 400, "BAD_REQUEST")
     err(client.get("/v1/label/queue", params={"cursor": "WzEsMl0"}), 400, "BAD_REQUEST")
     err(client.get("/v1/label/queue", params={"limit": 0}), 400, "BAD_REQUEST")
+
+
+def test_merged_guard_is_pure_asgi_and_runs_every_probe(client, app):
+    """Assurance (F6b merge): web.guard runs inside F6b's pure-ASGI _Guard, so disconnect detection and the
+    Origin / Sec-Fetch-Site / JSON-only / Host rules hold together on the full app."""
+    from starlette.middleware.base import BaseHTTPMiddleware
+
+    from crate_capture.app import _Guard
+
+    classes = [m.cls for m in app.user_middleware]
+    assert _Guard in classes and not any(issubclass(c, BaseHTTPMiddleware) for c in classes)
+    cid = seed(app, "octave")
+    body = json.dumps(review(cid, "double", "correct"))
+    js = {"Content-Type": "application/json"}
+    err(
+        client.post("/v1/reviews", content=body, headers={**js, "Origin": "https://evil.example"}),
+        403,
+        "FORBIDDEN_ORIGIN",
+    )
+    err(client.post("/v1/reviews", content=body, headers={**js, "Origin": "null"}), 403, "FORBIDDEN_ORIGIN")
+    err(client.get("/v1/events", headers={"Origin": "http://127.0.0.1:47823"}), 403, "FORBIDDEN_ORIGIN")
+    err(client.get("/v1/events", headers={"Sec-Fetch-Site": "cross-site"}), 403, "FORBIDDEN_ORIGIN")
+    err(
+        client.post("/v1/reviews", content=body, headers={"Content-Type": "text/plain"}),
+        415,
+        "UNSUPPORTED_MEDIA_TYPE",
+    )
+    err(client.post("/v1/reviews", content=body, headers={**js, "Host": "evil.example"}), 421, "MISDIRECTED")
+    assert n_reviews(app) == 0
+    assert client.post("/v1/reviews", content=body, headers={**js, "Origin": SELF[0]}).status_code == 201
