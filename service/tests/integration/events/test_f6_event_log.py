@@ -138,9 +138,14 @@ def test_e04_ten_parked_waiters_all_wake(c):
     ths = [threading.Thread(target=_parked_poll, args=(c, "observer", out)) for _ in range(10)]
     [t.start() for t in ths]
     time.sleep(0.2)
+    t_append = time.monotonic()
     seq = _review_changed(c)
     [t.join() for t in ths]
-    assert len(out) == 10 and all(o[0] < 1.0 and o[1]["events"][0]["seq"] == seq for o in out)
+    # Woken by the append, never left to the 5 s poll timeout. Measured from the append (not from thread
+    # start), with CI-runner headroom: shared runners stall threads by 1 s+ (F6 e04 flake, 2026-12-21).
+    assert len(out) == 10
+    assert all(o[1]["events"][0]["seq"] == seq for o in out)
+    assert max(o[2] - t_append for o in out) < 3.0, [round(o[2] - t_append, 3) for o in out]
 
 
 def test_e05_append_between_query_and_park_is_not_missed(c, monkeypatch):
