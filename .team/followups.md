@@ -38,3 +38,9 @@
 - **minor C3:** a track that starts after silence gives a red spans-tracks result. Over-alerting is the R1-safe direction; tune it with real captures. Owner: F7.
 - **minor C5:** PEAK_MISMATCH is only a plan note and never reaches the result. Owner: F12.
 - C1 and C4 are already fixed on main (BUFFER_UNREADABLE is registered, and the CLIP_TOO_SHORT text is updated).
+
+## F6 assurance (2026-12-21)
+- **minor m1:** a BUFFER_UNREADABLE event's clip_path points at the broken file. F8 then fails the insert, and the capture stays red. Use clip_path null for analysis failures. Owner: F6/F12.
+- **minor m2:** alerts are a stub until F12/F9.
+- **minor m3:** a request with no Host header gets a plain-text 400; it should be JSON error.v1.
+- **minor m4:** F6 plan IDs aren't traceable to test names.
