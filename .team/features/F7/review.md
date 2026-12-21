@@ -89,3 +89,39 @@ assertion when fixing.
 | nit `_region_peak` | **Fixed**: inlined. | |
 
 Tests: 150 passed in segment, 867 passed in the service suite; ruff clean.
+
+## Re-review at 58f4429 (2026-12-21)
+
+**Verdict: APPROVE.** Both majors are fixed and the leader's two rulings hold under my own edge cases. 150/150 F7 tests pass.
+
+| R1 finding | Status | Evidence |
+|---|---|---|
+| M1 mostly-silent region | Fixed | 0.1 s and 0.2 s of music in a 30 s region now give red `CLIP_TOO_SHORT` (`segment.py:373-386`). |
+| M2 peak cross-check | Fixed | Note above 6.02 dB: meta 0.21 and 0.05 noted against a sample peak of 0.10; 0.19 and 0.06 not noted. |
+| m1 cut before validation | Fixed | A rate mismatch raises before any `clip.wav` exists (`segment.py:462-471`). |
+| m2-m4 | Logged | In bench.md, as agreed. |
+| Nits | Fixed | NaN peak with no warning; `_region_peak` inlined. |
+
+Rulings checked with adversarial cases (buffer: A 0-60 s, silence 60-100 s, B 100-180 s; 8 kHz):
+
+| Region | Expected by ruling | Got |
+|---|---|---|
+| 70-101.0 (1.0 s active) | not short; gap | `REGION_HAS_GAP` (yellow) |
+| 70-101.05 (1.05 s active) | gap | `REGION_HAS_GAP` |
+| 58.9-61.0 (1.0 s trailing silence) | nothing ("over 1.0 s") | nothing |
+| 58.9-61.1 (1.1 s trailing) | gap | `REGION_HAS_GAP` |
+| 98.95-110 (1.05 s leading) | gap | `REGION_HAS_GAP` |
+| 99.0-110 (1.0 s leading) | nothing | nothing |
+| 45-75 (exactly 50% active) | gap through the trailing edge | `REGION_HAS_GAP` |
+| 20 x (1.0 s music + 1.2 s silence), 43 s | 45% active, no 1.5 s run: gap | `REGION_HAS_GAP` |
+| 59.5-60.4 (0.9 s clip) | short | `CLIP_TOO_SHORT` |
+| −55 dBFS fade inside the region | counts as silence (R1-safe) | as expected |
+
+Remaining minors (non-blocking):
+- **m5. Edge silence is measured on the region's 50 ms grid, and the partial last frame is dropped** (`segment.py:375-379`).
+  With a region of 58.93-61.07 s (1.07 s of true trailing silence), only 20 whole frames are counted (1.0 s), so nothing is
+  raised. Edge silences between 1.0 s and about 1.1 s can be missed. This is the same grid trade-off as m2. Either log it beside
+  m2, or count the dropped tail frame as silent when its RMS is below the threshold, as `silence_runs` already does.
+- **m6. The F5 reason texts are now stale** (`scoring/rules.py`, merged from main). The `CLIP_TOO_SHORT` text says "under 1.0 s",
+  but the code now also fires below 1.0 s of active audio. The `REGION_HAS_GAP` text says "straddles a silence run", but the code
+  now also fires on edge silence and under 50% active. Update both, and docs/confidence.md, when F12 wires F7 in.
