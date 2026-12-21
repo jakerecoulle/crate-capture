@@ -72,6 +72,8 @@ class AppContext:
     pipeline: Pipeline
     clock: Callable[[], float] = time.time
     ingest_lock: threading.Lock = field(default_factory=threading.Lock)
+    last_progress: float = field(default_factory=time.monotonic)
+    """Monotonic time of the pipeline's last finalised capture (or of the start): /ready's queue check."""
 
     def now(self) -> float:
         return self.clock()
@@ -99,6 +101,7 @@ class AppContext:
 
     def after_delivery(self, capture_id: str) -> None:
         """After the result + event commit: wake pollers, alert on non-green, queue the sync copy."""
+        self.last_progress = time.monotonic()
         self.hub.notify()
         with self.store.read() as conn:
             row = cap.get_row(conn, capture_id)
@@ -111,6 +114,24 @@ class AppContext:
                 title=payload["clip_name"],
             )
         sync.enqueue(capture_id)
+
+
+class AlreadyRunning(RuntimeError):
+    pass
+
+
+def _single_instance_lock(state_dir: Path):  # noqa: ANN202
+    """``flock`` on ``<state>/service.lock`` for the process lifetime; a second service exits."""
+    import fcntl
+
+    state_dir.mkdir(parents=True, exist_ok=True)
+    f = open(state_dir / "service.lock", "a")  # noqa: SIM115
+    try:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as e:
+        f.close()
+        raise AlreadyRunning(f"another crate-capture service is running on {state_dir}") from e
+    return f
 
 
 def include_routers(app: FastAPI, packages: Iterable[str]) -> list[str]:
@@ -155,7 +176,9 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        lock = _single_instance_lock(cfg.state_dir)  # review N4: before the sweep and the requeue
         ctx.hub.bind(asyncio.get_running_loop())
+        ctx.last_progress = time.monotonic()
         swept = library.sweep_tmp(cfg.tmp_sweep_min_age_s)
         with store.tx() as conn:
             rec = events.recover(conn, cfg, ctx.now())
@@ -179,6 +202,7 @@ def create_app(
         finally:
             pipeline.stop()
             store.close()
+            lock.close()
             log.info("service stopped")
 
     app = FastAPI(
@@ -191,6 +215,13 @@ def create_app(
         host = request.headers.get("host", "")
         if host not in cfg.allowed_hosts:
             return error_response(421, "MISDIRECTED", f"Host {host!r} not accepted", False)
+        if request.url.path.startswith("/v1/events") and request.headers.get("sec-fetch-site") in (
+            "cross-site",
+            "same-site",
+        ):
+            # review N3: a web page's no-cors GET (<img src=...>) carries no Origin; browsers add Sec-Fetch-*.
+            # The device (Node) sends none, the extension never calls /events.
+            return error_response(403, "FORBIDDEN_ORIGIN", "cross-site request to the event log", False)
         origin = request.headers.get("origin")
         if origin is not None and origin not in cfg.allowed_origins:
             return error_response(403, "FORBIDDEN_ORIGIN", f"Origin {origin!r} not allowed", False)

@@ -344,8 +344,9 @@ def test_p08_durability_order(client, monkeypatch):
     meta = meta_for(audio, frames=48000)
     ctx.pipeline.stop()  # keep the stub's own writes out of the trace
     assert upload(client, meta, audio).status_code == 202
-    # buffer: check -> fsync(file) -> rename -> fsync(dir); meta.json: fsync -> rename -> fsync(dir); commit
-    assert calls[:5] == ["sha+header", "_fsync", "_rename", "_fsync_dir", "_fsync"]
+    # buffer: check -> fsync(file) -> rename -> fsync(<id>) -> fsync(MM, YYYY, library: the new folders'
+    # entries, review S2); meta.json: fsync -> rename -> fsync(dir); then the commit
+    assert calls[:8] == ["sha+header", "_fsync", "_rename"] + ["_fsync_dir"] * 4 + ["_fsync"]
     assert calls[-1] == "commit" and calls.count("commit") == 1
 
 

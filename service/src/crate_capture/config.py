@@ -43,6 +43,8 @@ class Config:
     max_readback_bytes: int = 64 * 1024
     disk_min_bytes: int = 2_000_000_000
     events_retention_days: float = 30.0
+    stuck_after_s: float = 60.0
+    """/ready: queue degraded when a capture waited this long and the pipeline made no progress as long."""
     tmp_sweep_min_age_s: float = 0.0
     """Tmp files younger than this survive the startup sweep (0 = sweep all; one service per state dir)."""
     extension_id: str = EXTENSION_ID

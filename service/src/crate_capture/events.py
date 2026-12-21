@@ -344,10 +344,12 @@ def payload_for(row: sqlite3.Row) -> dict:
     result = json.loads(row["result"])
     cdir = Path(row["dir"])
     clip = cdir / "clip.wav"
+    if not row["clip_len_s"] or row["clip_len_s"] <= 0:
+        raise ValueError(f"capture {row['capture_id']}: no clip_len_s; an insert event needs it (event.v1)")
     return insert_payload(
         result,
         clip_path=str(clip if clip.exists() else cdir / "buffer.wav"),
-        clip_len_s=row["clip_len_s"] or 0.0,
+        clip_len_s=row["clip_len_s"],
         result_ref=row["result_ref"] or "none",
     )
 

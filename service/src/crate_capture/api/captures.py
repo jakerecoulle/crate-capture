@@ -217,7 +217,7 @@ async def post_capture(request: Request):
     if not ctx.library.writable():
         raise ApiError(503, "NOT_READY", f"library {ctx.cfg.library_dir} is not writable", True)
     try:
-        ctx.store.ping()
+        await asyncio.to_thread(ctx.store.ping)
     except Exception as e:
         raise ApiError(503, "NOT_READY", f"database unavailable: {e}", True) from e
     if ctx.library.free_bytes() < ctx.cfg.disk_min_bytes:
@@ -320,8 +320,12 @@ async def redeliver(request: Request, capture_id: str) -> dict:
             raise ApiError(400, "BAD_REQUEST", "body is {force: bool}")
         force = body.get("force", False)
     _row_or_404(ctx, capture_id)
-    with ctx.store.tx() as conn:
-        seq = events.redeliver(conn, ctx.cfg, capture_id, force, ctx.now())
+
+    def run() -> int:
+        with ctx.store.tx() as conn:
+            return events.redeliver(conn, ctx.cfg, capture_id, force, ctx.now())
+
+    seq = await asyncio.to_thread(run)
     ctx.hub.notify()
     return {"seq": seq}
 

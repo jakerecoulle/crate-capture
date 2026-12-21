@@ -7,7 +7,7 @@ Every run uses a fresh tmp `HOME` (the real `~/Music` and `~/Library` are never 
 
 | Command (from `service/`) | Result |
 |---|---|
-| `CRATE_CI=1 uv run --frozen pytest -q tests/unit/api tests/integration/events` | **272 passed** (229 unit/api + 43 integration/events), 35 s |
+| `CRATE_CI=1 uv run --frozen pytest -q tests/unit/api tests/integration/events` | **287 passed** (244 unit/api + 43 integration/events; after the review R1 fixes), 35 s |
 | `CRATE_CI=1 make test` (whole service, `-m "not slow and not mac"`) | 963 passed, 22 deselected |
 | `make lint` | ruff check + format clean |
 
@@ -156,6 +156,7 @@ GET  /v1/status                      200 counts {inserted 1}, needs_review {red 
 
 - **Unacked inserts are re-sent on every inserter poll, whatever `after` says** (so a lost ack can never lose an
   event). A device that polls while an op list runs gets the same event again; F8 must not (rulings A9/A10).
+- Lease handover (review N2): a holder that is silent for more than 60 s during one op list loses the lease, so a second Live instance can get the same insert. F8 should treat its own 409 on an ack as "maybe duplicated".
 - SIGTERM with a parked long-poll takes ≈ 6 s (uvicorn's 5 s graceful timeout); polls are not woken at shutdown.
 - A crash between rename and commit leaves a row-less `buffer.wav`; it is replaced on retry, but if the extension
   never retries, the folder stays and nothing reports it (F15 `doctor` could).

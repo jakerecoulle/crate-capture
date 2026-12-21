@@ -106,3 +106,21 @@ Keep R1-5's visibility either way. This matters after F13 too: a broken osascrip
 - The ack conflict and superseded-ack handling are right.
 - The SIGKILL chaos tests use a real subprocess.
 - The two-device sticky-lease race test is a good regression guard for the F8 bench result.
+
+## Author response (R1 fixes)
+
+| Item | Status | What changed |
+|---|---|---|
+| B1 | **Fixed** | `pipeline_stub.py`: `buffer.wav` is checked first. If it is missing, corrupt or truncated (`OSError`, `UnsupportedAudio`, `AudioMismatch`), the capture is finalised at once (attempt 1). Other failures retry, and the third one finalises the capture as red `ANALYSIS_FAILED`. `_finalize` never reads audio: `clip_len_s` comes from `clip.wav` if it exists, else from the meta region, and a failed `analysis-<n>.json` write is logged but does not stop the commit. Every finalised capture gets `last_error`, a `last_errors` row, an insert event, `needs_review` and an alert, and the queue moves on. `/ready` gains a `queue` check: 503 "degraded" while a capture has waited more than `stuck_after_s` (60 s) **and** the pipeline has finished nothing for that long, so a busy queue that is moving is not flagged. The registered reason is `BUFFER_UNREADABLE` if it is in F5's REASONS; until the leader adds that row, the result says `ANALYSIS_FAILED` and `last_error.code` is `BUFFER_UNREADABLE`. Tests: `test_review_fixes.py::test_b1_*` (deleted, corrupt and truncated buffer → red, and the next capture is delivered; final failure with no audio and an unwritable folder; /ready degraded). |
+| S1 | **Fixed** | `store.captures.ingest_reasons(meta)` runs at ingest and is stored in the new column `captures.ingest_reasons` (migration 002). The stub only passes it on; F12 must do the same. Contract test: `test_s1_ingest_reasons_are_set_at_ingest`. |
+| S2 | **Fixed** | `place_buffer` fsyncs the parent folder of every folder it creates (`<id>`, `MM`, `YYYY`). The P08 trace asserts it. |
+| S3 | **Fixed** | `ALERT_FAILED` is coalesced into one row with `count` and `first_at`; `at` is the last time seen, and the row moves to the top. `last_errors` items carry `count` and `first_at`. |
+| N1 | **Fixed** | `payload_for` raises if `clip_len_s` is missing or ≤ 0. |
+| N2 | Argued/documented | This is inherent to at-least-once delivery. F8 should treat its own 409 `NOT_LEASE_HOLDER` on an ack as "maybe duplicated" and warn. It is in bench.md's known weaknesses. |
+| N3 | **Fixed** | `/v1/events*` with `Sec-Fetch-Site: cross-site` or `same-site` gets 403 `FORBIDDEN_ORIGIN`. Node sends no `Sec-Fetch-*`, and the extension never calls `/events`. |
+| N4 | **Fixed** | The lifespan takes `flock(state_dir/service.lock)` before the sweep and the requeue. A second service raises `AlreadyRunning`. |
+| N5 | **Fixed** | The DB work of long-polls, acks, redeliver and the ingest ping runs in `asyncio.to_thread`. |
+| N6 | **Fixed** | `/ready` carries `warnings` (`STUB_PIPELINE`, …). |
+| Leader | Done | `/health.library_root` is the absolute, resolved library path (F8, A13). No contract schema covers `/health`, so no contract change. |
+
+**For the leader:** register `BUFFER_UNREADABLE` as a red system reason in F5's `scoring/rules.py` REASONS and in `docs/confidence.md`. Meaning: "buffer.wav missing or unreadable; finalised red without analysis". Once that row lands, F6's test checks for it automatically.

@@ -246,10 +246,17 @@ class Library:
     def place_buffer(self, upload: Upload, cdir: Path) -> Path:
         """rename tmp -> ``cdir/buffer.wav`` and fsync the folder. Replaces a row-less leftover (crash between
         rename and DB commit, test plan C03): the caller has checked that no DB row owns it."""
+        created = []
+        p = cdir
+        while not p.exists():
+            created.append(p)
+            p = p.parent
         cdir.mkdir(parents=True, exist_ok=True)
         dst = cdir / "buffer.wav"
         _rename(upload.path, dst)
         _fsync_dir(cdir)
+        for d in created:  # review S2: persist the new folders' own entries (<id>, MM, YYYY)
+            _fsync_dir(d.parent)
         return dst
 
     def write_bytes_atomic(self, dst: Path, data: bytes, *, overwrite: bool = False) -> None:

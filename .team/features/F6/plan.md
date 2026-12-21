@@ -62,3 +62,8 @@ Final list, with numbers as built: bench.md §4.
 ## Bench
 
 Real uvicorn on an ephemeral port in a tmp HOME: 180 s 48 kHz stereo s24 upload (size, wall, RSS); kill -9 at fault points (env `CRATE_FAULT`); 200-capture ordering; long-poll wake latency; scripted fake device transcript (lease, stale → inboxed → redeliver → inserted); `/status` before/after.
+
+## Review R1 additions
+
+- `BUFFER_UNREADABLE` (red, system): the leader registers it in F5's REASONS and in docs/confidence.md. F6 emits it in `last_error` and `last_errors`, and in the result once the row exists.
+- Migration 002 adds `captures.ingest_reasons` and `errors.count`/`first_at`. Config adds `stuck_after_s` (60). `/ready` adds a `queue` check and `warnings`. `/health` adds `library_root`.

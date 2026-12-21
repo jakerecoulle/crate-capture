@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -31,6 +32,7 @@ def health(request: Request) -> dict:
         "calibrating": ctx.thresholds.calibrating,
         "pipeline": ctx.pipeline.name,
         "library_dir": str(ctx.cfg.library_dir),
+        "library_root": str(ctx.cfg.library_dir.resolve()),  # absolute, symlinks resolved (F8, ruling A13)
     }
 
 
@@ -56,7 +58,37 @@ def ready_checks(ctx: AppContext) -> dict[str, dict]:
     except OSError as e:
         checks["disk"] = (False, str(e))
     checks.update(ctx.pipeline.checks())
+    checks["queue"] = queue_check(ctx)
     return {k: {"ok": ok, "detail": detail} for k, (ok, detail) in checks.items()}
+
+
+def queue_check(ctx: AppContext) -> tuple[bool, str]:
+    """Review B1: degraded while a capture waits > ``stuck_after_s`` and the pipeline finished nothing for as
+    long (a busy queue that is moving is not stuck)."""
+    with ctx.store.read() as conn:
+        n, oldest = conn.execute(
+            "SELECT count(*), min(updated_at) FROM captures"
+            " WHERE state IN ('received','analyzing','analysis_failed')"
+        ).fetchone()
+    if not n:
+        return True, "no captures waiting"
+    waited = max(0.0, ctx.now() - oldest)
+    idle = time.monotonic() - ctx.last_progress
+    limit = ctx.cfg.stuck_after_s
+    if waited > limit and idle > limit:
+        return False, f"degraded: {n} capture(s) waiting, oldest {waited:.0f} s, no progress for {idle:.0f} s"
+    return True, f"{n} capture(s) waiting, oldest {waited:.0f} s"
+
+
+def _warnings(ctx: AppContext) -> list[str]:
+    warnings = []
+    if ctx.pipeline.name == "stub":
+        warnings.append("STUB_PIPELINE")
+    if not alerts.IMPLEMENTED:
+        warnings.append("ALERTS_NOT_IMPLEMENTED")
+    if not sync.IMPLEMENTED and ctx.cfg.sync_dir is not None:
+        warnings.append("SYNC_NOT_IMPLEMENTED")
+    return warnings
 
 
 @router.get("/ready")
@@ -72,8 +104,11 @@ def ready(request: Request):
             True,
             checks=checks,
             pipeline=ctx.pipeline.name,
+            warnings=_warnings(ctx),
         )
-    return JSONResponse({"ok": True, "checks": checks, "pipeline": ctx.pipeline.name})
+    return JSONResponse(
+        {"ok": True, "checks": checks, "pipeline": ctx.pipeline.name, "warnings": _warnings(ctx)}
+    )
 
 
 @router.get("/status")
@@ -96,7 +131,7 @@ def status(request: Request) -> dict:
         ).fetchone()[0]
         backlog = sync.backlog(conn, ctx.cfg)
         errs = conn.execute(
-            "SELECT at, code, message, capture_id FROM errors ORDER BY id DESC LIMIT 10"
+            "SELECT at, code, message, capture_id, count, first_at FROM errors ORDER BY id DESC LIMIT 10"
         ).fetchall()
         review = dict(
             conn.execute(
@@ -108,13 +143,7 @@ def status(request: Request) -> dict:
     wrong_green = sum(
         1 for b in audits if b.get("bpm_verdict") in _WRONG_BPM or b.get("key_verdict") in _WRONG_KEY
     )
-    warnings = []
-    if ctx.pipeline.name == "stub":
-        warnings.append("STUB_PIPELINE")
-    if not alerts.IMPLEMENTED:
-        warnings.append("ALERTS_NOT_IMPLEMENTED")
-    if not sync.IMPLEMENTED and ctx.cfg.sync_dir is not None:
-        warnings.append("SYNC_NOT_IMPLEMENTED")
+    warnings = _warnings(ctx)
     return {
         "counts": counts,
         "oldest_non_final_age_s": None if oldest is None else round(max(0.0, now - oldest), 3),
@@ -122,7 +151,14 @@ def status(request: Request) -> dict:
         "unacked_events": unacked,
         "sync_backlog": backlog,
         "last_errors": [
-            {"code": r["code"], "message": r["message"], "at": iso(r["at"]), "capture_id": r["capture_id"]}
+            {
+                "code": r["code"],
+                "message": r["message"],
+                "at": iso(r["at"]),
+                "capture_id": r["capture_id"],
+                "count": r["count"],
+                "first_at": iso(r["first_at"] if r["first_at"] is not None else r["at"]),
+            }
             for r in errs
         ],
         "audit": {"n": len(audits), "wrong_green": wrong_green},

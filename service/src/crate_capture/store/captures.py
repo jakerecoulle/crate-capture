@@ -75,15 +75,40 @@ def iso(ts: float | None) -> str | None:
     return datetime.fromtimestamp(ts, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+COALESCED_CODES = frozenset({"ALERT_FAILED"})
+"""Codes kept as ONE row with a count, so a flood (every stub capture) never hides other errors."""
+
+
 def record_error(
     conn: sqlite3.Connection, code: str, message: str, capture_id: str | None = None, now: float | None = None
 ) -> None:
-    """Append to ``errors`` (``/status.last_errors``). Kept to the newest 1000 rows."""
+    """Append to ``errors`` (``/status.last_errors``). Kept to the newest 1000 rows. Codes in
+    :data:`COALESCED_CODES` keep one row: ``count`` + 1, ``at`` = last seen, ``first_at`` = first seen."""
+    now = now if now is not None else time.time()
+    count, first = 1, now
+    if code in COALESCED_CODES:
+        old = conn.execute(
+            "SELECT id, count, coalesce(first_at, at) FROM errors WHERE code=? ORDER BY id DESC LIMIT 1",
+            (code,),
+        ).fetchone()
+        if old is not None:
+            count, first = old[1] + 1, old[2]
+            conn.execute("DELETE FROM errors WHERE code=?", (code,))
     conn.execute(
-        "INSERT INTO errors(at, code, message, capture_id) VALUES (?, ?, ?, ?)",
-        (now if now is not None else time.time(), code, message[:500], capture_id),
+        "INSERT INTO errors(at, code, message, capture_id, count, first_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (now, code, message[:500], capture_id, count, first),
     )
     conn.execute("DELETE FROM errors WHERE id <= (SELECT max(id) - 1000 FROM errors)")
+
+
+def ingest_reasons(meta: dict) -> list[str]:
+    """System reasons decided at ingest from ``capture-meta`` alone (ruling A8). Stored in
+    ``captures.ingest_reasons``; every pipeline passes them to the scorer. ``SILENT_CAPTURE``: the region's
+    peak is exactly 0 (S3: never analysed)."""
+    out = []
+    if (meta.get("capture_health") or {}).get("peak") == 0:
+        out.append("SILENT_CAPTURE")
+    return out
 
 
 def get_state(conn: sqlite3.Connection, capture_id: str) -> str | None:
@@ -163,9 +188,17 @@ def insert_received(
     conn: sqlite3.Connection, *, capture_id: str, sha256: str, dir: str, meta: dict, now: float
 ) -> None:
     conn.execute(
-        "INSERT INTO captures(capture_id, state, sha256, dir, meta, created_at, updated_at)"
-        " VALUES (?, 'received', ?, ?, ?, ?, ?)",
-        (capture_id, sha256, dir, json.dumps(meta, ensure_ascii=False), now, now),
+        "INSERT INTO captures(capture_id, state, sha256, dir, meta, ingest_reasons, created_at, updated_at)"
+        " VALUES (?, 'received', ?, ?, ?, ?, ?, ?)",
+        (
+            capture_id,
+            sha256,
+            dir,
+            json.dumps(meta, ensure_ascii=False),
+            json.dumps(ingest_reasons(meta)),
+            now,
+            now,
+        ),
     )
 
 

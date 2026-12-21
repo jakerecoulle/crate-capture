@@ -29,6 +29,10 @@ def test_a04_a10_health(client):
     body = client.get("/v1/health").json()
     assert body["ok"] is True and body["calibrating"] is True and body["pipeline"] == "stub"
     assert body["version"] and body["library_dir"].endswith("Music/crate-capture/library")
+    from pathlib import Path
+
+    root = Path(body["library_root"])
+    assert root.is_absolute() and root == Path(body["library_dir"]).resolve() and root.is_dir()
 
 
 def test_n08_ready_ok_and_each_check_failing(client, home, monkeypatch):
@@ -36,7 +40,7 @@ def test_n08_ready_ok_and_each_check_failing(client, home, monkeypatch):
     assert r.status_code == 200
     body = r.json()
     assert body["ok"] is True and body["pipeline"] == "stub"
-    assert set(body["checks"]) == {"db", "library", "disk", "models", "worker"}
+    assert set(body["checks"]) == {"db", "library", "disk", "models", "worker", "queue"}
     assert "stub" in body["checks"]["models"]["detail"]
 
     ctx = client.app.state.ctx
@@ -121,6 +125,7 @@ def test_n06_n07_last_errors_and_audit(client):
     st = client.get("/v1/status").json()
     # R1-5: the stub alert does not pretend; every red records ALERT_FAILED
     assert [e["code"] for e in st["last_errors"]] == ["ALERT_FAILED"]
+    assert st["last_errors"][0]["count"] == 1
     assert st["last_errors"][0]["capture_id"] == cid
     ctx = client.app.state.ctx
     with ctx.store.tx() as conn:

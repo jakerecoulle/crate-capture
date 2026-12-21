@@ -2,7 +2,8 @@
 
 Every capture becomes a red insert with no analysis: ``failure_result("ANALYZER_UNAVAILABLE")`` named
 ``?? BPM · ?? key !`` (T17 shape), ``warp.mode = none``, ``clip.wav`` = the exact user region.
-``capture_health.peak == 0`` gives ``SILENT_CAPTURE`` instead (ruling A8), still red.
+Ingest reasons (``captures.ingest_reasons``, e.g. ``SILENT_CAPTURE`` from ``peak == 0``, ruling A8) are
+decided at ingest by ``store.captures.ingest_reasons``; this stub only passes them on. F12 must do the same.
 
 State machine (spec §3.4), the part F12 keeps:
 received --(attempts += 1, committed first)--> analyzing --(result + insert event, ONE txn)--> delivering.
@@ -22,8 +23,9 @@ from typing import TYPE_CHECKING
 
 from . import events
 from .config import fault
+from .library import AudioMismatch, UnsupportedAudio, wav_info
 from .logging import get_logger
-from .scoring import ScoreContext, TrackInfo, failure_result
+from .scoring import REASONS, ScoreContext, TrackInfo, failure_result
 from .store import captures as cap
 
 if TYPE_CHECKING:
@@ -32,6 +34,7 @@ if TYPE_CHECKING:
 log = get_logger("pipeline_stub")
 
 MAX_ATTEMPTS = 3
+BUFFER_UNREADABLE = "BUFFER_UNREADABLE"
 
 
 def track_info(meta: dict) -> TrackInfo:
@@ -107,12 +110,18 @@ class StubPipeline:
                 try:
                     if not self.process_next():
                         break
-                except Exception:  # never let the worker die; the capture is retried / failed
+                except Exception as e:  # only the DB itself can get here; never let the worker die
                     log.exception("stub pipeline iteration failed")
+                    assert self._ctx is not None
+                    self._ctx.record_error("PIPELINE_ERROR", f"{type(e).__name__}: {e}")
                     time.sleep(self.retry_delay_s)
 
     def process_next(self) -> bool:
-        """Process the oldest ``received`` capture. Returns False when there is none."""
+        """Process the oldest ``received`` capture. Returns False when there is none.
+
+        Never blocks the queue (review B1): an unreadable ``buffer.wav`` finalises the capture at once as red
+        ``BUFFER_UNREADABLE``; any other failure is retried and the 3rd failure finalises it as red
+        ``ANALYSIS_FAILED``. Finalising never needs the audio."""
         ctx = self._ctx
         assert ctx is not None
         with ctx.store.read() as conn:
@@ -123,24 +132,24 @@ class StubPipeline:
             return False
         cid = row["capture_id"]
         if row["attempts"] >= MAX_ATTEMPTS:
-            result, ref, clip_len = self._prepare(row, "ANALYSIS_FAILED", (), cut=False)
-            with ctx.store.tx() as conn:
-                cap.transition(conn, cid, "received", "analysis_failed", now=ctx.now())
-                self._commit(conn, cid, "analysis_failed", result, ref, clip_len)
-            ctx.after_delivery(cid)
+            self._finalize(dict(row), "ANALYSIS_FAILED", "received", "3 failed attempts")
             return True
         with ctx.store.tx() as conn:  # attempts committed before the work starts
             cap.transition(conn, cid, "received", "analyzing", now=ctx.now(), attempts=row["attempts"] + 1)
         fault("stub_analyzing")
         row = dict(row) | {"attempts": row["attempts"] + 1}
+        buffer = Path(row["dir"]) / "buffer.wav"
         try:
-            meta = json.loads(row["meta"])
-            peak = (meta.get("capture_health") or {}).get("peak")
-            if peak == 0:
-                reason, extra = "SILENT_CAPTURE", ("ANALYZER_UNAVAILABLE",)
-            else:
-                reason, extra = "ANALYZER_UNAVAILABLE", ()
-            result, ref, clip_len = self._prepare(row, reason, extra, cut=True)
+            _wav_seconds(buffer)
+        except (OSError, UnsupportedAudio, AudioMismatch) as e:
+            log.error("buffer.wav unreadable", extra={"capture_id": cid, "error": str(e)})
+            self._finalize(row, BUFFER_UNREADABLE, "analyzing", f"{type(e).__name__}: {e}")
+            return True
+        try:
+            extra = tuple(json.loads(row.get("ingest_reasons") or "[]"))
+            reason = extra[0] if extra else "ANALYZER_UNAVAILABLE"
+            extra = (*extra[1:], "ANALYZER_UNAVAILABLE") if extra else ()
+            result, ref, clip_len = self._prepare(row, reason, extra)
             with ctx.store.tx() as conn:
                 self._commit(conn, cid, "analyzing", result, ref, clip_len)
             fault("after_event_append")
@@ -155,30 +164,63 @@ class StubPipeline:
         ctx.after_delivery(cid)
         return True
 
-    def _prepare(self, row, reason: str, extra: tuple[str, ...], *, cut: bool) -> tuple[dict, str, float]:  # noqa: ANN001
+    def _prepare(self, row: dict, reason: str, extra: tuple[str, ...]) -> tuple[dict, str, float]:
         """File work outside any DB transaction: cut ``clip.wav``, build the red result, write
         ``analysis-<n>.json`` (one file per attempt)."""
         ctx = self._ctx
         assert ctx is not None
-        cid = row["capture_id"]
         meta = json.loads(row["meta"])
         cdir = Path(row["dir"])
-        if cut:
-            region = meta["region"]
-            clip_len = ctx.cut_clip(
-                cdir / "buffer.wav", region["in_frame"], region["out_frame"], cdir / "clip.wav"
-            )
-        elif (cdir / "clip.wav").exists():
-            clip_len = _wav_seconds(cdir / "clip.wav")
-        else:
-            clip_len = _wav_seconds(cdir / "buffer.wav")
-        sc = ScoreContext(clip_len_s=clip_len, capture_id=cid, track=track_info(meta), system_reasons=extra)
+        region = meta["region"]
+        clip_len = ctx.cut_clip(
+            cdir / "buffer.wav", region["in_frame"], region["out_frame"], cdir / "clip.wav"
+        )
+        sc = ScoreContext(
+            clip_len_s=clip_len, capture_id=row["capture_id"], track=track_info(meta), system_reasons=extra
+        )
         result = failure_result(reason, sc, ctx.thresholds)
         ref = f"analysis-{max(1, row['attempts'])}.json"
         ctx.library.write_json(cdir / ref, result, overwrite=True)
         return result, ref, clip_len
 
-    def _commit(self, conn, cid: str, frm: str, result: dict, ref: str, clip_len: float) -> None:  # noqa: ANN001
+    def _finalize(self, row: dict, code: str, frm: str, why: str) -> None:
+        """Red final result + insert event WITHOUT reading the audio (review B1). ``clip_len_s`` comes from
+        an existing ``clip.wav`` or else from the meta region. A failed ``analysis-<n>.json`` write is logged
+        and does not stop the commit."""
+        ctx = self._ctx
+        assert ctx is not None
+        cid = row["capture_id"]
+        meta = json.loads(row["meta"])
+        cdir = Path(row["dir"])
+        try:
+            clip_len = _wav_seconds(cdir / "clip.wav")
+        except Exception:
+            region = meta["region"]
+            clip_len = (region["out_frame"] - region["in_frame"]) / meta["audio"]["sample_rate"]
+        # BUFFER_UNREADABLE is registered in F5's REASONS by the leader; until then the result says
+        # ANALYSIS_FAILED and last_error / last_errors carry BUFFER_UNREADABLE.
+        reason = code if code in REASONS else "ANALYSIS_FAILED"
+        extra = tuple(r for r in json.loads(row.get("ingest_reasons") or "[]") if r != reason)
+        sc = ScoreContext(clip_len_s=clip_len, capture_id=cid, track=track_info(meta), system_reasons=extra)
+        result = failure_result(reason, sc, ctx.thresholds)
+        ref = f"analysis-{max(1, row['attempts'])}.json"
+        try:
+            ctx.library.write_json(cdir / ref, result, overwrite=True)
+        except Exception:
+            log.exception(
+                "could not write the analysis file; result kept in the DB", extra={"capture_id": cid}
+            )
+        with ctx.store.tx() as conn:
+            if frm == "received":
+                cap.transition(conn, cid, "received", "analysis_failed", now=ctx.now())
+                frm = "analysis_failed"
+            cap.record_error(conn, code, why, cid, ctx.now())
+            self._commit(
+                conn, cid, frm, result, ref, clip_len, last_error={"code": code, "message": why[:300]}
+            )
+        ctx.after_delivery(cid)
+
+    def _commit(self, conn, cid: str, frm: str, result: dict, ref: str, clip_len: float, **cols) -> None:  # noqa: ANN001
         """Result + ``capture.insert`` in the caller's transaction (spec §3.4: ONE txn)."""
         ctx = self._ctx
         assert ctx is not None
@@ -191,14 +233,13 @@ class StubPipeline:
             now=now,
             result_ref=ref,
             clip_len_s=clip_len,
+            **cols,
             **cap.result_columns(result),
         )
         events.append_insert(conn, ctx.cfg, cid, events.payload_for(cap.get_row(conn, cid)), now)
 
 
 def _wav_seconds(path: Path) -> float:
-    from .library import wav_info
-
     with open(path, "rb") as f:
         info = wav_info(f, path.stat().st_size)
     return info.duration_s

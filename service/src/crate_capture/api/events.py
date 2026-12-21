@@ -44,14 +44,18 @@ async def get_events(
     observer_after: int | None = None
     while True:
         waiter = ctx.hub.current()  # taken before the query: no lost wake-up
-        with ctx.store.tx() as conn:
-            lease = events.touch(conn, cfg, instance, role, ctx.now())
-            if lease == "observer":
-                if observer_after is None:
-                    observer_after = events.observer_start(conn, after)
-                batch = events.fetch(conn, cfg, lease, observer_after, ctx.now())
-            else:
-                batch = events.fetch(conn, cfg, lease, after, ctx.now())
+
+        def query(observer_after=observer_after):  # noqa: ANN202
+            with ctx.store.tx() as conn:
+                lease = events.touch(conn, cfg, instance, role, ctx.now())
+                if lease == "observer":
+                    if observer_after is None:
+                        observer_after = events.observer_start(conn, after)
+                    return events.fetch(conn, cfg, lease, observer_after, ctx.now()), observer_after
+                return events.fetch(conn, cfg, lease, after, ctx.now()), observer_after
+
+        # review N5: BEGIN IMMEDIATE + full fsync off the event loop
+        batch, observer_after = await asyncio.to_thread(query)
         remaining = deadline - time.monotonic()
         if batch.events or remaining <= 0:
             break
@@ -75,8 +79,12 @@ async def post_ack(request: Request, seq: int) -> dict:
     problems = contracts.errors("ack", body)
     if problems:
         raise ApiError(400, "BAD_REQUEST", "ack/1 invalid: " + "; ".join(problems)[:400])
-    with ctx.store.tx() as conn:
-        out = events.ack(conn, ctx.cfg, seq, body, ctx.now())
+
+    def run() -> events.AckOutcome:
+        with ctx.store.tx() as conn:
+            return events.ack(conn, ctx.cfg, seq, body, ctx.now())
+
+    out = await asyncio.to_thread(run)
     if out.state_changed:
         ctx.hub.notify()
     if out.alert:
