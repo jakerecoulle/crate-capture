@@ -1,0 +1,31 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>crate-capture</title>
+    <style>
+      body { font: 13px/1.4 -apple-system, system-ui, sans-serif; margin: 0; padding: 12px; width: 280px; color: #222; }
+      h1 { font-size: 14px; margin: 0 0 8px; }
+      button { display: block; width: 100%; margin: 6px 0; padding: 7px; font: inherit; cursor: pointer; }
+      button.primary { background: #222; color: #fff; border: 0; border-radius: 4px; }
+      .row { margin: 4px 0; }
+      .muted { color: #777; }
+      .bad { background: #ff3636; color: #fff; padding: 6px; border-radius: 4px; font-weight: 600; }
+      .ok { color: #2a8a00; }
+      kbd { font: 11px ui-monospace, monospace; border: 1px solid #bbb; border-radius: 3px; padding: 0 3px; }
+    </style>
+  </head>
+  <body>
+    <h1>crate-capture</h1>
+    <div id="armed" class="row muted">…</div>
+    <button id="arm" class="primary">Arm this tab</button>
+    <button id="last30">Save last 30 s</button>
+    <div class="row muted"><kbd>⌥⇧S</kbd> marks in, then out.</div>
+    <hr />
+    <div id="last" class="row muted">No capture yet.</div>
+    <button id="download" disabled>Download WAV</button>
+    <div id="outbox" class="row muted"></div>
+    <div id="msg" class="row"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

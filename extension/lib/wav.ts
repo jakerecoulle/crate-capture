@@ -1,4 +1,5 @@
 // Minimal PCM WAV encoder/decoder (RIFF, WAVE_FORMAT_PCM, 16- or 24-bit, little-endian).
+// The capture path always writes 24-bit (pcm_s24le) at the AudioContext rate; 16-bit is kept for tests.
 
 export type BitDepth = 16 | 24;
 
@@ -83,4 +84,59 @@ export function decodeWav(input: ArrayBuffer | Uint8Array): DecodedWav {
     o = body + size + (size & 1);
   }
   throw new Error('no data chunk');
+}
+
+export const WAV_HEADER_BYTES = 44;
+
+/** Read the 44-byte header that encodeWav writes. Throws on anything else. */
+export function readHeader(input: ArrayBuffer | Uint8Array) {
+  const u8 = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const v = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const tag = (o: number) => String.fromCharCode(...u8.subarray(o, o + 4));
+  if (u8.byteLength < WAV_HEADER_BYTES || tag(0) !== 'RIFF' || tag(8) !== 'WAVE' || tag(12) !== 'fmt ' || tag(36) !== 'data') {
+    throw new Error('not a canonical 44-byte PCM WAV');
+  }
+  const channels = v.getUint16(22, true);
+  const bitDepth = v.getUint16(34, true);
+  const dataBytes = v.getUint32(40, true);
+  const blockAlign = channels * (bitDepth / 8);
+  return { channels, sampleRate: v.getUint32(24, true), bitDepth, blockAlign, frames: dataBytes / blockAlign, dataBytes };
+}
+
+/**
+ * Cut frames [inFrame, outFrame) out of a canonical WAV without re-encoding (byte-exact samples).
+ * Used for "Download WAV" of the marked region from the stored whole-buffer WAV.
+ */
+export function sliceWav(input: ArrayBuffer | Uint8Array, inFrame: number, outFrame: number): ArrayBuffer {
+  const u8 = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const h = readHeader(u8);
+  const a = Math.max(0, Math.min(h.frames, Math.floor(inFrame)));
+  const b = Math.max(a, Math.min(h.frames, Math.floor(outFrame)));
+  const n = (b - a) * h.blockAlign;
+  const out = new Uint8Array(WAV_HEADER_BYTES + n);
+  out.set(u8.subarray(0, WAV_HEADER_BYTES), 0);
+  out.set(u8.subarray(WAV_HEADER_BYTES + a * h.blockAlign, WAV_HEADER_BYTES + b * h.blockAlign), WAV_HEADER_BYTES);
+  const v = new DataView(out.buffer);
+  v.setUint32(4, 36 + n, true);
+  v.setUint32(40, n, true);
+  return out.buffer;
+}
+
+/** Absolute peak of channels over frames [from, to). 0 means pure digital silence. */
+export function peakOf(channels: Float32Array[], from = 0, to = Infinity): number {
+  let peak = 0;
+  for (const ch of channels) {
+    const end = Math.min(to, ch.length);
+    for (let i = Math.max(0, from); i < end; i++) {
+      const x = Math.abs(ch[i]);
+      if (x > peak) peak = x;
+    }
+  }
+  return peak;
+}
+
+/** SHA-256 hex digest (WebCrypto; available in extension pages, workers and Node ≥ 19). */
+export async function sha256Hex(data: ArrayBuffer | Uint8Array): Promise<string> {
+  const d = await crypto.subtle.digest('SHA-256', data as BufferSource);
+  return Array.from(new Uint8Array(d), (x) => x.toString(16).padStart(2, '0')).join('');
 }

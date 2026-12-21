@@ -1,46 +1,103 @@
-// S3 spike service worker: arm capture (action click or hotkey), mark in/out, save WAVs.
+// Service worker (F3 minimal; F9 extends it with the badge from /status, review list and settings).
+// - Arm: popup "Arm" button, or ⌥⇧S on an unarmed tab (arms and marks in).
+// - Marks: ⌥⇧S toggles in/out; the global ⌘⇧9 / Ctrl+Shift+9 toggles on the armed tab; "last-30".
+// - Upload: drains the IndexedDB outbox in order to POST /v1/captures; retries on a 1-min alarm.
+// - SILENT_CAPTURE (muted tab or peak 0): never uploaded; red badge + system notification.
+// All capture state lives in the offscreen document; this worker may be killed at any time.
+import { classifyResponse, claimNext, getAudio, listRecords, sweep, transition, type OutboxRecord } from '../lib/outbox';
+import { isTimelineMessage, type TimelineMessage } from '../lib/meta';
+import type { MarkedWith } from '../lib/mark';
+import { log } from '../lib/log';
 
-type ArmVia = 'action' | 'hotkey' | 'test';
+const DEFAULT_SERVICE = 'http://127.0.0.1:47823';
+const ALARM = 'outbox';
+const RED = '#FF3636';
+
+type ArmVia = 'popup' | 'hotkey' | 'action' | 'test';
 
 interface Status {
-  armedTabId?: number;
-  lastMark?: unknown;
-  log: { t: number; msg: string; data?: unknown }[];
+  ok: boolean;
+  armed: boolean;
+  tabId?: number;
+  inMark?: { frame: number; at: number; via: MarkedWith };
+  sampleRate?: number;
+  tabMuted?: boolean;
+}
+
+export interface LastCapture {
+  capture_id: string;
+  state: OutboxRecord['state'];
+  seconds: number;
+  peak: number;
+  marked_with: MarkedWith;
+  at: number;
+  error?: { code: string; message: string };
 }
 
 export default defineBackground(() => {
-  const status: Status = { log: [] };
+  let draining: Promise<void> | undefined;
 
-  async function log(msg: string, data?: unknown) {
-    const entry = { t: Date.now(), msg, data };
-    status.log.push(entry);
-    console.log('[s3]', msg, data ?? '');
-    // Persist so a manual run (no devtools) can be inspected later.
-    await chrome.storage.local.set({ s3log: status.log.slice(-200) });
+  async function serviceBase(): Promise<string> {
+    const v = (await chrome.storage.local.get('serviceBase')).serviceBase as string | undefined;
+    return (v || DEFAULT_SERVICE).replace(/\/$/, '');
+  }
+
+  async function hasOffscreen() {
+    const c = await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT] });
+    return c.length > 0;
   }
 
   async function ensureOffscreen() {
-    const existing = await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT] });
-    if (existing.length) return;
-    await chrome.offscreen.createDocument({
-      url: '/offscreen.html',
-      reasons: [chrome.offscreen.Reason.USER_MEDIA],
-      justification: 'Record tab audio into a lossless ring buffer',
-    });
+    if (await hasOffscreen()) return;
+    try {
+      await chrome.offscreen.createDocument({
+        url: '/offscreen.html',
+        reasons: [chrome.offscreen.Reason.USER_MEDIA],
+        justification: 'Record tab audio into a lossless ring buffer',
+      });
+    } catch (e) {
+      // Two callers racing: the second createDocument fails with "Only a single offscreen document".
+      if (!(await hasOffscreen())) throw e;
+    }
   }
 
   async function toOffscreen<T = any>(msg: Record<string, unknown>): Promise<T> {
     // The offscreen listener may not be registered the instant createDocument resolves.
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 40; i++) {
       try {
         const r = await chrome.runtime.sendMessage({ target: 'offscreen', ...msg });
         if (r !== undefined) return r as T;
       } catch (e) {
-        if (i === 19) throw e;
+        if (i === 39) throw e;
       }
       await new Promise((r) => setTimeout(r, 50));
     }
     throw new Error('offscreen did not answer');
+  }
+
+  async function status(): Promise<Status> {
+    if (!(await hasOffscreen())) return { ok: true, armed: false };
+    return toOffscreen<Status>({ type: 'ping' });
+  }
+
+  async function setBadge(text: string, color?: string) {
+    await chrome.action.setBadgeText({ text });
+    if (color) await chrome.action.setBadgeBackgroundColor({ color });
+  }
+
+  async function notify(id: string, title: string, message: string) {
+    try {
+      await chrome.notifications.create(id, {
+        type: 'basic',
+        iconUrl: chrome.runtime.getURL('/icon-128.png'),
+        title,
+        message,
+        priority: 2,
+        requireInteraction: true,
+      });
+    } catch (e) {
+      await log('error', 'notification failed', { error: String(e) });
+    }
   }
 
   async function arm(tabId: number, via: ArmVia) {
@@ -48,85 +105,273 @@ export default defineBackground(() => {
     try {
       const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
       await ensureOffscreen();
-      const info = await toOffscreen({ type: 'start', streamId });
+      const tab = await chrome.tabs.get(tabId);
+      const lastTrack = (await chrome.storage.session.get(`track:${tabId}`))[`track:${tabId}`] as TimelineMessage | undefined;
+      const info = await toOffscreen({ type: 'start', streamId, tabId, muted: !!tab.mutedInfo?.muted, lastTrack });
       if (!info.ok) throw new Error(info.error);
-      status.armedTabId = tabId;
-      await chrome.action.setBadgeText({ text: 'ON' });
-      await log(`armed via ${via}`, { tabId, ms: Date.now() - t0, ...info });
-      return { ok: true, ...info };
+      await setBadge('ON', '#555555');
+      await log('info', `armed via ${via}`, { tabId, ms: Date.now() - t0, sampleRate: info.sampleRate });
+      if (tab.mutedInfo?.muted) await warnMuted(tabId);
+      return { ok: true, ...info, ms: Date.now() - t0 };
     } catch (e) {
       const error = String((e as Error)?.message ?? e);
-      await log(`arm via ${via} FAILED`, { tabId, error });
+      await log('error', `arm via ${via} failed`, { tabId, error });
       return { ok: false, error };
     }
   }
 
-  async function mark() {
-    const swTime = Date.now();
-    const r = await toOffscreen({ type: 'mark', swTime });
-    status.lastMark = r;
-    if (r.phase === 'in') {
-      await chrome.action.setBadgeText({ text: 'IN' });
-      await log('mark in', r);
+  async function disarm(reason: string) {
+    if (await hasOffscreen()) await toOffscreen({ type: 'stop' });
+    await setBadge('');
+    await log('info', 'disarmed', { reason });
+  }
+
+  async function warnMuted(tabId: number) {
+    await setBadge('MUTE', RED);
+    await notify(
+      `muted-${tabId}`,
+      'crate-capture: armed tab is MUTED',
+      'A muted tab records pure silence. Unmute it before you capture.',
+    );
+  }
+
+  async function afterOut(r: any) {
+    if (!r?.ok || r.phase !== 'out') return r;
+    const last: LastCapture = {
+      capture_id: r.capture_id,
+      state: r.state,
+      seconds: r.seconds,
+      peak: r.peak,
+      marked_with: r.marked_with,
+      at: Date.now(),
+      error: r.error,
+    };
+    await chrome.storage.local.set({ lastCapture: last });
+    if (r.state === 'dead' && r.error?.code === 'SILENT_CAPTURE') {
+      // R1: loud, red, and never uploaded as a normal capture.
+      await setBadge('SIL', RED);
+      await notify(`silent-${r.capture_id}`, 'crate-capture: SILENT CAPTURE (not sent)', r.error.message);
+      await log('error', 'SILENT_CAPTURE', { capture_id: r.capture_id, peak: r.peak, tabMuted: r.tabMuted });
       return r;
     }
-    if (r.phase === 'out') {
-      await chrome.action.setBadgeText({ text: 'ON' });
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const downloads: Record<string, number | string> = {};
-      for (const [bits, url] of Object.entries(r.urls as Record<string, string>)) {
-        try {
-          downloads[bits] = await chrome.downloads.download({
-            url,
-            filename: `crate-capture/s3-${stamp}-${bits}bit.wav`,
-            conflictAction: 'uniquify',
-          });
-        } catch (e) {
-          downloads[bits] = `error: ${(e as Error).message}`;
-        }
-      }
-      const out = { ...r, downloads };
-      await log('mark out', out);
-      return out;
-    }
-    await log('mark ignored', r);
+    await setBadge('ON', '#555555');
+    await log('info', 'captured', { capture_id: r.capture_id, seconds: r.seconds, marked_with: r.marked_with });
+    void drain();
     return r;
   }
 
-  /** Local-network probe: POST from the service worker to a 127.0.0.1 server. */
-  async function postProbe(url: string) {
-    try {
-      const res = await fetch(url, { method: 'POST', body: 'ping-from-sw', headers: { 'content-type': 'text/plain' } });
-      return { ok: res.ok, status: res.status, body: await res.text() };
-    } catch (e) {
-      return { ok: false, error: String(e) };
+  async function mark(via: MarkedWith) {
+    const r = await toOffscreen({ type: 'mark', via, swTime: Date.now() });
+    if (r.phase === 'in') {
+      await setBadge('IN', '#3DC300');
+      await log('info', 'mark in', { via, frame: r.frame });
+      return r;
     }
+    return afterOut(r);
   }
 
-  chrome.action.onClicked.addListener((tab) => {
-    if (tab.id !== undefined) void arm(tab.id, 'action');
+  async function last30() {
+    return afterOut(await toOffscreen({ type: 'last30', swTime: Date.now() }));
+  }
+
+  /** ⌥⇧S on the focused tab. */
+  async function onHotkey(tab?: chrome.tabs.Tab) {
+    const st = await status();
+    if (st.armed && (st.inMark || tab?.id === undefined || tab.id === st.tabId)) return mark('hotkey');
+    // Not armed, or armed on another tab with no pending in mark: (re)arm this tab, then mark in.
+    if (tab?.id === undefined) return log('warn', 'hotkey: no active tab');
+    const a = await arm(tab.id, 'hotkey');
+    if (!a.ok) return a;
+    return mark('hotkey');
+  }
+
+  async function needArmed(what: string) {
+    const st = await status();
+    if (st.armed) return true;
+    await notify('not-armed', 'crate-capture: no tab armed', `${what}: press ⌥⇧S in the Samplette tab first.`);
+    return false;
+  }
+
+  async function upload(rec: OutboxRecord) {
+    const wav = await getAudio(rec.capture_id);
+    if (!wav) {
+      await transition(rec.capture_id, 'uploading', 'dead', { last_error: { code: 'audio_missing', message: 'audio not in IndexedDB' } });
+      return;
+    }
+    const form = new FormData();
+    form.append('meta', JSON.stringify(rec.meta));
+    form.append('audio', new Blob([wav], { type: 'audio/wav' }), 'buffer.wav');
+    let outcome: ReturnType<typeof classifyResponse>;
+    try {
+      const res = await fetch(`${await serviceBase()}/v1/captures`, { method: 'POST', body: form });
+      let body: unknown;
+      try {
+        body = await res.json();
+      } catch {
+        body = undefined;
+      }
+      outcome = classifyResponse(res.status, body);
+    } catch (e) {
+      outcome = classifyResponse('network', String(e));
+    }
+    const next = await transition(rec.capture_id, 'uploading', outcome.state, outcome.error ? { last_error: outcome.error } : {});
+    await log(outcome.state === 'dead' ? 'error' : 'info', `upload → ${outcome.state}`, {
+      capture_id: rec.capture_id,
+      attempts: rec.attempts,
+      error: outcome.error,
+    });
+    const last = (await chrome.storage.local.get('lastCapture')).lastCapture as LastCapture | undefined;
+    if (next && last?.capture_id === rec.capture_id) {
+      await chrome.storage.local.set({ lastCapture: { ...last, state: next.state, error: next.last_error } });
+    }
+    if (outcome.state === 'dead') {
+      await setBadge('ERR', RED);
+      await notify(`dead-${rec.capture_id}`, 'crate-capture: capture rejected', `${outcome.error?.code}: ${outcome.error?.message}`);
+    }
+    return outcome.state;
+  }
+
+  /** Upload every pending record, oldest first. Stops at the first retryable failure (keeps order). */
+  function drain(): Promise<void> {
+    draining ??= (async () => {
+      try {
+        await sweep();
+        for (;;) {
+          const rec = await claimNext();
+          if (!rec) break;
+          if ((await upload(rec)) === 'pending') break;
+        }
+      } finally {
+        draining = undefined;
+      }
+    })();
+    return draining;
+  }
+
+  async function download(captureId?: string, whole = false) {
+    const id = captureId ?? ((await chrome.storage.local.get('lastCapture')).lastCapture as LastCapture | undefined)?.capture_id;
+    if (!id) return { ok: false, error: 'no capture yet' };
+    await ensureOffscreen();
+    const r = await toOffscreen({ type: 'regionWav', capture_id: id, whole });
+    if (!r.ok) return r;
+    const downloadId = await chrome.downloads.download({
+      url: r.url,
+      filename: `crate-capture/${id}${whole ? '-buffer' : ''}.wav`,
+      conflictAction: 'uniquify',
+    });
+    return { ok: true, downloadId, bytes: r.bytes };
+  }
+
+  async function outboxSummary() {
+    const recs = await listRecords();
+    const count = (s: string) => recs.filter((r) => r.state === s).length;
+    return { pending: count('pending') + count('uploading'), dead: count('dead'), done: count('done') };
+  }
+
+  // ---- events ----
+  chrome.runtime.onInstalled.addListener(() => void chrome.alarms.create(ALARM, { periodInMinutes: 1 }));
+  chrome.runtime.onStartup.addListener(() => {
+    void chrome.alarms.create(ALARM, { periodInMinutes: 1 });
+    void drain();
+  });
+  chrome.alarms.onAlarm.addListener((a) => {
+    if (a.name === ALARM) void drain();
   });
 
   chrome.commands.onCommand.addListener(async (command, tab) => {
-    await log('command', { command, tabId: tab?.id, armed: status.armedTabId !== undefined });
-    if (command !== 'mark') return;
-    if (status.armedTabId === undefined) {
-      // Spike question: can the hotkey alone (no prior action click) start capture?
-      if (tab?.id === undefined) return void log('hotkey arm: no tab');
-      const r = await arm(tab.id, 'hotkey');
-      if (!r.ok) return;
+    try {
+      if (command === 'mark') await onHotkey(tab);
+      else if (command === 'global-mark') {
+        if (await needArmed('Global hotkey')) await mark('global_hotkey');
+      } else if (command === 'last-30') {
+        if (await needArmed('Save last 30 s')) await last30();
+      }
+    } catch (e) {
+      await log('error', 'command failed', { command, error: String(e) });
     }
-    await mark();
   });
 
-  // Test hooks (driven by Playwright through the service worker).
+  chrome.tabs.onRemoved.addListener(async (tabId) => {
+    await chrome.storage.session.remove(`track:${tabId}`);
+    const st = await status();
+    if (st.armed && st.tabId === tabId) await disarm('armed tab closed');
+  });
+
+  chrome.tabs.onUpdated.addListener(async (tabId, change) => {
+    if (!change.mutedInfo) return;
+    const st = await status();
+    if (!st.armed || st.tabId !== tabId) return;
+    await toOffscreen({ type: 'muted', muted: change.mutedInfo.muted });
+    if (change.mutedInfo.muted) await warnMuted(tabId);
+    else await setBadge(st.inMark ? 'IN' : 'ON', st.inMark ? '#3DC300' : '#555555');
+  });
+
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg?.target === 'offscreen') return false;
+    // Generic timeline handler: any content script may report track changes (F10 sends them on Samplette).
+    if (isTimelineMessage(msg)) {
+      const tabId = sender.tab?.id;
+      if (tabId === undefined) return false;
+      (async () => {
+        await chrome.storage.session.set({ [`track:${tabId}`]: msg });
+        const st = await status();
+        if (st.armed && st.tabId === tabId) return toOffscreen({ type: 'timeline', message: msg });
+        return { ok: true, stored: true };
+      })().then(sendResponse, (e) => sendResponse({ ok: false, error: String(e) }));
+      return true;
+    }
+    if (msg?.target !== 'background') return false;
+    (async () => {
+      switch (msg.type) {
+        case 'arm':
+          return arm(msg.tabId, 'popup');
+        case 'mark': {
+          const st = await status();
+          if (!st.armed) return { ok: false, error: 'not armed' };
+          return mark('popup');
+        }
+        case 'last30':
+          if (!(await status()).armed) return { ok: false, error: 'not armed' };
+          return last30();
+        case 'disarm':
+          await disarm('popup');
+          return { ok: true };
+        case 'download':
+          return download(msg.capture_id, !!msg.whole);
+        case 'status':
+          return {
+            ok: true,
+            status: await status(),
+            lastCapture: (await chrome.storage.local.get('lastCapture')).lastCapture,
+            outbox: await outboxSummary(),
+          };
+        default:
+          return { ok: false, error: `unknown ${msg.type}` };
+      }
+    })().then(sendResponse, (e) => sendResponse({ ok: false, error: String(e?.message ?? e) }));
+    return true;
+  });
+
+  // Test hooks, driven by Playwright through the service worker.
   Object.assign(globalThis, {
-    __s3: {
+    __cc: {
       arm: (tabId: number) => arm(tabId, 'test'),
+      hotkey: (tabId: number) => chrome.tabs.get(tabId).then(onHotkey),
       mark,
-      postProbe,
+      last30,
+      status,
+      drain,
+      download,
       toOffscreen,
-      status: () => status,
+      outbox: () => listRecords(),
+      setService: (url: string) => chrome.storage.local.set({ serviceBase: url }),
+      // Simulates a content script's timeline message for the armed tab.
+      timeline: async (tabId: number, message: TimelineMessage) => {
+        await chrome.storage.session.set({ [`track:${tabId}`]: message });
+        const st = await status();
+        return st.armed && st.tabId === tabId ? toOffscreen({ type: 'timeline', message }) : { ok: true, stored: true };
+      },
+      setMuted: (tabId: number, muted: boolean) => chrome.tabs.update(tabId, { muted }),
     },
   });
 });

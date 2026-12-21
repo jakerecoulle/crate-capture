@@ -62,7 +62,14 @@ if (typeof registerProcessor === 'function') {
       this.port.onmessage = (ev) => {
         const m = ev.data;
         if (m.type === 'mark') {
-          this.port.postMessage({ type: 'mark', id: m.id, frame: this.ring.total, currentFrame });
+          this.port.postMessage({
+            type: 'mark',
+            id: m.id,
+            frame: this.ring.total,
+            oldest: this.ring.oldest,
+            emptyQuanta: this.emptyQuanta,
+            currentFrame,
+          });
         } else if (m.type === 'read') {
           const r = this.ring.read(m.start, m.end);
           this.port.postMessage(
