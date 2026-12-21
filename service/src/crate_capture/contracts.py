@@ -30,6 +30,7 @@ SCHEMAS: tuple[str, ...] = (
     "analyze-request",
     "review",
     "error",
+    "status",
 )
 """Message schemas. ``common`` holds shared ``$defs`` only and is not a message type."""
 

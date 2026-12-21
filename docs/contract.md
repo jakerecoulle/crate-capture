@@ -17,6 +17,7 @@ the extension, the service and the Live device. The full HTTP API is in
 | `analyze-request.v1.json` | device → service (`POST /v1/analyze`) | F12, F14 |
 | `review.v1.json` | device, `/label` → service (`POST /v1/reviews`) | F14, F17 |
 | `error.v1.json` | service → anyone, every non-2xx body | all |
+| `status.v1.json` | service → device, extension (`GET /v1/status`); `needs_review {red, yellow}` feeds the badge (B1) | F6, F9, F14 |
 | `common.v1.json` | shared `$defs` only (level, uuid, key name, reasons, warp, …) | — |
 
 Schemas use JSON Schema draft 2020-12. Cross-file references are relative (`"$ref": "common.v1.json#/$defs/level"`)
@@ -31,8 +32,11 @@ under the base `$id` `https://crate-capture.local/schemas/`. Validators must reg
   not a version bump.
 - **Levels are never missing (R1, gate G6).** `result.level`, `bpm.level`, `key.level`, `downbeat.level`,
   `system.level` and the `capture.insert` payload `level` are required and must be `green|yellow|red`; `null` fails.
-  `capture.level` may be `null` only in states `received` and `analyzing`.
-- **Reason codes** are free `UPPER_SNAKE` strings (`^[A-Z][A-Z0-9_]*$`), not an enum, so the scorer can add codes
+  A yellow or red level (any dimension, and the insert payload) must carry at least one reason.
+  The clip level is consistent with its dimensions: `green` only if all four are green, and `red` whenever any is red.
+- **Captures.** `capture.level` is absent until a result exists, and present (non-null; the service copies `result.level`, which the schema cannot check)
+  once it does. From `analysis_failed`/`delivering` on, `result` is required; in `received`/`analyzing` it is absent.
+- **Reason codes** are free `UPPER_SNAKE` strings (`^[A-Z][A-Z0-9_]+$`, at least 2 characters), not an enum, so the scorer can add codes
   without a contract change. The list of codes lives in `docs/confidence.md` (F5).
 - **Key names** are `<tonic> <major|minor>` with tonics `C Db D Eb E F F# G Ab A Bb B` (e.g. `Eb major`,
   `F# minor`). Raw model spellings such as S-KEY's `D# Major` must be normalised before they enter any message.
@@ -40,7 +44,7 @@ under the base `$id` `https://crate-capture.local/schemas/`. Validators must reg
   lowercase UUIDs of any version. Timestamps are RFC 3339 with `Z` or an offset.
 - **Paths** sent to or from Live (`clip_path`, `analyze-request.path`, `review.path`) are absolute.
 - **Warp.** `warp.mode` is `markers` (≥ 2 markers, S2) or `none` (analysis failed: no warp, m5/T17).
-  `clip_mode` is `region` (default: `clip.wav` is the exact user region) or `aligned`. Marker times are seconds
+  `clip_mode` is optional, default `region` ( `clip.wav` is the exact user region) or `aligned`. Marker times are seconds
   relative to the start of the file Live loads.
 - **Colors** are `0xRRGGBB` integers: green `0x3DC300` (4047616), yellow `0xFFE600` (16770560),
   red `0xFF3636` (16725558).
@@ -66,7 +70,7 @@ under the base `$id` `https://crate-capture.local/schemas/`. Validators must reg
 must fail (each invalid example breaks exactly one rule). The `<schema>` prefix before the first dot names the
 schema. Every schema has at least one of each. Suites that load them:
 
-- service: `service/tests/contract/` (pytest, `make test-contract`);
+- service: `service/tests/contract/` (pytest, `make test-contract`). The S-KEY weights test is `slow` and never runs in CI;
 - extension: vitest + ajv (F3/F1);
 - device: node:test (F8/F1).
 

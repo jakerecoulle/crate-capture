@@ -54,6 +54,7 @@ packages = ["src/crate_capture", "vendor/skey"]
 "../contracts/schemas" = "crate_capture/_schemas"
 
 [tool.uv]
+required-version = ">=0.14,<0.15"
 # Only the two platforms we run on: the user's Mac and GitHub's ubuntu runners.
 environments = [
     "sys_platform == 'darwin' and platform_machine == 'arm64'",

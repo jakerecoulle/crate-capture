@@ -53,20 +53,56 @@ def test_result_nested_in_capture_is_checked():
     assert contracts.errors("capture", capture)
 
 
-@pytest.mark.parametrize(
-    "state", ["analysis_failed", "delivering", "inserted", "inboxed", "dismissed", "insert_failed"]
-)
-def test_capture_level_required_once_analysed(state):
+AFTER_ANALYSIS = ["analysis_failed", "delivering", "inserted", "inboxed", "dismissed", "insert_failed"]
+
+
+@pytest.mark.parametrize("state", AFTER_ANALYSIS)
+def test_capture_level_and_result_required_once_analysed(state):
     capture = _load(VALID / "capture.inserted.json")
-    capture.update(state=state, level=None)
+    capture["state"] = state
+    assert contracts.errors("capture", capture) == []
+    for drop in (["level"], ["result"], ["level", "result"]):
+        bad = copy.deepcopy(capture)
+        for k in drop:
+            del bad[k]
+        assert contracts.errors("capture", bad), (state, drop)
+    capture["level"] = None
     assert contracts.errors("capture", capture)
 
 
 @pytest.mark.parametrize("state", ["received", "analyzing"])
-def test_capture_level_may_be_null_before_analysis(state):
+def test_capture_level_absent_before_analysis(state):
     capture = _load(VALID / "capture.received.json")
     capture["state"] = state
+    assert "level" not in capture
     assert contracts.errors("capture", capture) == []
+    for value in ("green", None):
+        capture["level"] = value
+        assert contracts.errors("capture", capture)
+
+
+@pytest.mark.parametrize("path", RESULTS, ids=lambda p: p.stem)
+@pytest.mark.parametrize("dim", DIMENSIONS)
+def test_nongreen_dimension_needs_a_reason(path, dim):
+    result = _load(path)
+    result[dim].update(level="yellow", reasons=[])
+    assert contracts.errors("result", result)
+
+
+@pytest.mark.parametrize("dim", DIMENSIONS)
+def test_clip_level_consistent_with_dimensions(dim):
+    result = _load(VALID / "result.t3-yellow-octave.json")
+    for d in DIMENSIONS:
+        result[d].update(level="green", reasons=[])
+    result.update(level="green")
+    assert contracts.errors("result", result) == []
+    result[dim].update(level="yellow", reasons=["X1"])
+    assert contracts.errors("result", result), "green clip hides a yellow dimension"
+    result[dim]["level"] = "red"
+    result["level"] = "yellow"
+    assert contracts.errors("result", result), "red dimension under a yellow clip"
+    result["level"] = "red"
+    assert contracts.errors("result", result) == []
 
 
 def test_insert_event_level_required():
@@ -75,3 +111,11 @@ def test_insert_event_level_required():
         bad = copy.deepcopy(event)
         bad["payload"]["level"] = value
         assert contracts.errors("event", bad)
+
+
+def test_insert_event_nongreen_needs_reasons():
+    event = _load(VALID / "event.capture-insert.json")
+    event["payload"]["reasons"] = []
+    assert contracts.errors("event", event)
+    event["payload"]["level"] = "green"
+    assert contracts.errors("event", event) == []

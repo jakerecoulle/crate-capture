@@ -44,7 +44,7 @@ Identical to spike S1 → vendoring changed nothing. Model load 0.01 s after imp
 `skey.pt` sha256 `78dfd0ad…a5ead4` (pinned in a test).
 
 ## 5. Tests
-`make test` → **118 passed in 4.4 s**; `make lint` clean.
+`make test` → **118 passed in 4.4 s** (pre-review); after review fixes **147 passed + 1 slow deselected** (148 with `-m slow` included). `make lint` clean.
 - 18 valid examples pass; 37 invalid examples fail with **exactly one** error each.
 - Level rules: missing/null/unknown top `level` × 2 results, missing/null level × 4 dimensions × 2 results,
   each dimension required, nested result in `capture`, capture level null after analysis (6 states), insert-event level.

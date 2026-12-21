@@ -25,6 +25,7 @@ def test_import_does_not_configure_root_logging():
     assert out.stdout.strip() == "0"
 
 
+@pytest.mark.slow  # loads the non-commercial weights: never in CI (wave 1 clarification)
 def test_skey_gives_24_way_softmax_on_an_array():
     torch = pytest.importorskip("torch")
     from skey.key_detection import key_map, load_checkpoint, load_model_components

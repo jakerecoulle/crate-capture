@@ -3,50 +3,133 @@
   "$id": "https://crate-capture.local/schemas/event.v1.json",
   "title": "event/1: one entry of GET /v1/events",
   "type": "object",
-  "required": ["seq", "type", "capture_id", "created_at", "payload"],
+  "required": [
+    "seq",
+    "type",
+    "capture_id",
+    "created_at",
+    "payload"
+  ],
   "properties": {
-    "seq": {"type": "integer", "minimum": 1},
-    "type": {"enum": ["capture.insert", "review.changed"]},
-    "capture_id": {"$ref": "common.v1.json#/$defs/uuid"},
-    "created_at": {"$ref": "common.v1.json#/$defs/datetime"},
-    "created_offline": {"type": "boolean"},
-    "stale": {"type": "boolean"},
-    "payload": {"type": "object"}
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "type": {
+      "enum": [
+        "capture.insert",
+        "review.changed"
+      ]
+    },
+    "capture_id": {
+      "$ref": "common.v1.json#/$defs/uuid"
+    },
+    "created_at": {
+      "$ref": "common.v1.json#/$defs/datetime"
+    },
+    "created_offline": {
+      "type": "boolean"
+    },
+    "stale": {
+      "type": "boolean"
+    },
+    "payload": {
+      "type": "object"
+    }
   },
   "allOf": [
     {
-      "if": {"properties": {"type": {"const": "capture.insert"}}},
+      "if": {
+        "properties": {
+          "type": {
+            "const": "capture.insert"
+          }
+        }
+      },
       "then": {
-        "required": ["created_offline", "stale"],
+        "required": [
+          "created_offline",
+          "stale"
+        ],
         "properties": {
           "payload": {
             "type": "object",
-            "required": ["clip_path", "track_name", "clip_name", "level", "color_rgb", "calibrating",
-                         "audit", "reasons", "warp", "result_ref"],
+            "required": [
+              "clip_path",
+              "track_name",
+              "clip_name",
+              "level",
+              "color_rgb",
+              "calibrating",
+              "audit",
+              "reasons",
+              "warp",
+              "result_ref"
+            ],
             "properties": {
-              "clip_path": {"$ref": "common.v1.json#/$defs/abs_path"},
-              "track_name": {"type": "string", "minLength": 1},
-              "clip_name": {"type": "string", "minLength": 1},
-              "level": {"$ref": "common.v1.json#/$defs/level"},
-              "color_rgb": {"$ref": "common.v1.json#/$defs/color_rgb"},
-              "calibrating": {"type": "boolean"},
-              "audit": {"type": "boolean"},
-              "reasons": {"$ref": "common.v1.json#/$defs/reasons"},
-              "warp": {"$ref": "common.v1.json#/$defs/warp"},
-              "result_ref": {"type": "string", "minLength": 1}
-            }
+              "clip_path": {
+                "$ref": "common.v1.json#/$defs/abs_path"
+              },
+              "track_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "clip_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "level": {
+                "$ref": "common.v1.json#/$defs/level"
+              },
+              "color_rgb": {
+                "$ref": "common.v1.json#/$defs/color_rgb"
+              },
+              "calibrating": {
+                "type": "boolean"
+              },
+              "audit": {
+                "type": "boolean"
+              },
+              "reasons": {
+                "$ref": "common.v1.json#/$defs/reasons"
+              },
+              "warp": {
+                "$ref": "common.v1.json#/$defs/warp"
+              },
+              "result_ref": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "allOf": [
+              {
+                "$ref": "common.v1.json#/$defs/nongreen_needs_reasons"
+              }
+            ]
           }
         }
       }
     },
     {
-      "if": {"properties": {"type": {"const": "review.changed"}}},
+      "if": {
+        "properties": {
+          "type": {
+            "const": "review.changed"
+          }
+        }
+      },
       "then": {
         "properties": {
           "payload": {
             "type": "object",
-            "required": ["capture_id"],
-            "properties": {"capture_id": {"$ref": "common.v1.json#/$defs/uuid"}}
+            "required": [
+              "capture_id"
+            ],
+            "properties": {
+              "capture_id": {
+                "$ref": "common.v1.json#/$defs/uuid"
+              }
+            }
           }
         }
       }

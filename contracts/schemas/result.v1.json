@@ -3,83 +3,406 @@
   "$id": "https://crate-capture.local/schemas/result.v1.json",
   "title": "result/1: scored analysis of one capture or one Live clip. Every level is required and non-null (gate G6)",
   "type": "object",
-  "required": ["schema", "analyzer_version", "bpm", "key", "downbeat", "system", "level",
-               "calibrating", "audit", "display", "warp"],
+  "required": [
+    "schema",
+    "analyzer_version",
+    "bpm",
+    "key",
+    "downbeat",
+    "system",
+    "level",
+    "calibrating",
+    "audit",
+    "display",
+    "warp"
+  ],
   "$defs": {
     "dimension": {
       "type": "object",
-      "required": ["level", "reasons"],
+      "required": [
+        "level",
+        "reasons"
+      ],
       "properties": {
-        "level": {"$ref": "common.v1.json#/$defs/level"},
-        "reasons": {"$ref": "common.v1.json#/$defs/reasons"}
-      }
+        "level": {
+          "$ref": "common.v1.json#/$defs/level"
+        },
+        "reasons": {
+          "$ref": "common.v1.json#/$defs/reasons"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "common.v1.json#/$defs/nongreen_needs_reasons"
+        }
+      ]
     }
   },
   "properties": {
-    "schema": {"const": "result/1"},
+    "schema": {
+      "const": "result/1"
+    },
     "analyzer_version": {
       "type": "object",
-      "required": ["service", "thresholds"],
+      "required": [
+        "service",
+        "thresholds"
+      ],
       "properties": {
-        "service": {"type": "string"},
-        "beat_this": {"type": "string"},
-        "skey": {"type": "string"},
-        "essentia": {"type": "string"},
-        "torch": {"type": "string"},
-        "segmenter": {"type": "integer"},
-        "signals_schema": {"type": "integer"},
-        "thresholds": {"type": "string"}
+        "service": {
+          "type": "string"
+        },
+        "beat_this": {
+          "type": "string"
+        },
+        "skey": {
+          "type": "string"
+        },
+        "essentia": {
+          "type": "string"
+        },
+        "torch": {
+          "type": "string"
+        },
+        "segmenter": {
+          "type": "integer"
+        },
+        "signals_schema": {
+          "type": "integer"
+        },
+        "thresholds": {
+          "type": "string"
+        }
       }
     },
     "segment": {
-      "type": ["object", "null"],
-      "required": ["start_s", "end_s", "active_s", "bounded_by"],
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "start_s",
+        "end_s",
+        "active_s",
+        "bounded_by"
+      ],
       "properties": {
-        "start_s": {"type": "number", "minimum": 0},
-        "end_s": {"type": "number", "minimum": 0},
-        "active_s": {"type": "number", "minimum": 0},
-        "bounded_by": {"type": "array", "items": {"enum": ["track", "silence", "start", "end", "max", "seek", "pause", "rate"]}}
+        "start_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "end_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "active_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "bounded_by": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "track",
+              "silence",
+              "start",
+              "end",
+              "max",
+              "seek",
+              "pause",
+              "rate"
+            ]
+          }
+        }
       }
     },
     "bpm": {
-      "allOf": [{"$ref": "#/$defs/dimension"}],
-      "required": ["value", "source", "warp_bpm", "candidates"],
+      "allOf": [
+        {
+          "$ref": "#/$defs/dimension"
+        }
+      ],
+      "required": [
+        "value",
+        "source",
+        "warp_bpm",
+        "candidates"
+      ],
       "properties": {
-        "value": {"type": ["number", "null"], "exclusiveMinimum": 0},
-        "source": {"enum": ["analysis", "samplette", "none"]},
-        "warp_bpm": {"type": ["number", "null"], "exclusiveMinimum": 0},
-        "candidates": {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}}
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
+        },
+        "source": {
+          "enum": [
+            "analysis",
+            "samplette",
+            "none"
+          ]
+        },
+        "warp_bpm": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        }
       }
     },
     "key": {
-      "allOf": [{"$ref": "#/$defs/dimension"}],
-      "required": ["value", "tonic", "mode", "source", "candidates"],
+      "allOf": [
+        {
+          "$ref": "#/$defs/dimension"
+        }
+      ],
+      "required": [
+        "value",
+        "tonic",
+        "mode",
+        "source",
+        "candidates"
+      ],
       "properties": {
-        "value": {"oneOf": [{"$ref": "common.v1.json#/$defs/key_name"}, {"type": "null"}]},
-        "tonic": {"type": ["integer", "null"], "minimum": 0, "maximum": 11},
-        "mode": {"enum": ["major", "minor", null]},
-        "source": {"enum": ["analysis", "samplette", "none"]},
-        "candidates": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/key_name"}}
+        "value": {
+          "oneOf": [
+            {
+              "$ref": "common.v1.json#/$defs/key_name"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tonic": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 11
+        },
+        "mode": {
+          "enum": [
+            "major",
+            "minor",
+            null
+          ]
+        },
+        "source": {
+          "enum": [
+            "analysis",
+            "samplette",
+            "none"
+          ]
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/key_name"
+          }
+        }
       }
     },
     "downbeat": {
-      "allOf": [{"$ref": "#/$defs/dimension"}],
-      "properties": {"anchor_s": {"type": ["number", "null"], "minimum": 0}}
-    },
-    "system": {"$ref": "#/$defs/dimension"},
-    "level": {"$ref": "common.v1.json#/$defs/level"},
-    "calibrating": {"type": "boolean"},
-    "audit": {"type": "boolean"},
-    "display": {
-      "type": "object",
-      "required": ["track_name", "clip_name", "color_rgb"],
+      "allOf": [
+        {
+          "$ref": "#/$defs/dimension"
+        }
+      ],
       "properties": {
-        "track_name": {"type": "string", "minLength": 1},
-        "clip_name": {"type": "string", "minLength": 1},
-        "color_rgb": {"$ref": "common.v1.json#/$defs/color_rgb"}
+        "anchor_s": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        }
       }
     },
-    "warp": {"$ref": "common.v1.json#/$defs/warp"},
-    "signals": {"oneOf": [{"$ref": "signals.v1.json"}, {"type": "null"}]}
-  }
+    "system": {
+      "$ref": "#/$defs/dimension"
+    },
+    "level": {
+      "$ref": "common.v1.json#/$defs/level"
+    },
+    "calibrating": {
+      "type": "boolean"
+    },
+    "audit": {
+      "type": "boolean"
+    },
+    "display": {
+      "type": "object",
+      "required": [
+        "track_name",
+        "clip_name",
+        "color_rgb"
+      ],
+      "properties": {
+        "track_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "clip_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "color_rgb": {
+          "$ref": "common.v1.json#/$defs/color_rgb"
+        }
+      }
+    },
+    "warp": {
+      "$ref": "common.v1.json#/$defs/warp"
+    },
+    "signals": {
+      "oneOf": [
+        {
+          "$ref": "signals.v1.json"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "description": "clip level green => every dimension green",
+      "if": {
+        "properties": {
+          "level": {
+            "const": "green"
+          }
+        },
+        "required": [
+          "level"
+        ]
+      },
+      "then": {
+        "properties": {
+          "bpm": {
+            "properties": {
+              "level": {
+                "const": "green"
+              }
+            }
+          },
+          "key": {
+            "properties": {
+              "level": {
+                "const": "green"
+              }
+            }
+          },
+          "downbeat": {
+            "properties": {
+              "level": {
+                "const": "green"
+              }
+            }
+          },
+          "system": {
+            "properties": {
+              "level": {
+                "const": "green"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "any dimension red => clip level red",
+      "if": {
+        "anyOf": [
+          {
+            "properties": {
+              "bpm": {
+                "properties": {
+                  "level": {
+                    "const": "red"
+                  }
+                },
+                "required": [
+                  "level"
+                ]
+              }
+            },
+            "required": [
+              "bpm"
+            ]
+          },
+          {
+            "properties": {
+              "key": {
+                "properties": {
+                  "level": {
+                    "const": "red"
+                  }
+                },
+                "required": [
+                  "level"
+                ]
+              }
+            },
+            "required": [
+              "key"
+            ]
+          },
+          {
+            "properties": {
+              "downbeat": {
+                "properties": {
+                  "level": {
+                    "const": "red"
+                  }
+                },
+                "required": [
+                  "level"
+                ]
+              }
+            },
+            "required": [
+              "downbeat"
+            ]
+          },
+          {
+            "properties": {
+              "system": {
+                "properties": {
+                  "level": {
+                    "const": "red"
+                  }
+                },
+                "required": [
+                  "level"
+                ]
+              }
+            },
+            "required": [
+              "system"
+            ]
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "level": {
+            "const": "red"
+          }
+        }
+      }
+    }
+  ]
 }

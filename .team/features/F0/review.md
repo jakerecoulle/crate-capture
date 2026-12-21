@@ -70,3 +70,19 @@ file is in the F0 row (plus `.team/features/F0/**`). Nothing belongs to another 
 - The `warp.mode=markers ⇒ ≥ 2 markers` rule (S2) is covered by the `result.one-marker` test.
 - `SILENT_CAPTURE` fields `peak` and `tab_muted` are in `capture-meta` and match the clarification that peak is computed over the region.
 - The nnAudio question is answered with evidence, and the Linux CPU wheels are proven via `--python-platform`.
+
+## Author response (2026-12-20)
+| # | Status | Fix |
+|---|---|---|
+| 1 B | fixed | `status.v1.json` (counts, oldest age, inserter, unacked, sync backlog, last_errors ≤ 10, audit, `needs_review {red, yellow}` required non-negative ints) in `SCHEMAS`; 2 valid, 5 invalid examples; documented |
+| 2 B | fixed | `capture.level` not required; result present ⇒ level required non-null; no result ⇒ level absent. `capture.received` example has no level; new invalid `level-null`, `received-level-without-result`, `result-without-capture-level` |
+| 3 M | fixed | `common.$defs.nongreen_needs_reasons` applied to every dimension and the insert payload; `result` allOf: green ⇒ all dims green, any dim red ⇒ red. Invalid examples + parametrized tests |
+| 4 M | fixed | `result` required in every state except `received`/`analyzing` (`capture.inserted-no-result`) |
+| 5 M | fixed | weights test marked `slow`; sha + import/logging tests stay in the default run |
+| 6 m | fixed | reason pattern `^[A-Z][A-Z0-9_]+$` (`result.reason-one-letter`) |
+| 7 m | doc only | `docs/contract.md` states `clip_mode` default `region`; S2 wording is the leader's |
+| 8–10 m | deferred | per leader: skip |
+| 11 m | fixed | `required-version = ">=0.14,<0.15"` under `[tool.uv]` |
+
+`make test`: 147 passed, 1 deselected (slow) in 2.6 s; `-m slow`: 1 passed; full run 148 passed. 20 valid / 50 invalid
+examples, each invalid failing with exactly one error. `uv lock --check` pass, lint clean.
