@@ -690,3 +690,29 @@ Device-dependent rows (R4, R5, parts of R1 and R9) reach "verified" only with a 
   - m8: the public datasets in `~/Dev/crate-capture-data` feed F11 as secondary evidence; §8 Q1 and Q2 are answered.
   - The remaining minors are deferred to `followups.md`.
 - Reconciling m5 with T17: when analysis fails on a **new capture** insert, the clip is named `?? BPM · ?? key !` and coloured red (T17). When it fails on an **existing Live clip** (`/analyze`), the clip is not renamed apart from a `? ` prefix on its current name.
+
+## Wave 1 clarifications (leader, 2026-12-20, from the assurance test plans). These override earlier text.
+- **Contracts (F0):**
+  - Add `status.v1.json`, which includes `needs_review: {red, yellow}` (B1).
+  - `capture.level` is absent until a result exists.
+  - Reason codes stay a pattern (`^[A-Z][A-Z0-9_]+$`). The canonical registry is the table in `docs/confidence.md` (owned by F5), and a test asserts that every code the code base emits is listed there.
+  - Where the amendment names and §4.4 names differ, the amendment names (M4) win.
+- **F1:**
+  - F1 owns `ci.yml`, including the `capture-e2e` job definition.
+  - Each component consumes the contract examples in its own test suite: pytest for the service, vitest for the extension, node:test for the device.
+  - Before relying on branch protection, check #83. If it is unavailable, CI still runs and merging is gated by the leader's merge rule.
+- **F2:**
+  - Readback asserts that the clip's marker set **equals** the planned set (±2 ms), so leftover Live markers are a FAIL. The executor clears existing markers first.
+  - If clip creation fails, the device does not delete the new track. It names it `? capture failed` and colours it red.
+  - SELFTEST records the snapped `color_index` for each level and asserts all three are distinct.
+- **F3:**
+  - `SILENT_CAPTURE` uses `capture_health.peak` and `tab_muted` (in F0). Peak is computed over the marked **region**, not the whole buffer.
+  - Timeline frames are absolute and monotonic since arming, so a ring wrap needs no rebasing. Region start is `max(in, oldest)`, and if it was clamped the capture gets `clampedStart`.
+  - The hotkey on an unarmed tab arms it and marks in (proven by the user's probe).
+- **F4:**
+  - All times are in seconds from the start of `clip.wav`.
+  - Clips shorter than 20 s use a single S-KEY window, so `sk_vote` is not computed and key confidence is capped at yellow (`KEY_SINGLE_WINDOW`).
+  - CI never loads the S-KEY weights (non-commercial licence). CI scores committed signal snapshots only, and model smoke tests run locally or on the macOS weekly job with a cached download.
+- **F5:**
+  - M4 overrides T11 where they conflict.
+  - Metadata agrees with an estimator when they are within 4% (not 2%) or within ±0.5 BPM, whichever is larger. T18 uses that tolerance.
