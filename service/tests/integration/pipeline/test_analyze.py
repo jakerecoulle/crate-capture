@@ -358,3 +358,104 @@ def test_analyze_cache_survives_restart(home, tmp_path):
     assert {k: v for k, v in again.items() if k != "request_id"} == {
         k: v for k, v in first.items() if k != "request_id"
     }
+
+
+def _cache_files(c) -> list[Path]:
+    d = c.app.state.ctx.cfg.state_dir / "analyze-cache"
+    return sorted(p for p in d.glob("*.json"))
+
+
+def test_s4_disk_cache_lru_capped_and_orphans_dropped(home, tmp_path):
+    """Review S4: the disk cache keeps at most N entries (LRU by use), and entries of another analyzer
+    (an upgrade or a threshold change) are deleted on the next write instead of piling up forever."""
+    files = [write(tmp_path / f"f{i}.wav", clicks(12, first=0.03 * i)[0]) for i in range(4)]
+    with app_client(home, pipeline(disk_cache_max_entries=2, cache_size=1)) as c:
+        d = c.app.state.ctx.cfg.state_dir / "analyze-cache"
+        d.mkdir(parents=True, exist_ok=True)
+        orphan = d / "0000000000000000-deadbeef.json"
+        orphan.write_text('{"schema": "result/1"}')
+        aid = c.pipe.analyzer_id()
+        for f in files[:2]:
+            assert c.post("/v1/analyze", json=req(f)).status_code == 200
+            time.sleep(0.02)
+        assert not orphan.exists()
+        assert len(_cache_files(c)) == 2 and all(p.name.startswith(aid + "-") for p in _cache_files(c))
+        # use f0 again from disk (cache_size=1 keeps only f1 in memory): it becomes the most recent
+        c.pipe._cache.clear()
+        before = {p.name: p.stat().st_mtime for p in _cache_files(c)}
+        time.sleep(0.02)
+        assert c.post("/v1/analyze", json=req(files[0])).status_code == 200
+        key0 = c.pipe.cache_key(str(files[0].resolve()), files[0].stat(), None)
+        assert (d / f"{aid}-{key0}.json").stat().st_mtime > before[f"{aid}-{key0}.json"]
+        time.sleep(0.02)
+        assert c.post("/v1/analyze", json=req(files[2])).status_code == 200  # evicts f1, not f0
+        names = {p.name for p in _cache_files(c)}
+        key1 = c.pipe.cache_key(str(files[1].resolve()), files[1].stat(), None)
+        assert len(names) == 2 and f"{aid}-{key0}.json" in names and f"{aid}-{key1}.json" not in names
+
+
+def test_s4_disk_cache_byte_cap(home, tmp_path):
+    files = [write(tmp_path / f"b{i}.wav", clicks(12, first=0.03 * i)[0]) for i in range(3)]
+    with app_client(home, pipeline(disk_cache_max_bytes=1)) as c:
+        for f in files:
+            assert c.post("/v1/analyze", json=req(f)).status_code == 200
+        assert _cache_files(c) == []  # every entry is over a 1-byte cap: none is kept on disk
+
+
+def test_s4_cache_caps_from_env(monkeypatch):
+    monkeypatch.setenv("CRATE_ANALYZE_CACHE_MAX_ENTRIES", "7")
+    monkeypatch.setenv("CRATE_ANALYZE_CACHE_MAX_BYTES", "1e6")
+    p = pipeline()
+    assert p.disk_cache_max_entries == 7 and p.disk_cache_max_bytes == 1_000_000
+    d = pipeline(disk_cache_max_entries=3)
+    assert d.disk_cache_max_entries == 3
+    monkeypatch.delenv("CRATE_ANALYZE_CACHE_MAX_ENTRIES")
+    monkeypatch.delenv("CRATE_ANALYZE_CACHE_MAX_BYTES")
+    assert pipeline().disk_cache_max_entries == 500 and pipeline().disk_cache_max_bytes == 2_000_000_000
+
+
+def test_s2_cache_key_covers_threshold_content_and_estimators_code(env, monkeypatch):
+    """Review S2: a threshold edit without a version bump, or an estimator code change, is a cache miss."""
+    y, _ = clicks(30)
+    f = write(env.files / "s2.wav", y)
+    env.post("/v1/analyze", json=req(f))
+    n = len(calls(env.count))
+    ctx = env.app.state.ctx
+    ctx.thresholds = dataclasses.replace(  # same version string, different content
+        ctx.thresholds,
+        audit=dataclasses.replace(ctx.thresholds.audit, modulus=ctx.thresholds.audit.modulus + 1),
+    )
+    env.post("/v1/analyze", json=req(f))
+    assert len(calls(env.count)) > n
+    n = len(calls(env.count))
+    pinned = dict(env.pipe._pinned()) | {"estimators_code": "changed"}
+    monkeypatch.setattr(env.pipe, "_pinned_cache", pinned)
+    env.pipe._analyzer_id = None
+    env.pipe._cache.clear()
+    env.post("/v1/analyze", json=req(f))
+    assert len(calls(env.count)) > n
+
+
+def test_s5_long_file_decodes_only_the_segment(tmp_path, monkeypatch):
+    """Review S5: a long Live recording is not decoded whole; the child reads the <= 120 s segment only."""
+    from crate_capture.worker import child as wchild
+    from crate_capture.worker import fakes
+
+    sr = 8000
+    y, _ = clicks(400, sr=sr)  # 400 s
+    f = write(tmp_path / "long.wav", y, sr=sr, subtype="PCM_16")
+    reads: list[tuple] = []
+    real_read = sf.read
+
+    def spy(path, *a, **kw):
+        reads.append((kw.get("start"), kw.get("stop"), kw.get("frames")))
+        return real_read(path, *a, **kw)
+
+    monkeypatch.setattr(sf, "read", spy)
+    out = wchild.run_analyze({"path": str(f), "region": None}, fakes.clicks())
+    assert out["ok"], out
+    assert reads == [(140 * sr, 260 * sr, None)]  # the 120 s around the centre of 400 s
+    assert out["clip_len_s"] == 400.0
+    seg = out["plan"]["segment"]
+    assert (seg["start_s"], seg["end_s"]) == (140.0, 260.0)
+    assert out["plan"]["clip_offset_s"] == -140.0

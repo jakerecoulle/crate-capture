@@ -373,3 +373,38 @@ def test_t59_alert_failure_recorded_insert_delivered(home, monkeypatch):
         body = run_capture(c, meta, audio)
         assert body["state"] == "delivering" and len(events_for(c)) == 1
         assert _errors(c, "ALERT_FAILED")
+
+
+def test_s1_models_missing_every_capture_red_fast(home):
+    """Review S1: with the models gone, later captures do not each sit out a growing back-off. Four
+    captures queued together all end red (ANALYZER_UNAVAILABLE) within a short bound."""
+    pipe = pipeline(models_args={"boot_error": "gone"}, boot_backoff_s=(0.5, 30.0), eager_boot=False)
+    with app_client(home, pipe) as c:
+        metas = []
+        for i in range(4):
+            y, _ = clicks(25, first=0.05 * i)
+            meta, audio = capture(y, (2.0, 22.0), tracks=[(0.0, f"m{i}")])
+            assert post(c, meta, audio).status_code == 202
+            metas.append(meta)
+        t0 = time.monotonic()
+        bodies = [wait_final(c, m["capture_id"], timeout=60) for m in metas]
+        dt = time.monotonic() - t0
+    for b in bodies:
+        assert b["result"]["level"] == "red" and "ANALYZER_UNAVAILABLE" in b["result"]["system"]["reasons"]
+    assert dt < 20, dt  # before the fix: 0.5+1+2+4+8+16+30+30... s of back-off, over a minute
+    assert pipe.stats["boots"] < 8  # boots are still rate-limited by the back-off
+
+
+def test_s3_recycle_on_rss_cap_is_not_an_attempt(home):
+    """Review S3 / A14: a child whose peak RSS passes the cap is recycled after its job; the job counts."""
+    pipe = pipeline(max_rss_bytes=1)
+    with app_client(home, pipe) as c:
+        first = None
+        for i in range(2):
+            y, _ = clicks(25, first=0.05 * i)
+            meta, audio = capture(y, (2.0, 22.0), tracks=[(0.0, f"r{i}")])
+            body = run_capture(c, meta, audio)
+            assert body["state"] == "delivering" and body["attempts"] == 1
+            if i == 0:
+                first = pipe.stats["boots"]
+        assert pipe.stats["recycles"] == 2 and pipe.stats["boots"] == first + 1

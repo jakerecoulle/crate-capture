@@ -162,7 +162,8 @@ REASONS: dict[str, Reason] = dict(
             "system",
             "yellow",
             "Capture metadata incomplete: no buffer_start_frame (0 assumed), "
-            "or a Samplette title that no timeline entry confirms (not used)",
+            "a Samplette title that no timeline entry confirms (not used), "
+            "or no reliable track name at all (A15)",
         ),
         _r("TRACK_BOUNDARY_NEAR", "system", "yellow", "The region is within 250 ms of a track change"),
         _r(

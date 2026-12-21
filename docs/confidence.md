@@ -185,7 +185,7 @@ then it is re-tuned on gold labels. Rule semantics are unchanged: green still ne
 | `CAPTURE_DROPOUTS` | system | yellow | The capture dropped audio quanta |
 | `TIMELINE_MISSING` | system | yellow | No track timeline: segmentation used silence only |
 | `WARP_FALLBACK` | system | yellow | Clip was trimmed to the anchor (clip_mode=aligned) |
-| `META_INCOMPLETE` | system | yellow | Capture metadata incomplete: no buffer_start_frame (0 assumed), or a Samplette title that no timeline entry confirms (not used) |
+| `META_INCOMPLETE` | system | yellow | Capture metadata incomplete: no buffer_start_frame (0 assumed), a Samplette title that no timeline entry confirms (not used), or no reliable track name at all (A15) |
 | `TRACK_BOUNDARY_NEAR` | system | yellow | The region is within 250 ms of a track change |
 | `REGION_HAS_GAP` | system | yellow | Silence gap inside the region, silence over 1.0 s at a region edge, or under 50% of the region active |
 | `REGION_CLAMPED` | system | yellow | The region start was clamped to the oldest buffered audio |

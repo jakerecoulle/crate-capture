@@ -76,7 +76,9 @@ class _AnalyzeJob:
 def track_for(meta: dict, run_track: dict | None) -> tuple[TrackInfo, list[str]]:
     """Track naming (A15). The timeline entry under the analysed run wins when its youtube id differs from
     Samplette's; Samplette's artist/title are used only when the ids agree. A Samplette name that cannot be
-    confirmed is not used and adds yellow ``META_INCOMPLETE``. Naming only: never raises a level."""
+    confirmed is not used and adds yellow ``META_INCOMPLETE``; so does a result with no usable name at all
+    (neither a timeline entry nor confirmed Samplette fields give a title or artist: "neither reliable").
+    Never raises a level above yellow."""
     hhmm = None
     try:
         hhmm = (
@@ -88,21 +90,27 @@ def track_for(meta: dict, run_track: dict | None) -> tuple[TrackInfo, list[str]]
     t = run_track or {}
     sid, rid = s.get("youtube_id"), t.get("youtube_id")
     if sid and rid and sid == rid:
-        return TrackInfo(
+        info = TrackInfo(
             artist=s.get("artist") or t.get("artist"),
             title=s.get("title") or t.get("title"),
             youtube_id=rid,
             hhmm=hhmm,
-        ), []
-    reasons = ["META_INCOMPLETE"] if (s.get("artist") or s.get("title")) and not rid else []
-    return TrackInfo(artist=t.get("artist"), title=t.get("title"), youtube_id=rid, hhmm=hhmm), reasons
+        )
+        unconfirmed = False
+    else:
+        info = TrackInfo(artist=t.get("artist"), title=t.get("title"), youtube_id=rid, hhmm=hhmm)
+        unconfirmed = bool((s.get("artist") or s.get("title")) and not rid)
+    nameless = not (info.artist or info.title)
+    return info, (["META_INCOMPLETE"] if unconfirmed or nameless else [])
 
 
 def _run_track_from_meta(meta: dict) -> dict | None:
-    """Timeline entry under the region start (finalisation paths that have no segment plan)."""
+    """Timeline entry under the region midpoint (finalisation paths that have no segment plan). The
+    segmenter uses the midpoint of the region's run; without a plan the region's own midpoint is the
+    nearest stand-in, so a failed capture spanning a change is named like an analysed one (review N1)."""
     try:
         start = (meta.get("capture_health") or {}).get("buffer_start_frame") or 0
-        start += meta["region"]["in_frame"]
+        start += (meta["region"]["in_frame"] + meta["region"]["out_frame"]) // 2
     except (KeyError, TypeError):
         return None
     current = None
@@ -137,6 +145,8 @@ class AnalysisPipeline:
         eager_boot: bool = True,
         nice: int = 10,
         cache_size: int = 32,
+        disk_cache_max_entries: int | None = None,
+        disk_cache_max_bytes: int | None = None,
     ):
         env_args = os.environ.get(ARGS_ENV)
         self.models = models or os.environ.get(MODELS_ENV) or DEFAULT_MODELS
@@ -154,6 +164,14 @@ class AnalysisPipeline:
         self.eager_boot = eager_boot
         self.nice = nice
         self.cache_size = cache_size
+        # S4: the /analyze disk cache is an LRU (by mtime), capped at 500 entries or 2 GB, whichever first
+        self.disk_cache_max_entries = int(
+            disk_cache_max_entries or os.environ.get("CRATE_ANALYZE_CACHE_MAX_ENTRIES") or 500
+        )
+        self.disk_cache_max_bytes = int(
+            disk_cache_max_bytes or float(os.environ.get("CRATE_ANALYZE_CACHE_MAX_BYTES") or 2e9)
+        )
+        self._analyzer_id: tuple[object, str] | None = None
         self._pinned_cache: dict[str, str] | None = None
 
         self._ctx: AppContext | None = None
@@ -369,7 +387,10 @@ class AnalysisPipeline:
         fault("analyzing")
         row = dict(row) | {"attempts": row["attempts"] + 1}
         try:
-            child = self._ensure_child()
+            # Circuit open (>= MAX_ATTEMPTS boots failed in a row): inside the back-off window an attempt
+            # fails at once with the cached error instead of sleeping it out, so every later capture turns
+            # red in seconds, not minutes (review S1). A boot is tried again once the window has passed.
+            child = self._ensure_child(wait=self._boot_failures < MAX_ATTEMPTS)
         except ChildBootError as e:
             if self._stop.is_set():
                 return self._requeue(cid)
@@ -575,10 +596,24 @@ class AnalysisPipeline:
     # --- /analyze ---
 
     def analyzer_id(self) -> str:
-        """What changes an answer for the same audio (A8): service, thresholds, segmenter, models."""
+        """What changes an answer for the same audio (A8): service version, the thresholds' full content
+        (not only their version: content edits without a bump happen, review S2), segmenter, models and
+        their args, the model manifest and ``estimators_code`` (estimator source and knobs, as F17 stamps)."""
         assert self._ctx is not None
-        parts = [__version__, self._ctx.thresholds.version, str(SEGMENTER_VERSION), self.models]
-        parts.append(json.dumps(self.models_args, sort_keys=True))
+        th = self._ctx.thresholds
+        if self._analyzer_id is not None and self._analyzer_id[0] is th:
+            return self._analyzer_id[1]
+        parts = [
+            __version__,
+            th.version,
+            hashlib.sha256(repr(th).encode()).hexdigest(),
+            str(SEGMENTER_VERSION),
+        ]
+        parts += [
+            self.models,
+            json.dumps(self.models_args, sort_keys=True),
+            self._pinned()["estimators_code"],
+        ]
         if self.models == DEFAULT_MODELS:
             try:
                 from .estimators.fetch import manifest_path
@@ -586,7 +621,9 @@ class AnalysisPipeline:
                 parts.append(hashlib.sha256(manifest_path().read_bytes()).hexdigest())
             except Exception:
                 parts.append("no-manifest")
-        return hashlib.sha256("\x00".join(parts).encode()).hexdigest()[:16]
+        aid = hashlib.sha256("\x00".join(parts).encode()).hexdigest()[:16]
+        self._analyzer_id = (th, aid)  # memo per thresholds object (they are swapped, never mutated)
+        return aid
 
     def cache_key(self, real: str, st: os.stat_result, region: dict | None) -> str:
         reg = None if region is None else [float(region["start_s"]), float(region["end_s"])]
@@ -597,18 +634,26 @@ class AnalysisPipeline:
         assert self._ctx is not None
         return self._ctx.cfg.state_dir / "analyze-cache"
 
+    def _cache_file(self, key: str) -> Path:
+        # the analyzer id prefix lets a write drop every entry of an older analyzer (they can never hit)
+        return self._cache_dir() / f"{self.analyzer_id()}-{key}.json"
+
     def cache_get(self, key: str) -> dict | None:
         with self._cache_lock:
             if key in self._cache:
                 self._cache.move_to_end(key)
                 return json.loads(json.dumps(self._cache[key]))
-        p = self._cache_dir() / f"{key}.json"
+        p = self._cache_file(key)
         try:
             hit = json.loads(p.read_text())
         except (OSError, ValueError):
             return None
         if not isinstance(hit, dict) or hit.get("schema") != "result/1":
             return None
+        try:
+            os.utime(p)  # LRU: a disk hit is a use
+        except OSError:
+            pass
         self._cache_put(key, hit, disk=False)
         return hit
 
@@ -624,9 +669,38 @@ class AnalysisPipeline:
                 d.mkdir(parents=True, exist_ok=True)
                 tmp = d / f".{key}.{os.getpid()}.tmp"
                 tmp.write_text(json.dumps(result))
-                os.replace(tmp, d / f"{key}.json")
+                os.replace(tmp, self._cache_file(key))
             except OSError:
                 log.warning("analyze cache write failed", extra={"key": key})
+            self._cache_trim()
+
+    def _cache_trim(self) -> None:
+        """Drop other analyzers' entries, then the least recently used until both caps hold (S4)."""
+        prefix = self.analyzer_id() + "-"
+        files: list[tuple[float, int, Path]] = []
+        try:
+            for p in self._cache_dir().iterdir():
+                if not p.name.endswith(".json") or p.name.startswith("."):
+                    continue
+                try:
+                    if not p.name.startswith(prefix):
+                        p.unlink()
+                        continue
+                    stt = p.stat()
+                except OSError:
+                    continue
+                files.append((stt.st_mtime, stt.st_size, p))
+        except OSError:
+            return
+        files.sort(key=lambda f: f[0])  # oldest first
+        total = sum(f[1] for f in files)
+        while files and (len(files) > self.disk_cache_max_entries or total > self.disk_cache_max_bytes):
+            _, size, p = files.pop(0)
+            try:
+                p.unlink()
+            except OSError:
+                pass
+            total -= size
 
     def analyze(self, real: str, st: os.stat_result, region: dict | None) -> dict:
         """Synchronous analysis of a Live clip file (already validated by the API). Raises AnalyzeError."""

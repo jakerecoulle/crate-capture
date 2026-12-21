@@ -28,6 +28,7 @@ from hypothesis import strategies as st
 from crate_capture import contracts
 from crate_capture.audio.segment import SEGMENTER_VERSION
 from crate_capture.golden import snapshot
+from crate_capture.pipeline import track_for
 from crate_capture.scoring import COLORS, load_thresholds, score
 from crate_capture.scoring.rules import REASONS
 from crate_capture.worker import child as wchild
@@ -503,3 +504,68 @@ def test_f17_stamp_of_other_models_is_stale(client):
     assert set(st) == set(snapshot.STAMP_KEYS)
     assert st["estimators_code"] == snapshot.pinned_stamp()["estimators_code"]
     assert st != snapshot.pinned_stamp() and st["beat_this"] == "fake"
+
+
+# --- A15 "neither reliable" (review B2) ---------------------------------------------------------------------
+
+
+def test_a15_capture_started_mid_track_no_samplette_is_meta_incomplete(client):
+    """The first timeline entry starts after the region's run (capture began mid-track) and there is no
+    Samplette metadata: no name is reliable, so the clip is never green and carries META_INCOMPLETE."""
+    y, _ = clicks(90)
+    meta, audio = capture(y, (10.0, 40.0), tracks=[(60.0, "LATE")])
+    r = run_capture(client, meta, audio)["result"]
+    assert "META_INCOMPLETE" in r["system"]["reasons"], r["system"]
+    assert r["level"] != "green"
+    assert r["display"]["track_name"].startswith("Capture")  # no name: the capture time
+
+
+def test_a15_other_samplette_and_nameless_timeline_entry_is_meta_incomplete(client):
+    """Samplette describes another video and the timeline entry under the region has no title or artist:
+    Samplette's name is not used and nothing replaces it."""
+    y, _ = clicks(90)
+    meta, audio = capture(
+        y, (10.0, 60.0), tracks=[(0.0, "RUN")], samplette={"youtube_id": "OTHER", "title": "S", "artist": "A"}
+    )
+    for e in meta["timeline"]:
+        e["title"] = e["artist"] = None
+    r = run_capture(client, meta, audio)["result"]
+    assert "META_INCOMPLETE" in r["system"]["reasons"], r["system"]
+    assert r["level"] != "green"
+    assert r["display"]["track_name"] == "YouTube RUN"  # not Samplette's "A - S"
+
+
+@pytest.mark.parametrize(
+    ("samplette", "run", "flag"),
+    [
+        ({}, None, True),  # nothing at all
+        ({"youtube_id": "x", "title": "S"}, None, True),  # unconfirmed Samplette name
+        ({"youtube_id": "x", "title": "S"}, {"youtube_id": "y"}, True),  # other video, nameless entry
+        ({"youtube_id": "y"}, {"youtube_id": "y"}, True),  # ids agree, neither has a name
+        ({}, {"youtube_id": "y", "title": "T"}, False),  # timeline name
+        ({"youtube_id": "y", "artist": "A"}, {"youtube_id": "y"}, False),  # confirmed Samplette name
+        ({"youtube_id": "x", "title": "S"}, {"youtube_id": "y", "artist": "B"}, False),  # timeline wins
+    ],
+)
+def test_a15_track_for_table(samplette, run, flag):
+    meta = {"captured_at": "2026-12-21T10:00:00Z", "samplette": samplette}
+    info, reasons = track_for(meta, run)
+    assert (reasons == ["META_INCOMPLETE"]) is flag
+    if not flag:
+        assert info.title or info.artist
+
+
+def test_n1_failed_capture_named_after_track_under_region_midpoint():
+    from crate_capture.pipeline import _run_track_from_meta
+
+    meta = {
+        "capture_health": {"buffer_start_frame": 0},
+        "region": {"in_frame": 100, "out_frame": 1000},  # midpoint 550
+        "timeline": [
+            {"frame": 0, "kind": "track", "youtube_id": "A", "title": "a", "artist": "x"},
+            {"frame": 400, "kind": "track", "youtube_id": "B", "title": "b", "artist": "y"},
+        ],
+    }
+    assert _run_track_from_meta(meta)["youtube_id"] == "B"
+    meta["region"]["out_frame"] = 500  # midpoint 300: still the first track
+    assert _run_track_from_meta(meta)["youtube_id"] == "A"

@@ -164,19 +164,53 @@ def analyze_segment(n: int, sr: int, region: dict | None) -> tuple[int, int, int
     return a, b, s0, s0 + length
 
 
+def _open_lossless(path: str):  # noqa: ANN202
+    """(frames, rate, read(s0, s1) -> mono float32) for a WAV/AIFF/FLAC file, decoding nothing yet.
+    Same checks and errors as ``io.load_audio(path, io.LOSSLESS)``."""
+    import soundfile as sf
+
+    from crate_capture.audio import io
+
+    try:
+        info = sf.info(path)
+    except Exception as e:  # FileNotFoundError, LibsndfileError, RuntimeError, OSError
+        raise io.UnsupportedAudio(f"unreadable audio: {e}") from e
+    if info.format not in io.LOSSLESS:
+        raise io.UnsupportedAudio(f"format {info.format} not accepted")
+    if info.frames <= 0 or info.samplerate <= 0:
+        raise io.UnsupportedAudio("empty audio")
+
+    def read(s0: int, s1: int):  # noqa: ANN202
+        try:
+            y, _ = sf.read(path, start=s0, stop=s1, dtype="float32", always_2d=True)
+        except Exception as e:
+            raise io.UnsupportedAudio(f"corrupt audio: {e}") from e
+        if y.shape[0] == 0:
+            raise io.UnsupportedAudio("empty audio")
+        mono, bad = io.sanitize(io.to_mono(y))
+        if bad:  # the child has no log handler: stderr (the service log captures it)
+            print(f"analyze: {bad} non-finite samples replaced by 0", file=sys.stderr)
+        return mono
+
+    return int(info.frames), int(info.samplerate), read
+
+
 def run_analyze(job: dict, models: Any) -> dict:
     from crate_capture.audio import io
     from crate_capture.estimators.signals import extract_signals
 
     try:
-        au = io.load_audio(job["path"], io.LOSSLESS)
+        n, sr, read = _open_lossless(job["path"])
     except io.UnsupportedAudio as e:
         return {"ok": False, "error_kind": "unsupported_audio", "error": type(e).__name__}
-    n, sr = len(au.samples), au.sr
     a, b, s0, s1 = analyze_segment(n, sr, job.get("region"))
     if b <= a:
         return {"ok": False, "error_kind": "bad_region", "error": "region outside the file"}
-    seg = au.samples[s0:s1]
+    try:
+        seg = read(s0, s1)  # S5: decode only the (<= 120 s) segment, never a whole long recording
+    except io.UnsupportedAudio as e:
+        return {"ok": False, "error_kind": "unsupported_audio", "error": type(e).__name__}
+    s1 = s0 + len(seg)
     health = {  # m4: the Live clip is its own timeline (one track, no change)
         "dropped_quanta": 0,
         "playback_rate": None,
