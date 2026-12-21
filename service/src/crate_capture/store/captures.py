@@ -112,7 +112,8 @@ def ingest_reasons(meta: dict) -> list[str]:
     if health.get("peak") == 0:
         out.append("SILENT_CAPTURE")
     inp = health.get("input") or {}
-    if inp.get("reason") == "EMPTY_INPUT" or (health.get("peak") == 0 and inp.get("no_input") and inp.get("sound_s") == 0):
+    never_heard = health.get("peak") == 0 and inp.get("no_input") and inp.get("sound_s") == 0
+    if inp.get("reason") == "EMPTY_INPUT" or never_heard:
         out.append("CAPTURE_NO_INPUT")
     return out
 

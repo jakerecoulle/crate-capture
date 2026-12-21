@@ -102,8 +102,10 @@ def test_s1_ingest_reasons_are_set_at_ingest(home):
     assert cap.ingest_reasons({"capture_health": {"peak": None}}) == []
     # F3b: no sound since arming → CAPTURE_NO_INPUT as well; quiet music that played before is not
     dead = {"no_input": True, "reason": "SILENT", "silent_s": 114.0, "sound_s": 0, "empty_quanta": 0}
-    assert cap.ingest_reasons({"capture_health": {"peak": 0, "input": dead}}) == ["SILENT_CAPTURE", "CAPTURE_NO_INPUT"]
-    assert cap.ingest_reasons({"capture_health": {"peak": 0, "input": {**dead, "sound_s": 12.5}}}) == ["SILENT_CAPTURE"]
+    both = ["SILENT_CAPTURE", "CAPTURE_NO_INPUT"]
+    assert cap.ingest_reasons({"capture_health": {"peak": 0, "input": dead}}) == both
+    heard = {**dead, "sound_s": 12.5}
+    assert cap.ingest_reasons({"capture_health": {"peak": 0, "input": heard}}) == ["SILENT_CAPTURE"]
     empty = {"no_input": True, "reason": "EMPTY_INPUT", "silent_s": 0, "sound_s": 3, "empty_quanta": 40}
     assert cap.ingest_reasons({"capture_health": {"peak": 0.4, "input": empty}}) == ["CAPTURE_NO_INPUT"]
 
