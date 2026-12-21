@@ -10,6 +10,7 @@ import { classifyResponse, claimNext, getAudio, listRecords, sweep, transition, 
 import { isTimelineMessage, type TimelineMessage } from '../lib/meta';
 import type { MarkedWith } from '../lib/mark';
 import { log } from '../lib/log';
+import { HEALTHY, nextUploadHealth, SERVICE_UNREACHABLE, UNREACHABLE_AFTER, type UploadHealth } from '../lib/upload-health';
 
 const DEFAULT_SERVICE = 'http://127.0.0.1:47823';
 const ALARM = 'outbox';
@@ -151,6 +152,24 @@ export default defineBackground(() => {
     await log('error', code, { message });
   }
 
+  /** SERVICE_UNREACHABLE after UNREACHABLE_AFTER consecutive retryable failures; cleared on the next answer. */
+  async function trackServiceHealth(outcome: 'done' | 'pending' | 'dead') {
+    const cur = ((await chrome.storage.local.get('uploadHealth')).uploadHealth as UploadHealth | undefined) ?? HEALTHY;
+    const { health, action } = nextUploadHealth(cur, outcome);
+    await chrome.storage.local.set({ uploadHealth: health });
+    if (action === 'alert') {
+      await raiseAlert(
+        SERVICE_UNREACHABLE,
+        `The crate-capture service did not accept uploads ${UNREACHABLE_AFTER} times in a row. Captures are kept and retried every minute. Is the service running?`,
+      );
+    } else if (action === 'clear') {
+      const la = (await chrome.storage.local.get('lastAlert')).lastAlert as LastAlert | undefined;
+      if (la?.code === SERVICE_UNREACHABLE) await chrome.storage.local.remove('lastAlert');
+      if (outcome === 'done') await setBadge('ON', '#555555');
+      await log('info', 'service reachable again', {});
+    }
+  }
+
   async function markOffsetMs(): Promise<number> {
     const v = Number((await chrome.storage.local.get('mark_offset_ms')).mark_offset_ms ?? 0);
     return Number.isFinite(v) ? v : 0;
@@ -255,9 +274,10 @@ export default defineBackground(() => {
       await chrome.storage.local.set({ lastCapture: { ...last, state: next.state, error: next.last_error } });
     }
     if (outcome.state === 'dead') {
-      await setBadge('ERR', RED);
-      await notify(`dead-${rec.capture_id}`, 'crate-capture: capture rejected', `${outcome.error?.code}: ${outcome.error?.message}`);
+      // Final (incl. 422): red badge, notification AND lastAlert, so the popup shows it.
+      await raiseAlert(outcome.error?.code ?? 'UPLOAD_REJECTED', `Capture rejected by the service: ${outcome.error?.message}. The WAV stays available (Download WAV).`);
     }
+    await trackServiceHealth(outcome.state);
     return outcome.state;
   }
 

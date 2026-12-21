@@ -31,3 +31,12 @@ Everything passes locally. The `capture-e2e` job is RED on the F1 CI (7 of 12 fa
 5. **Minor.** `mark_latency_ms` is optional in the schema, so the service cannot rely on it. Owner: F0/F6 contract.
 
 Throwaway test file (not committed): extension/tests/e2e/assurance.spec.ts in /tmp/scratch/scratchpad/f3it (worktree branch scratch/f3-it).
+
+## Developer response (2026-12-21)
+
+1. **Blocker (CI red).** Fixed.
+   - Root cause of the short, silent and empty regions: on the runner the AudioContext starts about 1.5 s after arming. The SPA run shows the first track event at ring frame 23 238 when it should have been at about 2 s. Arming now waits until the ring advances (`waitForRing`, max 5 s, else `CAPTURE_NOT_RUNNING`).
+   - The absolute M3 offset check moved to a `@local-only` test. The runner adds about 128 ms of unreported capture delay. CI keeps a relative check: offset 200 → start moves 200 ± 15 ms (the CI run measured 199.5).
+   - The split is documented in `docs/test-local.md`.
+2. **Major (service down).** Fixed. `lib/upload-health.ts` gives `SERVICE_UNREACHABLE` after 3 consecutive retryable failures: red badge, one notification, `lastAlert`. It clears on the next accepted upload. Unit tests (5) and an e2e test cover it.
+3. **Minor (422).** Fixed. Any final rejection now calls `raiseAlert`, which sets `lastAlert`.

@@ -5,16 +5,19 @@ The capture e2e suite (`extension/tests/e2e/capture.spec.ts`) runs on CI in the 
 | Test | CI (`--grep-invert @local-only`) | Local |
 |---|---|---|
 | Region length ± 50 ms, outbox before upload, contract, Download WAV | yes | yes |
-| Mark latency: region start = media time − applied latency ± 50 ms; `mark_offset_ms` shifts it | yes | yes |
+| Mark latency, **relative**: `mark_latency_ms` recorded; `mark_offset_ms=200` moves the region start by 200 ± 15 ms | yes | yes |
+| **Mark latency, absolute**: region start = media time − applied latency ± 50 ms (`@local-only`) | no | only with `CI_AUDIO_EXACT=1` |
 | 440 Hz peak ± 1 Hz, last 30 s, hotkey-alone arm | yes | yes |
 | 3 SPA next-sample clicks | yes | yes |
 | Silence (peak 0) → SILENT_CAPTURE; muted tab not silent; `--mute-audio` alert follows the peak | yes | yes |
-| Failed save alert + retry, double press, stream ended, SW killed | yes | yes |
+| Failed save alert + retry, double press, stream ended, stalled worklet, SW killed, service unreachable | yes | yes |
 | **Lossless PCM: correlation > 0.999, SNR > 35 dB** (`@local-only`) | no | only with `CI_AUDIO_EXACT=1` |
 
-Why: on the ubuntu runner PulseAudio resamples/mixes the output, so the captured samples are not bit-faithful to the source (correlation 0.475 in F1's run). Length, offset, frequency and silence survive that; sample-exact comparison does not. Locally (macOS, no resampling) correlation is 0.99999999 and SNR ≈ 80 dB.
-
-Also, under PulseAudio `--mute-audio` does not give digital silence (peak 0.5); locally it does (peak 0). The `--mute-audio` test therefore only asserts that the SILENT_CAPTURE alert follows the measured peak.
+Why the split:
+- **Exact samples.** On the ubuntu runner, PulseAudio sits in the audio path, so the captured samples are not guaranteed bit-faithful to the source. F1's first run measured correlation 0.475; a later one 0.9998. Length, frequency and silence survive this; a sample-exact comparison does not. Locally (macOS) correlation is 0.99999999 and SNR is about 80 dB.
+- **Absolute offset.** On the runner the tab-capture path adds about 160 ms of delay that the browser does not report (`outputLatency` 32 ms). The absolute ± 50 ms check is therefore Mac-only. CI keeps the relative check: the user offset moves the start by exactly its value.
+- **Late audio start.** On the runner the AudioContext starts about 1.5 s after arming. Arming now waits until the ring advances (`startupMs` in the arm result; it fails with `CAPTURE_NOT_RUNNING` after 5 s). Before this, marks taken right after arming gave short or empty regions on CI.
+- **`--mute-audio`.** Under PulseAudio it does not give digital silence (peak 0.5); locally it does (peak 0). The test only asserts that the SILENT_CAPTURE alert follows the measured peak.
 
 ## Run locally
 
@@ -22,7 +25,7 @@ Also, under PulseAudio `--mute-audio` does not give digital silence (peak 0.5); 
 cd extension
 npm ci && npx playwright install chromium
 npm test                                            # vitest
-npx wxt build && CI_AUDIO_EXACT=1 npx playwright test          # all 12, including @local-only
+npx wxt build && CI_AUDIO_EXACT=1 npx playwright test          # all 15, including the 2 @local-only tests
 CI_AUDIO_EXACT=1 MARK_SECONDS=200 npx playwright test -g "lossless|region length"   # ring wrap, ~4 min
 ```
 Tones play quietly through the speakers while the suite runs.

@@ -98,6 +98,9 @@ async function start(m: { streamId: string; tabId: number; muted?: boolean; last
   }
   const track = stream.getAudioTracks()[0];
   track.addEventListener('ended', () => streamEnded('track ended'));
+  // Arm only once the ring is actually advancing (on CI's PulseAudio the context starts ~1.5 s late;
+  // marking before that gives short or empty regions).
+  const startupMs = await waitForRing(5000);
   stopWatchdog = startWatchdog({
     readFrame: () => ask<RingState>({ type: 'mark' }).then((r) => r.frame),
     trackEnded: () => track.readyState === 'ended',
@@ -114,8 +117,26 @@ async function start(m: { streamId: string; tabId: number; muted?: boolean; last
     outputLatency: (ctx as AudioContext & { outputLatency?: number }).outputLatency,
     trackSettings: track.getSettings(),
     ringSeconds: RING_SECONDS,
+    startupMs,
     durability,
   };
+}
+
+/** Resolve with the ms it took for the ring frame to advance; throws CAPTURE_NOT_RUNNING after `maxMs`. */
+async function waitForRing(maxMs: number): Promise<number> {
+  const t0 = performance.now();
+  let first: number | undefined;
+  while (performance.now() - t0 < maxMs) {
+    const s = await ask<RingState>({ type: 'mark' }).catch(() => undefined);
+    if (s) {
+      if (first === undefined) first = s.frame;
+      else if (s.frame > first) return Math.round(performance.now() - t0);
+    }
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  const err = new Error(`CAPTURE_NOT_RUNNING: audio did not start within ${maxMs} ms (AudioContext ${ctx?.state})`);
+  stop();
+  throw err;
 }
 
 function stop() {

@@ -42,6 +42,9 @@ Measured (Chromium 161, built-in output): applied latency 32 ms; the region then
 | `STORAGE_QUOTA` / `CAPTURE_SAVE_FAILED` | the IndexedDB write fails at mark out | red `ERR` badge, notification, red popup line; the in mark is kept, so ⌥⇧S again retries while the audio is still in the ring |
 | `CAPTURE_STREAM_ENDED` | the capture track ends, or the ring frame stops advancing (or stops answering: each query times out after 1 s) for 3 s | red `ERR` badge, notification; the tab is disarmed |
 | `CAPTURE_STALLED` | a ring query (mark: 1 s, whole-ring read: 5 s) times out, or the capture is stopped while a mark is pending | red `ERR` badge, notification; the in mark is kept; later marks are never blocked, and re-arming restores marking |
+| `SERVICE_UNREACHABLE` | 3 consecutive retryable upload failures (about 3 min; the outbox keeps everything and keeps retrying) | red `ERR` badge, one notification; cleared on the next accepted upload |
+| any service error code on a final rejection (e.g. `AUDIO_MISMATCH` for a 422) | the service rejects the capture for good | red `ERR` badge, notification, red popup line; the WAV stays downloadable |
+| `CAPTURE_NOT_RUNNING` | arming: the audio did not start within 5 s | arming fails with that error |
 | `CAPTURE_FAILED` | any other error in a hotkey command | red `ERR` badge, notification |
 
 A second press less than 100 ms after the in mark is ignored (double press). Marks run strictly one at a time (`lib/mark-controller.ts`). Every ring query has a timeout, and disarming rejects all pending queries (`lib/ring-client.ts`). Re-arming a tab releases its current capture first.
