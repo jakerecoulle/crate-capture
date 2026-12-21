@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crate-capture.local/schemas/capture.v1.json",
+  "title": "capture/1: GET /v1/captures/{id}",
+  "type": "object",
+  "required": ["capture_id", "state", "level", "needs_review", "audit", "attempts", "created_at", "updated_at"],
+  "properties": {
+    "capture_id": {"$ref": "common.v1.json#/$defs/uuid"},
+    "state": {"enum": ["received", "analyzing", "analysis_failed", "delivering", "inserted", "inboxed",
+                       "dismissed", "insert_failed"]},
+    "level": {"oneOf": [{"$ref": "common.v1.json#/$defs/level"}, {"type": "null"}]},
+    "needs_review": {"type": "boolean"},
+    "audit": {"type": "boolean"},
+    "attempts": {"type": "integer", "minimum": 0, "maximum": 3},
+    "created_at": {"$ref": "common.v1.json#/$defs/datetime"},
+    "updated_at": {"$ref": "common.v1.json#/$defs/datetime"},
+    "result": {"$ref": "result.v1.json"},
+    "last_error": {"oneOf": [{"$ref": "common.v1.json#/$defs/error_body"}, {"type": "null"}]},
+    "synced_at": {"oneOf": [{"$ref": "common.v1.json#/$defs/datetime"}, {"type": "null"}]}
+  },
+  "if": {"properties": {"state": {"enum": ["received", "analyzing"]}}},
+  "then": {},
+  "else": {
+    "description": "From analysis_failed/delivering on, a level is mandatory (R1: no level-less outcome)",
+    "properties": {"level": {"$ref": "common.v1.json#/$defs/level"}}
+  }
+}

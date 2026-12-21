@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crate-capture.local/schemas/error.v1.json",
+  "title": "error/1: body of every non-2xx response",
+  "type": "object",
+  "required": ["error"],
+  "properties": {
+    "error": {
+      "allOf": [{"$ref": "common.v1.json#/$defs/error_body"}],
+      "required": ["retryable"],
+      "properties": {"retryable": {"type": "boolean"}}
+    }
+  }
+}
