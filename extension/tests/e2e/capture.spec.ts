@@ -169,6 +169,8 @@ test('captures a marked region as lossless PCM WAV', async () => {
       channels: {} as Record<string, unknown>,
     };
 
+    // Source time of the first captured frame (approx.): shifted when the ring clamped the start.
+    const hint = srcTimeAtIn + (out.clampedStart ? (out.swSpanMs - wavMs) / 1000 : 0);
     const files: Record<string, Buffer> = { posted24: posted!.body };
     for (const [bits, d] of Object.entries(dl)) if (d.state === 'complete') files[`download${bits}`] = readFileSync(d.filename);
     for (const [name, buf] of Object.entries(files)) {
@@ -178,8 +180,8 @@ test('captures a marked region as lossless PCM WAV', async () => {
         sampleRate: wav.sampleRate,
         bitDepth: wav.bitDepth,
         seconds: wav.channels[0].length / wav.sampleRate,
-        L: compare(wav.channels[0], wav.sampleRate, source[0], SRC_RATE, srcTimeAtIn),
-        R: compare(wav.channels[1], wav.sampleRate, source[1], SRC_RATE, srcTimeAtIn),
+        L: compare(wav.channels[0], wav.sampleRate, source[0], SRC_RATE, hint),
+        R: compare(wav.channels[1], wav.sampleRate, source[1], SRC_RATE, hint),
       };
     }
     writeFileSync(join(OUT, `capture-${SRC_RATE}.json`), JSON.stringify(results, null, 2));

@@ -1,4 +1,4 @@
 {
   "extends": "./.wxt/tsconfig.json",
-  "compilerOptions": { "types": ["chrome", "node"], "allowJs": true }
+  "compilerOptions": { "types": ["chrome", "node"], "allowJs": true, "noUncheckedIndexedAccess": false }
 }

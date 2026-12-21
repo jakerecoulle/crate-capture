@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-// @ts-expect-error plain JS worklet module
 import { Ring } from '../../public/ring-worklet.js';
 
 const block = (start: number, n: number, k = 1) => Float32Array.from({ length: n }, (_, i) => k * (start + i));
