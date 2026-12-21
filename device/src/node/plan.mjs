@@ -175,7 +175,7 @@ const PATH_OPS = { find_clip_by_path: 1, create_audio_clip: 3 };
 export function validateRequest(req) {
   if (!isObj(req)) return { code: "INVALID_REQUEST", message: "request is not an object" };
   if (typeof req.id !== "string" || req.id.length === 0) return { code: "INVALID_REQUEST", message: "request id missing" };
-  if (req.mode !== "insert" && req.mode !== "apply") return { code: "INVALID_REQUEST", message: `bad or missing mode ${JSON.stringify(req.mode)}` };
+  if (req.mode !== "insert" && req.mode !== "apply" && req.mode !== "cleanup") return { code: "INVALID_REQUEST", message: `bad or missing mode ${JSON.stringify(req.mode)}` };
   if (!Array.isArray(req.ops) || req.ops.length === 0) return { code: "INVALID_REQUEST", message: "ops must be a non-empty array" };
   for (let i = 0; i < req.ops.length; i++) {
     const op = req.ops[i];

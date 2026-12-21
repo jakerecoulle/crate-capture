@@ -597,6 +597,7 @@ async function startInMax() {
   const brain = createBrain({ client: createClient({ baseUrl: process.env.CRATE_CAPTURE_URL || DEFAULT_BASE }), lom, instance, label, log: post, sink });
   // F14 (ui.mjs, same Node process) reads the brain from this global and calls registerUi().
   globalThis.crateCaptureBrain = brain;
+  try { (await import("./ui.mjs")).attachToMax({ Max, brain, post }); } catch (e) { post("ERROR", `panel (F14) not loaded: ${e?.stack ?? e}`); }
   Max.addHandler("/lom/result", (...a) => lom.onResult(a.join(" ")));
   Max.addHandler("/lom/log", (...a) => lom.onLog(a.join(" ")));
   Max.addHandler("retry", (id) => brain.retry(String(id)).catch((e) => post("ERROR", `retry ${id}: ${e.message}`)));

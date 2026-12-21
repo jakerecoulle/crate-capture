@@ -39,7 +39,7 @@ function putDone(fake, t, s, p) {
 test("U01 every whitelisted op is accepted by validate", () => {
   const lom = loadLom(newFake());
   assert.deepEqual(Object.keys(lom.ctx.OPS).sort(), ["add_warp_marker", "create_audio_clip", "create_audio_track",
-    "find_clip_by_path", "readback", "remove_existing_warp_markers", "set_clip_color", "set_clip_name",
+    "find_clip_by_path", "flag_orphan_track", "readback", "remove_existing_warp_markers", "set_clip_color", "set_clip_name",
     "set_track_name", "set_warping"]);
   assert.equal(lom.ctx.validate({ ops: insertOps(P120) }), null);
 });
@@ -364,7 +364,7 @@ test("M4: marker equality is checked whenever markers are planned (apply mode to
   const c = fake.putClip(fake.tracks[0], 0, P120);
   fake.selected = c;
   const lom = loadLom(fake);
-  lom.send("exec", JSON.stringify({ id: "a", mode: "apply", confirm_replace: true, ops: [
+  lom.send("exec", JSON.stringify({ id: "a", mode: "apply", confirm_replace: true, expect: { clip_id: c.id, file_path: P120 }, ops: [
     ["set_warping", "$selected_clip", 1], ["remove_existing_warp_markers", "$selected_clip"],
     ["add_warp_marker", "$selected_clip", 0, 0.25], ["add_warp_marker", "$selected_clip", 30, 15.25],
     ["readback", { level: "green" }]] }));
@@ -572,10 +572,10 @@ test("apply mode edits only the selected clip; >2 markers needs confirm_replace"
     ["add_warp_marker", "$selected_clip", 0, 0.25], ["add_warp_marker", "$selected_clip", 32, 16.25],
     ["set_clip_name", "$selected_clip", "120 BPM · C maj"], ["readback", { level: "green" }]];
   let lom = loadLom(fake);
-  lom.send("exec", JSON.stringify({ id: "a1", mode: "apply", ops }));
+  lom.send("exec", JSON.stringify({ id: "a1", mode: "apply", expect: { clip_id: c.id, file_path: P120 }, ops }));
   assert.equal(lom.results[0].error.code, "NEEDS_CONFIRM");
   assert.equal(fake.calls.length, 0);
-  lom.send("exec", JSON.stringify({ id: "a2", mode: "apply", confirm_replace: true, ops }));
+  lom.send("exec", JSON.stringify({ id: "a2", mode: "apply", expect: { clip_id: c.id, file_path: P120 }, confirm_replace: true, ops }));
   assert.equal(lom.results[1].status, "applied", JSON.stringify(lom.results[1]));
   assert.ok(fake.calls.every((x) => x.id === c.id));
   assert.equal(fake.tracks.length, 2);
