@@ -120,3 +120,28 @@ def test_w17_json_round_trip():
     m = grid_markers(a=93.0, m=1.0, anchor_s=0.5, clip_len_s=21.645)
     assert json.loads(json.dumps(m)) == m
     assert all(round(x["sample_time"], 6) == x["sample_time"] for x in m)
+
+
+# ---------------- B1: no warp is never green (leader ruling) ----------------
+@pytest.mark.parametrize(
+    "changes,clip_len",
+    [
+        ({}, 0.3),  # one-shot shorter than the first downbeat (0.412 s)
+        ({"downbeat__anchor_s": 4.0}, 4.0),  # anchor exactly at the clip end
+        ({}, 0.0),  # zero length
+        ({}, -1.0),  # nonsense length
+        ({}, float("nan")),
+    ],
+    ids=["one-shot", "anchor-at-end", "length-0", "negative", "nan-length"],
+)
+def test_b1_no_warp_is_red_and_flagged(changes, clip_len):
+    r = run(sig(**changes), clip_len_s=clip_len)
+    assert r["warp"] == {"mode": "none"}
+    assert r["level"] == "red" and "WARP_UNAVAILABLE" in r["bpm"]["reasons"]
+    assert r["display"]["clip_name"].startswith("120 BPM?")
+
+
+def test_b1_short_one_shot_with_a_beat_inside_still_warps():
+    """A 1.5 s one-shot whose downbeat is inside the clip keeps markers (and the tail rule)."""
+    r = run(sig(), clip_len_s=1.5)
+    assert r["warp"]["mode"] == "markers" and r["warp"]["markers"][-1]["sample_time"] == 1.5

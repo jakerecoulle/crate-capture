@@ -82,3 +82,15 @@ it, but the leader should rule on the literal charter text; then add a table row
 - `calibrating = not calibrated`, and `calibrated = false` in `thresholds.toml`; strict loader rejects missing keys.
 - Last warp marker at `clip_len_s` in grid and DRIFT_SEVERE modes; marker tempo equals `warp_bpm` (1e-3).
 - Registry in `docs/confidence.md` matches `REASONS`; the purity AST scan is a good guard.
+
+## Author response (2026-12-21)
+
+| Item | Status |
+|---|---|
+| B1 green with no warp | **Fixed** per leader ruling: red `WARP_UNAVAILABLE` on the BPM dimension; name BPM part gets `?`. Tests: one-shot 0.3 s, anchor at the end, length 0, negative and NaN length (`test_warp.py::test_b1_*`, table rows). Property v12 now asserts `mode none ⇒ red + WARP_UNAVAILABLE` with clip lengths down to 0, and the v24 oracle includes the warp condition |
+| M1 NaN with `validate=False` | **Fixed** per ruling: non-finite anywhere ⇒ red `INVALID_SIGNALS` result, whatever `validate` says. Hypothesis property injects NaN/±inf into a random numeric leaf; an exhaustive test covers every leaf of the baseline × 3 values × validate on/off |
+| M2 120/80/120 | **Fixed** per ruling: yellow `EST_DISAGREE`, value = A; any other non-octave split is red `ESTIMATOR_CONFLICT` (T5 is now `ESTIMATOR_CONFLICT`). Rows pinned for 120/80/120, 120/80/80, 120/80/100, 120/80/none, 100/140/103 and the T5 variants |
+| m1 META_RESOLVED without meta setting the value | **Fixed**: `META_RESOLVED` only when M4 set the value (octave case); otherwise `META_DISAGREE` |
+| m2 consumers should show `warp_bpm` | **Fixed** (documented in `docs/confidence.md`) |
+| m3 no id ⇒ never audited | **Argued + documented**: audit samples captures only; `/analyze` results have no capture id. Covered by `test_a06` |
+| m4 green downbeat with null anchor | **Fixed**: falls back to the first beat ≥ 0 |

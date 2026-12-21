@@ -161,8 +161,6 @@ def test_t06_calibrated_flag_does_not_change_levels():
     [
         lambda s: s.pop("active_s"),
         lambda s: s.update(t_bt="85"),
-        lambda s: s.update(t_bt=float("nan")),
-        lambda s: s.update(c_es=float("inf")),
         lambda s: s.update(active_s=-1.0),
         lambda s: s.update(sk_margin=1.5),
         lambda s: s.update(t_meta=0),
@@ -174,8 +172,6 @@ def test_t06_calibrated_flag_does_not_change_levels():
     ids=[
         "x01-missing",
         "x02-string",
-        "x02-nan",
-        "x02-inf",
         "x03-negative",
         "x03-margin>1",
         "x05-meta-zero",

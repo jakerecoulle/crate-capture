@@ -17,8 +17,8 @@ from crate_capture.scoring.naming import fmt_bpm, track_name
 
 
 def test_n01_green():
-    r = run(sig(t_bt=85.0, t_es=85.0, beats_clip_s=[]))
-    assert r["display"]["clip_name"] == "85 BPM · D min"
+    r = run(sig(t_bt=120.0, t_es=120.0))
+    assert r["display"]["clip_name"] == "120 BPM · D min"
 
 
 def test_n02_n04_non_green_with_runner_ups():
@@ -27,13 +27,13 @@ def test_n02_n04_non_green_with_runner_ups():
 
 
 def test_n03_non_green_bpm_without_runner_up():
-    r = run(sig(t_bt=85.0, t_es=85.0, drift=0.03))
-    assert r["display"]["clip_name"] == "85 BPM? · D min"
+    r = run(sig(t_bt=120.0, t_es=120.0, drift=0.03))
+    assert r["display"]["clip_name"] == "120 BPM? · D min"
 
 
 def test_n05_downbeat_only():
-    r = run(sig(t_bt=85.0, t_es=85.0, downbeat__n=1))
-    assert r["display"]["clip_name"] == "85 BPM? · D min"
+    r = run(sig(t_bt=120.0, t_es=120.0, downbeat__n=1))
+    assert r["display"]["clip_name"] == "120 BPM? · D min"
 
 
 def test_n06_no_values():
@@ -42,14 +42,14 @@ def test_n06_no_values():
 
 
 def test_n07_system_red_bang():
-    r = run(sig(t_bt=85.0, t_es=85.0, health__region_spans_tracks=True))
-    assert r["display"]["clip_name"] == "85 BPM · D min ?" + " !"
+    r = run(sig(t_bt=120.0, t_es=120.0, health__region_spans_tracks=True))
+    assert r["display"]["clip_name"] == "120 BPM · D min ? !"
 
 
 def test_n08_non_green_without_question_mark_gets_one():
-    r = run(sig(t_bt=85.0, t_es=85.0, health__dropped_quanta=3))
+    r = run(sig(t_bt=120.0, t_es=120.0, health__dropped_quanta=3))
     assert r["level"] == "yellow"
-    assert r["display"]["clip_name"] == "85 BPM · D min ?"
+    assert r["display"]["clip_name"] == "120 BPM · D min ?"
 
 
 @pytest.mark.parametrize(
@@ -60,9 +60,21 @@ def test_n09_rounding(x, s):
     assert fmt_bpm(x, TH.naming.round_tol) == s
 
 
+@pytest.mark.parametrize(
+    "bt,es,name",
+    [
+        (85.715, 85.7, "85.7 BPM? (171.4) · D min"),  # 171.43 D&B read as half time by both estimators
+        (85.0, 85.0, "85 BPM? (170) · D min"),
+        (95.0, 95.0, "95 BPM? (190) · D min"),
+    ],
+)
+def test_octave_ambiguous_name_shows_double(bt, es, name):
+    assert run(sig(t_bt=bt, t_es=es))["display"]["clip_name"] == name
+
+
 def test_n11_per_dimension():
-    r = run(sig(t_bt=85.0, t_es=85.0, es="F major"))
-    assert r["display"]["clip_name"] == "85 BPM · D min / F maj?"
+    r = run(sig(t_bt=120.0, t_es=120.0, es="F major"))
+    assert r["display"]["clip_name"] == "120 BPM · D min / F maj?"
 
 
 @pytest.mark.parametrize(

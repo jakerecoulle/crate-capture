@@ -6,8 +6,8 @@ Branch `team/f5-scoring`. Machine: the user's Mac (arm64), Python 3.12 via uv. 2
 
 ```bash
 cd service
-uv run --frozen pytest -q tests/unit/scoring            # 318 passed, ~10 s (hypothesis 400 examples x 8 properties)
-uv run --frozen pytest -q -m "not slow and not mac"     # 481 passed (whole service suite)
+uv run --frozen pytest -q tests/unit/scoring            # 340 passed, ~10 s (hypothesis 400 examples x 9 properties)
+uv run --frozen pytest -q -m "not slow and not mac"     # 503 passed (whole service suite, main merged)
 uv run --frozen ruff check . && uv run --frozen ruff format --check .   # clean
 uv run --frozen python ../.team/features/F5/bench_f5.py 10000 7          # uniform random signals
 uv run --frozen python ../.team/features/F5/bench_f5.py 10000 11 near    # near-green (realistic) signals
@@ -20,8 +20,8 @@ against `result.v1.json`, and compares "clip is green" with an independent oracl
 
 | Run | N | Schema-invalid results | Oracle mismatches | green / yellow / red | Median per call (with signals validation) | p99 | Without validation |
 |---|---|---|---|---|---|---|---|
-| uniform random | 10 002 | **0** | **0** | 1 / 2 696 / 7 305 | 0.62 ms | 0.98 ms | 0.059 ms |
-| near-green | 10 002 | **0** | **0** | 2 429 / 4 681 / 2 892 | 0.44 ms | 0.57 ms | 0.040 ms |
+| uniform random | 10 002 | **0** | **0** | 1 / 2 691 / 7 310 | 0.60 ms | 1.38 ms | 0.115 ms |
+| near-green | 10 002 | **0** | **0** | 1 939 / 5 171 / 2 892 | 0.43 ms | 0.99 ms | 0.057 ms |
 
 - Scoring is negligible next to analysis (warm extraction ≤ 10 s). jsonschema validation of the input is ~90 % of
   the cost; it stays on by default (bad signals raise `SignalsError`, never a silent default).
@@ -42,3 +42,9 @@ against `result.v1.json`, and compares "clip is green" with an independent oracl
 | Audit deterministic, 20 % ± 5 % over 1000 ids | `test_a04`, `test_a09` (ids in one millisecond) |
 | Every result valid against `result.v1.json` | every test result goes through `scoring_build.run`, which validates; bench: 0 invalid in 20 004 |
 | Reason registry in `docs/confidence.md` | `test_g03` (docs == code registry), `test_every_emitted_code_is_in_docs` (AST scan) |
+
+## Re-run after review fixes (B1, M1, M2) and OCTAVE_AMBIGUOUS (2026-12-21)
+
+The numbers above are from the re-run. The oracle now also requires a warp (anchor ≥ 1 ms before the clip end)
+and a fused tempo outside [70, 95]. The near-green green share fell from 24 % to 19 % because the 70–95 BPM
+band is now capped at yellow.

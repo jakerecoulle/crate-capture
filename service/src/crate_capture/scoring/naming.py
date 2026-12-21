@@ -32,6 +32,8 @@ def bpm_part(f: BpmFusion, *, bpm_green: bool, downbeat_green: bool, rel_tol: fl
         part += "?"
         # runner-up relative to what the name shows (= the spec's "not same as value" unless M4 conflicts)
         ru = first_not_same(f.candidates, f.warp_bpm, rel_tol)
+        if f.octave_ambiguous:
+            ru = 2 * f.warp_bpm  # OCTAVE_AMBIGUOUS: show the double, e.g. "85.7 BPM? (171.4)"
         if ru is not None and fmt_bpm(ru, round_tol) != shown:
             part += f" ({fmt_bpm(ru, round_tol)})"
     elif not downbeat_green:

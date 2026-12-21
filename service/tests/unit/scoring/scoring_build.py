@@ -19,8 +19,8 @@ def baseline() -> dict[str, Any]:
         "schema": "signals/1",
         "active_s": 79.0,
         "n_beats": 118,
-        "t_bt": 87.01,
-        "t_es": 86.9,
+        "t_bt": 120.01,
+        "t_es": 119.9,
         "c_es": 3.5,
         "drift": 0.006,
         "ibi_cv": 0.012,
@@ -44,8 +44,8 @@ def baseline() -> dict[str, Any]:
             "timeline_present": True,
             "region_spans_tracks": False,
         },
-        "beats_clip_s": [0.412 + i * 60 / 87.01 for i in range(118)],
-        "lsfit": {"period_s": 60 / 87.01, "intercept_s": 0.412},
+        "beats_clip_s": [0.412 + i * 60 / 120.01 for i in range(118)],
+        "lsfit": {"period_s": 60 / 120.01, "intercept_s": 0.412},
     }
 
 

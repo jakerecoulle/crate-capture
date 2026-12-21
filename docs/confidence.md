@@ -22,34 +22,45 @@ Fixed rules from the charter:
 - Metadata (Samplette) can lower a level but never makes anything green. When Samplette's tempo is an octave
   of the analysis, the Samplette value is used and the result is at most yellow.
 - Audio with under 30 s of activity is never green; under 10 s it is red.
+- A fused tempo of 70-95 BPM is never green (`OCTAVE_AMBIGUOUS`): its double, 140-190, is just as plausible
+  (user, 2026-12-21; both estimators read a 171.43 BPM D&B track as 85.7). The warp still follows the beats.
 - Downbeat doubt caps the clip at yellow and adds `?` to the BPM part of the name.
 - The name always shows the tempo the clip is warped to (`warp_bpm = m · A`), never a different number.
 
 ### BPM
 
 Relations use `bpm_rel` with 2 % tolerance: `same`, `octave` (x2 or /2), `third` (x1.5 or /1.5), `different`.
-"Metadata agrees with an estimator" (Amendment M4 and the `EST_DISAGREE` red rule) uses 4 % or ±0.5 BPM,
+"Metadata agrees with an estimator" (Amendment M4 and the non-octave split rule) uses 4 % or ±0.5 BPM,
 whichever is larger.
 
 Fusion: `A` = Beat This tempo (else Essentia, `MODEL_FALLBACK`).
-1. If Samplette's tempo is `same` or `octave` of `A`: value = Samplette.
-2. Else, if Beat This and Essentia are not `same` and Samplette agrees with Essentia (M4): value = Samplette,
-   `META_RESOLVED`; the warp rescales the measured beats by an octave factor only. If the value is not within
-   4 % of `A`, `2A` or `A/2`: red `ESTIMATOR_CONFLICT` (warp stays on the measured beats).
-3. Else value = `A`.
+1. If Beat This and Essentia disagree by a non-octave ratio (`third`/`different`) and Samplette agrees with Beat
+   This: value = `A` (yellow `EST_DISAGREE`). Leader ruling 2026-12-21.
+2. Else, if Samplette's tempo is `same` or `octave` of `A`: value = Samplette.
+3. Else, if Beat This and Essentia are not `same` and Samplette agrees with Essentia (M4): value = Samplette;
+   the warp rescales the measured beats by an octave factor only. Within 4 % of `2A`/`A/2`: yellow
+   `META_RESOLVED`; otherwise red `ESTIMATOR_CONFLICT` (warp stays on the measured beats).
+4. Else value = `A`.
+
+**Consumers show `warp_bpm` (or the clip name), not `bpm.value`.** Under M4 or rule 2 the stored value can be
+Samplette's (e.g. 207 when the clip is warped to 200); the panel may show it as "Samplette: 207".
 
 | Green iff all | Fails with |
 |---|---|
 | active ≥ 30 s | `AUDIO_SHORT` |
 | beats ≥ 16 | `FEW_BEATS` |
-| Beat This `same` as Essentia | `EST_OCTAVE`, `META_RESOLVED`, `MODEL_FALLBACK` |
+| Beat This `same` as Essentia | `EST_OCTAVE`, `EST_DISAGREE` (yellow), `MODEL_FALLBACK` |
 | Essentia confidence ≥ 1.5 | `LOW_BEAT_CONF` |
 | drift known and ≤ 2 % | `TEMPO_DRIFT` |
 | phase jumps ≤ 1 | `PHASE_JUMPS` |
+| fused BPM outside the octave-risk band [70, 95] (even if both estimators and Samplette agree) | `OCTAVE_AMBIGUOUS`; the name shows the double, e.g. `85.7 BPM? (171.4)` |
 | no Samplette tempo, or `same` as `A` | `META_OCTAVE`, `META_RESOLVED`, `META_DISAGREE` |
+| the clip gets warp markers | `WARP_UNAVAILABLE` (red) |
 
-Red: `TOO_SHORT`, `NO_BEATS`, `EST_DISAGREE` (estimators `third`/`different` and Samplette agrees with neither),
-`ESTIMATOR_CONFLICT`, `DRIFT_SEVERE` (> 5 %), `PLAYBACK_RATE`.
+Red: `TOO_SHORT`, `NO_BEATS`, `ESTIMATOR_CONFLICT` (non-octave estimator split and Samplette does not agree with
+Beat This, including no Samplette tempo), `DRIFT_SEVERE` (> 5 %), `PLAYBACK_RATE`, `WARP_UNAVAILABLE` (no
+tempo, an anchor at or past the clip end, or an empty clip: Live would play at its own guessed tempo, so the
+clip is never green; the BPM part of the name gets `?`).
 
 ### Key
 
@@ -74,7 +85,8 @@ yellow `DOWNBEAT_UNRELIABLE`: beat 0 is the first beat and the bar is 4 beats.
 
 ### System
 
-Red, yellow or informational codes from capture health and the pipeline; see the table.
+Red, yellow or informational codes from capture health and the pipeline; see the table. NaN or infinity anywhere
+in the signals gives a red `INVALID_SIGNALS` result (named like a failed analysis), even with validation off.
 
 ## Names
 
@@ -89,6 +101,8 @@ BPM in names: an integer if within 0.05 of one (inclusive), else one decimal.
 
 While `calibrated = false` in `thresholds.toml`, results show a **calibrating** badge, and a green clip is an
 **audit** clip when `int(capture_id[-4:], 16) % 5 == 0` (about 1 in 5). Audit never changes the level.
+A result without a hex capture id (e.g. `/analyze` of an existing Live clip) is never audited: audit samples
+captures only.
 
 Only `c_es_min`, `drift_max` and `margin_min` are tuned while there are fewer than 150 gold labels; every other
 constant is a fixed rule.
@@ -101,18 +115,20 @@ constant is a fixed rule.
 | `TOO_SHORT` | bpm, key | red | Active audio under 10 s |
 | `MODEL_FALLBACK` | bpm, key | yellow | Primary estimator (Beat This / S-KEY) gave nothing; the other one is used |
 | `META_DISAGREE` | bpm, key | yellow | Samplette metadata disagrees with the analysis |
-| `EST_DISAGREE` | bpm, key | red | The two estimators disagree and metadata matches neither |
+| `EST_DISAGREE` | bpm, key | bpm: yellow; key: red | BPM: estimators disagree (not an octave) and metadata agrees with Beat This: value = Beat This. Key: estimators unrelated and metadata matches neither |
 | `PLAYBACK_RATE` | bpm, key | red | The tab played at a rate other than 1.0 |
 | `FEW_BEATS` | bpm | yellow | Fewer than 16 beats |
 | `EST_OCTAVE` | bpm | yellow | Beat This and Essentia differ by x2 or /2 |
-| `META_RESOLVED` | bpm | yellow | Estimators disagree; metadata agrees with one of them and sets the value (M4) |
-| `ESTIMATOR_CONFLICT` | bpm | red | Metadata sides with Essentia, but that tempo is not an octave of the beat grid (M4) |
+| `META_RESOLVED` | bpm | yellow | Beat This and Essentia are an octave apart; metadata sides with Essentia, sets the value (M4) |
+| `ESTIMATOR_CONFLICT` | bpm | red | Beat This and Essentia disagree by a non-octave ratio and metadata does not side with Beat This |
 | `LOW_BEAT_CONF` | bpm | yellow | Essentia beat confidence under 1.5 (or unknown) |
 | `TEMPO_DRIFT` | bpm | yellow | Tempo drift over 2 % (or unknown) |
 | `DRIFT_SEVERE` | bpm | red | Tempo drift over 5 %: warp uses one marker per beat |
 | `PHASE_JUMPS` | bpm | yellow | More than one phase jump in the beat sequence |
 | `META_OCTAVE` | bpm | yellow | Samplette tempo is an octave of the analysis: Samplette value used |
 | `NO_BEATS` | bpm | red | No tempo from either estimator |
+| `OCTAVE_AMBIGUOUS` | bpm | yellow | Tempo in the octave-risk band 70-95 BPM: the double (140-190) is as plausible; name shows it |
+| `WARP_UNAVAILABLE` | bpm | red | No warp markers (no tempo, anchor at or past the clip end, or empty clip): Live would guess |
 | `EST_RELATIVE` | key | yellow | S-KEY and edma give relative keys (e.g. F major / D minor) |
 | `EST_PARALLEL` | key | yellow | S-KEY and edma give parallel keys (same tonic, other mode) |
 | `EST_FIFTH` | key | yellow | S-KEY and edma are a fifth apart |
@@ -135,7 +151,8 @@ constant is a fixed rule.
 | `CAPTURE_DROPOUTS` | system | yellow | The capture dropped audio quanta |
 | `TIMELINE_MISSING` | system | yellow | No track timeline: segmentation used silence only |
 | `WARP_FALLBACK` | system | yellow | Clip was trimmed to the anchor (clip_mode=aligned) |
+| `INVALID_SIGNALS` | system | red | The signals contained NaN or infinity: nothing was scored |
 | `ALERT_FAILED` | system | info | The macOS notification could not be shown (level unchanged) |
 
 §4.4 of the spec used `EST_DISAGREE_META_RESOLVED`; Amendment M4 renamed it (`META_RESOLVED` for BPM,
-`KEY_META_RESOLVED` for key). The old name is never emitted.
+`KEY_META_RESOLVED` for key). The old name is never emitted. `EST_DISAGREE` is yellow for BPM and red for key.

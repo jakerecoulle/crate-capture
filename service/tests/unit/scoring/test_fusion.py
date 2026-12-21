@@ -41,7 +41,7 @@ def tempo(markers):
         (100.0, 100.0, 100.5, 100.5, "samplette", 1.0, 100.0),  # F08 warp is m*A, never value
         (100.0, 203.0, 207.0, 207.0, "samplette", 2.0, 200.0),  # T18 M4 stacked tolerance
         (100.0, 140.0, 140.0, 140.0, "samplette", 1.0, 100.0),  # M4 conflict: warp stays on beats
-        (120.0, 80.0, 120.0, 120.0, "samplette", 1.0, 120.0),  # meta same as BT (rule 1)
+        (120.0, 80.0, 120.0, 120.0, "analysis", 1.0, 120.0),  # 3:2 split, meta sides with BT: value A
     ],
 )
 def test_bpm_fusion_branches(bt, es, meta, value, source, m, warp):
@@ -61,18 +61,21 @@ def test_f07_no_beats_name():
     r = run(sig(t_bt=None, t_es=None))
     assert r["bpm"]["value"] is None and r["bpm"]["source"] == "none"
     assert r["display"]["clip_name"].startswith("?? BPM")
-    assert r["warp"] == {"mode": "none"}
+    assert r["warp"] == {"mode": "none"} and "WARP_UNAVAILABLE" in r["bpm"]["reasons"]
 
 
 def test_f09_candidates_order_unique_and_octaves():
     assert fuse_bpm(85.0, 170.0, 85.0, B).candidates == (85.0, 170.0, 42.5)  # T1
-    assert fuse_bpm(85.0, 85.4, None, B).candidates == (85.0,)  # 0.5 % apart: unique at 1 %
-    assert fuse_bpm(85.0, 86.5, None, B).candidates == (85.0, 86.5)  # 1.8 % apart: both kept
+    assert fuse_bpm(120.0, 120.5, None, B).candidates == (120.0,)  # 0.4 % apart: unique at 1 %
+    assert fuse_bpm(120.0, 122.0, None, B).candidates == (120.0, 122.0)  # 1.7 % apart: both kept
+    # OCTAVE_AMBIGUOUS band adds the double and half even when the estimators agree
+    assert fuse_bpm(85.0, 85.0, None, B).candidates == (85.0, 170.0, 42.5)
 
 
 def test_f10_runner_up():
     assert fuse_bpm(85.0, 170.0, 85.0, B).runner_up == 170.0
-    assert fuse_bpm(85.0, 85.0, None, B).runner_up is None
+    assert fuse_bpm(120.0, 120.0, None, B).runner_up is None
+    assert fuse_bpm(85.0, 85.0, None, B).runner_up == 170.0  # octave-risk band
 
 
 def test_m4_flags():
@@ -165,7 +168,7 @@ def test_T3_contract_example_reproduced():
 
 def test_T5_nocturne_red():
     r = run(sig(t_bt=34.3, t_es=101.7, c_es=1.10))
-    assert r["bpm"]["level"] == "red" and "EST_DISAGREE" in r["bpm"]["reasons"]
+    assert r["bpm"]["level"] == "red" and "ESTIMATOR_CONFLICT" in r["bpm"]["reasons"]
 
 
 def test_T6_relative_margin_0_10():
@@ -180,7 +183,7 @@ def test_T7_static_harmony_downbeat_every_beat():
     first_beat = min(b for b in s["beats_clip_s"] if b >= 0)
     assert r["downbeat"]["anchor_s"] == pytest.approx(first_beat)
     assert r["warp"]["markers"][0]["sample_time"] == pytest.approx(first_beat)
-    assert re.match(r"^87 BPM\? · ", r["display"]["clip_name"])
+    assert re.match(r"^120 BPM\? · ", r["display"]["clip_name"])
 
 
 def test_T10_29_9_seconds_never_green():
@@ -243,3 +246,20 @@ def test_T19_key_meta_resolved():
 def test_T19_other_with_meta_equal_to_one_is_yellow_not_red():
     assert run(sig(sk1="C major", es="F# major", k_meta="F# major"))["key"]["level"] == "yellow"
     assert run(sig(sk1="C major", es="F# major", k_meta="E minor"))["key"]["level"] == "red"
+
+
+def test_octave_ambiguous_171_dnb_read_as_half_time():
+    """F4 bench: both estimators gave 85.7 on a 171.43 BPM D&B track: yellow, double shown, warp on beats."""
+    r = run(sig(t_bt=85.715, t_es=85.7))
+    assert r["bpm"]["level"] == "yellow" and r["bpm"]["reasons"] == ["OCTAVE_AMBIGUOUS"]
+    assert r["bpm"]["warp_bpm"] == 85.715 and 171.43 in r["bpm"]["candidates"]
+    assert r["display"]["clip_name"].startswith("85.7 BPM? (171.4)")
+
+
+def test_octave_ambiguous_metadata_does_not_lift_the_cap():
+    r = run(sig(t_bt=85.715, t_es=85.7, t_meta=85.7))
+    assert r["bpm"]["level"] == "yellow" and "OCTAVE_AMBIGUOUS" in r["bpm"]["reasons"]
+    # metadata at the double resolves the value to 171.4 (out of the band): META_OCTAVE, still yellow
+    r = run(sig(t_bt=85.715, t_es=85.7, t_meta=171.43))
+    assert r["bpm"]["value"] == 171.43 and r["bpm"]["level"] == "yellow"
+    assert "OCTAVE_AMBIGUOUS" not in r["bpm"]["reasons"] and "META_OCTAVE" in r["bpm"]["reasons"]

@@ -92,9 +92,10 @@ def _check_caller_reasons(codes: tuple[str, ...]) -> None:
 
 
 def _anchor(sig: dict, downbeat_green: bool) -> float | None:
-    """Downbeat green: the first downbeat (``signals.downbeat.anchor_s``). Else the first beat >= 0 (T7)."""
+    """Downbeat green: the first downbeat (``signals.downbeat.anchor_s``). Else (or if that is missing) the
+    first beat >= 0 (T7), else F4's anchor."""
     db_anchor = sig["downbeat"].get("anchor_s")
-    if downbeat_green:
+    if downbeat_green and db_anchor is not None:
         return db_anchor
     beats = [b for b in sig.get("beats_clip_s") or [] if b >= 0]
     if beats:
@@ -125,10 +126,20 @@ def _key_dict(f: KeyFusion, d: DimensionResult) -> dict:
 
 
 def score(signals: dict, ctx: ScoreContext, th: Thresholds, *, validate: bool = True) -> dict:
-    """Score one analysis. Raises :class:`SignalsError` on invalid signals (never a silent default)."""
+    """Score one analysis.
+
+    NaN or infinity anywhere in the signals gives a red ``INVALID_SIGNALS`` result, whatever ``validate`` says
+    (leader ruling). Other schema violations raise :class:`SignalsError` when ``validate`` is on.
+    """
+    if not isinstance(signals, dict):
+        raise SignalsError("signals: expected an object")
+    _check_caller_reasons(tuple(ctx.system_reasons))
+    try:
+        _check_finite(signals)
+    except SignalsError:
+        return failure_result("INVALID_SIGNALS", ctx, th)
     if validate:
         check_signals(signals)
-    _check_caller_reasons(tuple(ctx.system_reasons))
     sig = copy.deepcopy(signals)
     health = sig["health"]
     rate = health.get("playback_rate")
@@ -145,6 +156,24 @@ def score(signals: dict, ctx: ScoreContext, th: Thresholds, *, validate: bool = 
         parse_key(sig.get("k_meta")),
     )
 
+    db = sig["downbeat"]
+    db_d = downbeat_level(db["n"], db["spacing_mode"], db["spacing_share"], th)
+
+    # warp: built from the measured beat grid A, rescaled by the octave factor m only (C2, M4)
+    db_green = db_d.level == "green"
+    anchor = _anchor(sig, db_green)
+    if anchor is None and bf.a is not None:
+        anchor = 0.0
+    drift = sig["drift"]
+    warp = warp_for(
+        a=bf.a,
+        m=bf.m,
+        anchor_s=anchor,
+        clip_len_s=ctx.clip_len_s,
+        drift_severe=drift is not None and drift > th.bpm.drift_red,
+        beats=sig.get("beats_clip_s"),
+    )
+
     # levels
     bpm_d = bpm_level(
         bf,
@@ -155,6 +184,7 @@ def score(signals: dict, ctx: ScoreContext, th: Thresholds, *, validate: bool = 
         phase_jumps=sig["phase_jumps"],
         playback_rate=rate,
         th=th,
+        warp_none=warp["mode"] == "none",  # leader ruling: no warp is never green (Live would guess)
     )
     n_windows = sig.get("n_windows")
     key_d = key_level(
@@ -166,9 +196,6 @@ def score(signals: dict, ctx: ScoreContext, th: Thresholds, *, validate: bool = 
         playback_rate=rate,
         th=th,
     )
-    db = sig["downbeat"]
-    db_d = downbeat_level(db["n"], db["spacing_mode"], db["spacing_share"], th)
-
     sys_codes: list[str] = []
     if health.get("region_spans_tracks"):
         sys_codes.append("REGION_SPANS_TRACKS")
@@ -182,20 +209,6 @@ def score(signals: dict, ctx: ScoreContext, th: Thresholds, *, validate: bool = 
     sys_d = system_level(sys_codes)
 
     level = worst(bpm_d.level, key_d.level, db_d.level, sys_d.level)
-
-    # warp: built from the measured beat grid A, rescaled by the octave factor m only (C2, M4)
-    db_green = db_d.level == "green"
-    anchor = _anchor(sig, db_green)
-    if anchor is None and bf.a is not None:
-        anchor = 0.0
-    warp = warp_for(
-        a=bf.a,
-        m=bf.m,
-        anchor_s=anchor,
-        clip_len_s=ctx.clip_len_s,
-        drift_severe="DRIFT_SEVERE" in bpm_d.reasons,
-        beats=sig.get("beats_clip_s"),
-    )
 
     # names
     bp = bpm_part(
@@ -253,8 +266,8 @@ def failure_result(
     """
     if (
         reason not in REASONS
-        or REASONS[reason].severity != "red"
         or REASONS[reason].dimensions != ("system",)
+        or REASONS[reason].severity("system") != "red"
     ):
         raise ValueError(f"failure_result needs a red system reason, got {reason!r}")
     _check_caller_reasons(tuple(ctx.system_reasons))
@@ -271,7 +284,7 @@ def failure_result(
             "warp_bpm": None,
             "candidates": [],
             "level": "red",
-            "reasons": ["NO_BEATS"],
+            "reasons": ["NO_BEATS", "WARP_UNAVAILABLE"],
         },
         "key": {
             "value": None,

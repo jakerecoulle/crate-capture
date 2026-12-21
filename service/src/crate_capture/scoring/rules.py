@@ -26,12 +26,20 @@ _RANK: dict[str, int] = {"green": 0, "yellow": 1, "red": 2}
 class Reason:
     code: str
     dimensions: tuple[str, ...]
-    severity: Severity
+    severities: tuple[Severity, ...]  # one per dimension, same order
     meaning: str
 
+    def severity(self, dimension: str) -> Severity:
+        return self.severities[self.dimensions.index(dimension)]
 
-def _r(code: str, dims: str, sev: Severity, meaning: str) -> tuple[str, Reason]:
-    return code, Reason(code, tuple(dims.split(",")), sev, meaning)
+
+def _r(code: str, dims: str, sev: str, meaning: str) -> tuple[str, Reason]:
+    """``sev`` is one severity for every dimension, or a comma list aligned with ``dims``."""
+    d = tuple(dims.split(","))
+    sv = tuple(sev.split(","))
+    sv = sv * len(d) if len(sv) == 1 else sv
+    assert len(sv) == len(d), code
+    return code, Reason(code, d, sv, meaning)  # type: ignore[arg-type]
 
 
 REASONS: dict[str, Reason] = dict(
@@ -46,7 +54,13 @@ REASONS: dict[str, Reason] = dict(
             "Primary estimator (Beat This / S-KEY) gave nothing; the other one is used",
         ),
         _r("META_DISAGREE", "bpm,key", "yellow", "Samplette metadata disagrees with the analysis"),
-        _r("EST_DISAGREE", "bpm,key", "red", "The two estimators disagree and metadata matches neither"),
+        _r(
+            "EST_DISAGREE",
+            "bpm,key",
+            "yellow,red",
+            "BPM: estimators disagree (not an octave) and metadata agrees with Beat This: value = Beat This. "
+            "Key: estimators unrelated and metadata matches neither",
+        ),
         _r("PLAYBACK_RATE", "bpm,key", "red", "The tab played at a rate other than 1.0"),
         # BPM
         _r("FEW_BEATS", "bpm", "yellow", "Fewer than 16 beats"),
@@ -55,13 +69,13 @@ REASONS: dict[str, Reason] = dict(
             "META_RESOLVED",
             "bpm",
             "yellow",
-            "Estimators disagree; metadata agrees with one of them and sets the value (M4)",
+            "Beat This and Essentia are an octave apart; metadata sides with Essentia, sets the value (M4)",
         ),
         _r(
             "ESTIMATOR_CONFLICT",
             "bpm",
             "red",
-            "Metadata sides with Essentia, but that tempo is not an octave of the beat grid (M4)",
+            "Beat This and Essentia disagree by a non-octave ratio and metadata does not side with Beat This",
         ),
         _r("LOW_BEAT_CONF", "bpm", "yellow", "Essentia beat confidence under 1.5 (or unknown)"),
         _r("TEMPO_DRIFT", "bpm", "yellow", "Tempo drift over 2 % (or unknown)"),
@@ -74,6 +88,18 @@ REASONS: dict[str, Reason] = dict(
             "Samplette tempo is an octave of the analysis: Samplette value used",
         ),
         _r("NO_BEATS", "bpm", "red", "No tempo from either estimator"),
+        _r(
+            "OCTAVE_AMBIGUOUS",
+            "bpm",
+            "yellow",
+            "Tempo in the octave-risk band 70-95 BPM: the double (140-190) is as plausible; name shows it",
+        ),
+        _r(
+            "WARP_UNAVAILABLE",
+            "bpm",
+            "red",
+            "No warp markers (no tempo, anchor at or past the clip end, or empty clip): Live would guess",
+        ),
         # key
         _r("EST_RELATIVE", "key", "yellow", "S-KEY and edma give relative keys (e.g. F major / D minor)"),
         _r("EST_PARALLEL", "key", "yellow", "S-KEY and edma give parallel keys (same tonic, other mode)"),
@@ -129,12 +155,15 @@ REASONS: dict[str, Reason] = dict(
         _r("CAPTURE_DROPOUTS", "system", "yellow", "The capture dropped audio quanta"),
         _r("TIMELINE_MISSING", "system", "yellow", "No track timeline: segmentation used silence only"),
         _r("WARP_FALLBACK", "system", "yellow", "Clip was trimmed to the anchor (clip_mode=aligned)"),
+        _r("INVALID_SIGNALS", "system", "red", "The signals contained NaN or infinity: nothing was scored"),
         _r("ALERT_FAILED", "system", "info", "The macOS notification could not be shown (level unchanged)"),
     ]
 )
 
 CALLER_SYSTEM_REASONS = frozenset(
-    c for c, r in REASONS.items() if r.dimensions == ("system",) and c not in ("SILENT_INPUT",)
+    c
+    for c, r in REASONS.items()
+    if r.dimensions == ("system",) and c not in ("SILENT_INPUT", "INVALID_SIGNALS")
 )
 """System codes a caller may pass in ``ScoreContext.system_reasons``."""
 
@@ -183,31 +212,31 @@ def bpm_level(
     phase_jumps: int,
     playback_rate: float | None,
     th: Thresholds,
+    warp_none: bool = False,
 ) -> DimensionResult:
     b = th.bpm
     red: list[str] = []
     yellow: list[str] = []
     both = f.t_bt is not None and f.t_es is not None
     rel_est = bpm_rel(f.t_bt, f.t_es, b.rel_tol) if both else None
-    split = rel_est in ("third", "different")
-    meta_with_one = f.t_meta is not None and (
-        meta_agrees(f.t_bt, f.t_meta, b.meta_rel_tol, b.meta_abs_bpm)
-        or meta_agrees(f.t_es, f.t_meta, b.meta_rel_tol, b.meta_abs_bpm)
-    )
+    split = rel_est in ("third", "different")  # a non-octave estimator disagreement
+    meta_with_bt = meta_agrees(f.t_bt, f.t_meta, b.meta_rel_tol, b.meta_abs_bpm)
+    # Leader ruling 2026-12-21: a non-octave split is red unless metadata agrees with Beat This (A)
+    conflict = f.conflict or (split and not meta_with_bt)
 
     # red rules
     if active_s < b.active_red_s:
         red.append("TOO_SHORT")
     if f.a is None:
         red.append("NO_BEATS")
-    if f.conflict:
+    if conflict:
         red.append("ESTIMATOR_CONFLICT")
-    elif split and not meta_with_one:
-        red.append("EST_DISAGREE")
     if drift is not None and drift > b.drift_red:
         red.append("DRIFT_SEVERE")
     if rate_off(playback_rate, b.playback_rate_tol):
         red.append("PLAYBACK_RATE")
+    if warp_none:
+        red.append("WARP_UNAVAILABLE")
 
     # green conditions (B-G1..B-G7); B-G8 is the PLAYBACK_RATE red rule
     if active_s < b.active_green_s:
@@ -218,8 +247,10 @@ def bpm_level(
         yellow.append("MODEL_FALLBACK")
     elif rel_est == "octave":
         yellow.append("EST_OCTAVE")
-    elif split and (meta_with_one or f.meta_resolved):
-        yellow.append("META_RESOLVED")
+    elif split and not conflict:
+        yellow.append("EST_DISAGREE")
+    if f.octave_ambiguous:
+        yellow.append("OCTAVE_AMBIGUOUS")  # user rule 2026-12-21: even when BT, ES and metadata agree
     if c_es is None or c_es < b.c_es_min:
         yellow.append("LOW_BEAT_CONF")
     if drift is None or drift > b.drift_max:
@@ -228,13 +259,12 @@ def bpm_level(
         yellow.append("PHASE_JUMPS")
     if f.t_meta is not None and f.a is not None:
         rel_meta = bpm_rel(f.a, f.t_meta, b.rel_tol)
-        if rel_meta != "same":
-            if f.meta_resolved:
-                yellow.append("META_RESOLVED")
-            elif rel_meta == "octave":
-                yellow.append("META_OCTAVE")
-            else:
-                yellow.append("META_DISAGREE")
+        if f.meta_resolved and not f.conflict:
+            yellow.append("META_RESOLVED")
+        elif rel_meta == "octave":
+            yellow.append("META_OCTAVE")
+        elif rel_meta != "same":
+            yellow.append("META_DISAGREE")
     return _finish(red, yellow)
 
 
@@ -318,9 +348,9 @@ def system_level(codes: list[str] | tuple[str, ...]) -> DimensionResult:
         if c not in REASONS or "system" not in REASONS[c].dimensions:
             raise ValueError(f"unknown system reason {c!r}")
     codes = _dedupe(list(codes))
-    sev = {REASONS[c].severity for c in codes}
-    red = [c for c in codes if REASONS[c].severity == "red"]
-    yellow = [c for c in codes if REASONS[c].severity == "yellow"]
-    info = [c for c in codes if REASONS[c].severity == "info"]
+    sev = {REASONS[c].severity("system") for c in codes}
+    red = [c for c in codes if REASONS[c].severity("system") == "red"]
+    yellow = [c for c in codes if REASONS[c].severity("system") == "yellow"]
+    info = [c for c in codes if REASONS[c].severity("system") == "info"]
     level: Level = "red" if "red" in sev else "yellow" if "yellow" in sev else "green"
     return DimensionResult(level, tuple(red + yellow + info))

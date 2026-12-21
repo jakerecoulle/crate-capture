@@ -51,3 +51,11 @@ fuse → per-dimension rules → clip level = worst → naming, warp, audit → 
 ## Bench
 
 Score 10 000 random signals and the contract examples; time per call, schema-valid share, level distribution; record in `bench.md`.
+
+## Changes after review (leader rulings and the user's rule, 2026-12-21)
+
+- B1: `warp.mode = none` is never green: BPM red `WARP_UNAVAILABLE` (anchor at or past the clip end, clip length ≤ 0 or NaN, no tempo).
+- M1: NaN or infinity in any signal → `failure_result("INVALID_SIGNALS")` (red, `?? BPM · ?? key !`), checked before and independent of `validate`.
+- M2: a non-octave BT/ES split is red `ESTIMATOR_CONFLICT` unless metadata agrees with BT (4 % / ±0.5); then yellow `EST_DISAGREE`, value = A. `EST_DISAGREE` is yellow for BPM and red for key, so registry severity is now per dimension.
+- User: fused BPM in [70, 95] (`octave_risk_low/high`) → yellow `OCTAVE_AMBIGUOUS`, even when everything agrees; the name shows the double (`85.7 BPM? (171.4)`); warp unchanged.
+- The test baseline moved from 87 to 120 BPM (87 is in the band now).

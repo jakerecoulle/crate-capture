@@ -54,7 +54,7 @@ for s in sigs + examples:
     c = ScoreContext(clip_len_s=rng.uniform(2, 180), capture_id="0193f2a4-6b1c-7d3e-9f00-4a5b6c7d%04x" % rng.getrandbits(16))
     t0 = time.perf_counter(); r = score(s, c, th); times.append(time.perf_counter() - t0)
     if contracts.errors("result", r): bad += 1
-    if (r["level"] == "green") != all(oracle_green(s).values()): mism += 1
+    if (r["level"] == "green") != all(oracle_green(s, c.clip_len_s).values()): mism += 1
     levels[r["level"]] += 1
     for d in ("bpm", "key", "downbeat", "system"): reasons.update(r[d]["reasons"])
 # validation off (pure scoring cost)

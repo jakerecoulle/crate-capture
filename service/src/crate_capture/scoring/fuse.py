@@ -30,6 +30,7 @@ class BpmFusion:
     runner_up: float | None  # spec: first candidate not `same` as value
     meta_resolved: bool  # M4: metadata agreed with ES (not A) and set the value
     conflict: bool  # M4: ... but the value is not an octave of A -> ESTIMATOR_CONFLICT
+    octave_ambiguous: bool = False  # value in the octave-risk band: its double is just as plausible
 
 
 @dataclass(frozen=True)
@@ -83,8 +84,12 @@ def fuse_bpm(t_bt: float | None, t_es: float | None, t_meta: float | None, th: B
         value, source, m = None, "none", None
     else:
         rel_a = bpm_rel(a, meta, tol) if meta is not None else None
-        estimators_split = bt is not None and es is not None and bpm_rel(bt, es, tol) != "same"
-        if rel_a in ("same", "octave"):
+        rel_est = bpm_rel(bt, es, tol) if (bt is not None and es is not None) else None
+        estimators_split = rel_est is not None and rel_est != "same"
+        if rel_est in ("third", "different") and meta_agrees(bt, meta, th.meta_rel_tol, th.meta_abs_bpm):
+            # Leader ruling 2026-12-21: non-octave split, metadata sides with Beat This -> value A (yellow)
+            value, source, m = a, "analysis", 1.0
+        elif rel_a in ("same", "octave"):
             # §4.3: metadata same or octave of A -> metadata value (charter: octave uses meta, max yellow)
             value, source = meta, "samplette"
             m = octave_factor(meta, a, tol) or 1.0
@@ -105,11 +110,14 @@ def fuse_bpm(t_bt: float | None, t_es: float | None, t_meta: float | None, th: B
 
     warp_bpm = m * a if (m is not None and a is not None) else None
 
+    ambiguous = value is not None and th.octave_risk_low <= value <= th.octave_risk_high
+
     raw = [x for x in (value, a, es, meta) if x is not None]
     any_octave = (
         (bt is not None and es is not None and bpm_rel(bt, es, tol) == "octave")
         or (a is not None and meta is not None and bpm_rel(a, meta, tol) == "octave")
         or (m is not None and m != 1.0)
+        or ambiguous
     )
     if any_octave and a is not None:
         raw += [2 * a, a / 2]
@@ -129,6 +137,7 @@ def fuse_bpm(t_bt: float | None, t_es: float | None, t_meta: float | None, th: B
         runner_up=runner_up,
         meta_resolved=meta_resolved,
         conflict=conflict,
+        octave_ambiguous=ambiguous,
     )
 
 

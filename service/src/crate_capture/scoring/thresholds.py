@@ -35,6 +35,8 @@ class BpmThresholds:
     phase_jumps_max: int
     playback_rate_tol: float
     candidate_unique_tol: float
+    octave_risk_low: float
+    octave_risk_high: float
 
 
 @dataclass(frozen=True)

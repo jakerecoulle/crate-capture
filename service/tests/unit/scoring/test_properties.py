@@ -17,7 +17,7 @@ KEYS = [f"{t} {m}" for t in TONICS for m in ("major", "minor")]
 SETTINGS = settings(max_examples=400, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 
 opt = st.one_of
-bpm = st.floats(30, 240)
+bpm = st.one_of(st.floats(30, 240), st.floats(68, 97))
 key = st.sampled_from(KEYS)
 
 
@@ -80,7 +80,7 @@ def signals(draw):
     return s
 
 
-clip_len = st.floats(1.0, 180.0)
+clip_len = st.one_of(st.floats(1.0, 180.0), st.floats(0.0, 3.0))  # includes clips shorter than the anchor
 
 
 # ---------------- independent oracle (written from spec §4.4, not from rules.py) ----------------
@@ -88,7 +88,7 @@ def _same(a, b, tol=0.02):
     return a is not None and b is not None and abs(a / b - 1) <= tol + 1e-9
 
 
-def oracle_green(s) -> dict[str, bool]:
+def oracle_green(s, clip_len_s: float = 30.0) -> dict[str, bool]:
     h = s["health"]
     rate_ok = h["playback_rate"] is None or abs(h["playback_rate"] - 1) <= 1e-6
     active = s["active_s"]
@@ -126,6 +126,16 @@ def oracle_green(s) -> dict[str, bool]:
         and d["spacing_share"] is not None
         and d["spacing_share"] >= 0.8
     )
+    # leader ruling B1: BPM green also needs a warp, i.e. the anchor at least 1 ms before the clip end
+    if db_green and d["anchor_s"] is not None:
+        anchor = d["anchor_s"]
+    else:
+        later = [b for b in s["beats_clip_s"] if b >= 0]
+        anchor = min(later) if later else (d["anchor_s"] if d["anchor_s"] is not None else 0.0)
+    bpm_green = bpm_green and clip_len_s > 0 and clip_len_s - anchor >= 1e-3
+    # user rule 2026-12-21: a fused tempo in [70, 95] is never green (its double is as plausible)
+    fused = meta if meta is not None else bt
+    bpm_green = bpm_green and not (70 <= fused <= 95)
     sys_green = (
         h["dropped_quanta"] == 0 and h["timeline_present"] and not h["region_spans_tracks"] and active >= 1
     )
@@ -137,7 +147,7 @@ def oracle_green(s) -> dict[str, bool]:
 def test_v24_green_iff_oracle(s, length):
     """Silent-error guard: green exactly when every spec condition holds (independent re-implementation)."""
     r = run(s, clip_len_s=length)
-    o = oracle_green(s)
+    o = oracle_green(s, length)
     for dim in ("bpm", "key", "downbeat", "system"):
         assert (r[dim]["level"] == "green") == o[dim], dim
     assert (r["level"] == "green") == all(o.values())
@@ -179,6 +189,10 @@ def test_v12_name_tempo_is_warp_tempo_and_non_green_has_question_mark(s, length)
         assert name.endswith(" !")
     if r["warp"]["mode"] == "markers":
         assert abs(r["warp"]["markers"][-1]["sample_time"] - length) < 1e-6  # Live tail rule
+    else:
+        # leader ruling B1: no warp is never green, and the BPM part is flagged
+        assert r["level"] == "red" and "WARP_UNAVAILABLE" in r["bpm"]["reasons"]
+        assert name.startswith("?? BPM") or name.split(" · ")[0].find("?") > 0
 
 
 @SETTINGS
@@ -249,3 +263,67 @@ def test_v23_swapping_agreeing_estimators_changes_no_level(t, j):
     a = run(sig(t_bt=t, t_es=t * (1 + j)))
     b = run(sig(t_bt=t * (1 + j), t_es=t))
     assert a["level"] == b["level"] and a["bpm"]["reasons"] == b["bpm"]["reasons"]
+
+
+# ---------------- M1: non-finite input is red INVALID_SIGNALS, with or without validation ----------------
+def _numeric_paths(obj, path=()):
+    if isinstance(obj, bool):
+        return
+    if isinstance(obj, int | float):
+        yield path
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            yield from _numeric_paths(v, (*path, k))
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            yield from _numeric_paths(v, (*path, i))
+
+
+def _inject(s, path, value):
+    target = s
+    for p in path[:-1]:
+        target = target[p]
+    target[path[-1]] = value
+
+
+@SETTINGS
+@given(
+    s=signals(),
+    data=st.data(),
+    bad=st.sampled_from([float("nan"), float("inf"), float("-inf")]),
+    validate=st.booleans(),
+)
+def test_m1_non_finite_anywhere_is_red_invalid_signals(s, data, bad, validate):
+    from scoring_build import ctx
+
+    from crate_capture import contracts
+    from crate_capture.scoring import score
+
+    paths = list(_numeric_paths(s))
+    path = data.draw(st.sampled_from(paths))
+    s = copy.deepcopy(s)
+    _inject(s, path, bad)
+    r = score(s, ctx(), TH, validate=validate)
+    contracts.validate("result", r)
+    assert r["level"] == "red" and "INVALID_SIGNALS" in r["system"]["reasons"], path
+    assert r["display"]["clip_name"].endswith(" !")
+
+
+def test_m1_every_numeric_field_of_the_baseline():
+    """Exhaustive: NaN, +inf and -inf in each numeric leaf of the baseline, validation on and off."""
+    from scoring_build import ctx, sig
+
+    from crate_capture import contracts
+    from crate_capture.scoring import score
+
+    base = sig(beats_clip_s=[0.412, 1.1])
+    paths = list(_numeric_paths(base))
+    assert len(paths) > 20
+    for path in paths:
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            for validate in (True, False):
+                s = copy.deepcopy(base)
+                _inject(s, path, bad)
+                r = score(s, ctx(), TH, validate=validate)
+                contracts.validate("result", r)
+                assert r["level"] == "red" and "INVALID_SIGNALS" in r["system"]["reasons"], path
