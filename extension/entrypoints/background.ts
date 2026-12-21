@@ -19,6 +19,7 @@ import * as A from '../lib/alerts';
 import type { AlertCode } from '../lib/alert-codes';
 
 const STATUS_UNAVAILABLE: AlertCode = 'STATUS_UNAVAILABLE';
+const ALERT_FAILED: AlertCode = 'ALERT_FAILED';
 import { badgeFor, type Badge } from '../lib/badge';
 import { createUploader, type KV, type Outcome } from '../lib/uploader';
 import { encodeWav, sha256Hex } from '../lib/wav';
@@ -155,7 +156,11 @@ export default defineBackground(() => {
   let alertChain: Promise<unknown> = Promise.resolve();
   function withAlerts<T>(f: (set: A.AlertSet) => Promise<{ set: A.AlertSet; out: T }>): Promise<T> {
     const run = alertChain.then(async () => {
-      const cur = ((await chrome.storage.local.get('alerts')).alerts as A.AlertSet | undefined) ?? {};
+      const got = await chrome.storage.local.get(['alerts', 'lastAlert']);
+      let cur = (got.alerts as A.AlertSet | undefined) ?? {};
+      // Review N3: an F3-era lastAlert with no alert set yet becomes a capture condition (migrated once).
+      const legacy = got.lastAlert as LastAlert | undefined;
+      if (!got.alerts && legacy?.code) cur = A.raise({}, legacy.code, legacy.message, legacy.code === SERVICE_UNREACHABLE ? 'upload' : 'capture', legacy.at ?? Date.now()).set;
       const { set, out } = await f(cur);
       // 'lastAlert' mirrors the newest active condition (F3 shape, read by the popup and F3 tests).
       const m = A.mirror(set);
@@ -175,9 +180,8 @@ export default defineBackground(() => {
       return { set: r.set, out: r.notify };
     });
     if (notifyNow) {
-      await notify(`alert-${code}`, `crate-capture: ${code}`, message);
       await log('error', code, { message, source });
-      await log('info', `notify ${code}`, { source });
+      if (await notify(`alert-${code}`, `crate-capture: ${code}`, message)) await log('info', `notify ${code}`, { source });
     }
     await renderBadge();
   }
@@ -215,7 +219,12 @@ export default defineBackground(() => {
     await renderBadge();
   }
 
-  async function notify(id: string, title: string, message: string) {
+  /**
+   * Desktop notification. Never throws (test-plan R10): a failure is logged as ALERT_FAILED and kept as an
+   * ALERT_FAILED condition (red badge, popup), so the alert is still visible without the notification.
+   * A later successful notification clears it. Returns whether the notification was shown.
+   */
+  async function notify(id: string, title: string, message: string): Promise<boolean> {
     try {
       await chrome.notifications.create(id, {
         type: 'basic',
@@ -226,8 +235,22 @@ export default defineBackground(() => {
         requireInteraction: true,
       });
     } catch (e) {
-      await log('error', 'notification failed', { error: String(e) });
+      const error = String((e as Error)?.message ?? e);
+      await log('error', ALERT_FAILED, { notification: id, title, error });
+      try {
+        // Recorded without a notification of its own (that would fail the same way).
+        await withAlerts(async (set) => ({
+          set: A.raise(set, ALERT_FAILED, `A desktop notification could not be shown (${error}): ${title}. Check Chrome's notification permission.`, 'notify', Date.now()).set,
+          out: undefined,
+        }));
+        await renderBadge();
+      } catch (e2) {
+        await log('error', 'ALERT_FAILED not recorded', { error: String(e2) });
+      }
+      return false;
     }
+    await resolveAlert(ALERT_FAILED, 'notify');
+    return true;
   }
 
   async function arm(tabId: number, via: ArmVia) {

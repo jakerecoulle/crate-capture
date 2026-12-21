@@ -13,6 +13,7 @@ export const ALERT_CODES = {
   SERVICE_UNREACHABLE: '/health or uploads failed 3 times in a row',
   STATUS_UNAVAILABLE: '/status failed 3 times in a row while /health answers; review counts are stale',
   OUTBOX_FAILED: 'the outbox could not be read or updated 3 drain runs in a row',
+  ALERT_FAILED: 'a desktop notification could not be shown; cleared by the next one that is (test-plan R10)',
   // dead letters (F9): notification + N! badge; the code is the service error code or one of these
   AUDIO_MISSING: 'the WAV of a queued capture is gone from IndexedDB',
   UPLOAD_REJECTED: 'a final rejection with no error code in the body',

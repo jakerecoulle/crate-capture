@@ -50,3 +50,9 @@
 - **minor:** the "left" event is a null-identity boundary for F7. Check how F7 treats it in F12.
 - **minor:** cold service-worker lag and out-of-order delivery are not tested end to end.
 - **minor:** loadVideoById leaves a null id in the timeline (by ruling B1).
+
+## F9 (quality done-check, 2026-12-21)
+- **major, leader/user (S3, plan D16):** a poison head record that keeps getting a 5xx blocks the queue in order, and it is re-POSTed about every 30 s with no limit. The user sees a red SERVICE_UNREACHABLE with the error code within about 3 min, so this is loud, not silent. Decide among: a "Mark as failed" action, an attempt cap that sends the record to dead, skipping the head while keeping its place, or backoff while `/status` is OK. Each one trades against "exactly once, in order".
+- **minor (N3):** an F3-era `lastAlert` is now migrated into the alert set on first use (fixed with R10). Assurance re-checks it on an upgraded profile.
+- **minor, F20 (bench §7, not measured):** real storage-quota exhaustion; branded Chrome and macOS SW eviction timing; SW heap during a 50 MB upload (no API in the worker); F9 paths with real tab audio (captures were injected); an upload that really takes longer than 2 min.
+- **minor, F20:** the popup review list opens `/label?capture_id=`. Check it against F17's page once F17 lands.

@@ -6,7 +6,7 @@
 // - Dismissing hides the notification only; the condition (and the red badge) stays until recovery.
 // - A notification is sent once, when the code becomes active, never again while it stays active.
 
-export type AlertSource = 'poll' | 'upload' | 'capture' | 'outbox';
+export type AlertSource = 'poll' | 'upload' | 'capture' | 'outbox' | 'notify';
 
 export interface ActiveAlert {
   code: string;

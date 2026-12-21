@@ -415,3 +415,38 @@ test('N1 /status keeps failing while /health answers: red STATUS_UNAVAILABLE aft
     await ctx.close();
   }
 });
+
+test('F9-R10 chrome.notifications.create throws: badge still red, ALERT_FAILED logged and shown, nothing crashes', async () => {
+  const { ctx, sw } = await launch();
+  try {
+    await sw.evaluate(() => {
+      (chrome.notifications as any).create = () => {
+        throw new Error('test: notifications blocked');
+      };
+    });
+    svc.mode = 'down';
+    for (let i = 0; i < 3; i++) await cc(sw, 'poll', true);
+    await waitFor(async () => ((await badge(sw)).text === 'ERR' ? true : undefined));
+    expect((await badge(sw)).color).toEqual([255, 54, 54, 255]);
+    const a = await alertsOf(sw);
+    expect(Object.keys(a).sort()).toEqual(['ALERT_FAILED', 'SERVICE_UNREACHABLE']);
+    expect(a.ALERT_FAILED.message).toMatch(/notifications blocked/);
+    expect(await logCount(sw, 'ALERT_FAILED')).toBe(1);
+    expect(await logCount(sw, 'notify SERVICE_UNREACHABLE')).toBe(0); // not claimed as delivered
+    // A rejected promise is handled the same way, and the worker keeps working.
+    await sw.evaluate(() => {
+      (chrome.notifications as any).create = () => Promise.reject(new Error('test: rejected'));
+    });
+    await cc(sw, 'injectCapture');
+    svc.mode = 'reject'; // a dead letter needs a notification too
+    await cc(sw, 'drain');
+    expect(await logCount(sw, 'ALERT_FAILED')).toBe(2);
+    expect((await badge(sw)).text).toBe('ERR');
+    const popup = await ctx.newPage();
+    await popup.goto(`chrome-extension://${EXT_ID}/popup.html`);
+    await expect(popup.locator('#alert')).toContainText('ALERT_FAILED');
+    await expect(popup.locator('#alert')).toContainText('SERVICE_UNREACHABLE');
+  } finally {
+    await ctx.close();
+  }
+});
