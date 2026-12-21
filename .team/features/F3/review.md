@@ -170,3 +170,19 @@ Tests: vitest 85/85. Playwright CI set (`--grep-invert @local-only`) 11/11; `@lo
 **APPROVE.** Every item I asked for in re-review 1 is done and backed by real unit tests. Both suites pass.
 
 The wedge above needs a stall that has already been alerted. It should be fixed before F9 starts touching these files: either one small commit on this branch before the merge (preferred), or a tracked F3 follow-up in `.team/followups.md`. That is the leader's call.
+
+## Author response to the pre-merge major (2026-12-21, after 6eabf5a)
+
+**Fixed.** New `lib/ring-client.ts`: every worklet query has a timeout (1 s for marks and timeline, 5 s for the whole-ring read). `close()` rejects every pending query and refuses new ones. `stop()` calls it.
+
+New `lib/mark-controller.ts` holds the mark logic that was in the offscreen doc:
+- A ring timeout or close gives `{phase:'failed', code:'CAPTURE_STALLED'}`. The SW shows a red `ERR` badge and a notification.
+- The in mark is kept, and the serial queue moves on.
+- A read timeout inside a capture also maps to `CAPTURE_STALLED`.
+
+Found along the way: re-arming a tab that was already captured failed, because Chrome refuses a second stream. `arm()` now stops the current capture first.
+
+Tests:
+- `ring-client.test.ts` (5) and `mark-controller.test.ts` (5) use fake timers. They cover: a mark during a stall, then re-arm, then marking works; a queued mark behind a stalled one; `stop()` with a mark pending settles at once; `close()` with 3 pending queries; last30 during a stall.
+- Playwright: a new e2e stalls the worklet. It checks the `CAPTURE_STALLED` red badge, then re-arms, then in/out and one upload.
+- Results: vitest 95/95. Playwright CI set 12/12; `@local-only` 1/1.

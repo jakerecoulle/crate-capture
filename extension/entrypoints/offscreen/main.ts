@@ -10,16 +10,9 @@ import { buildCaptureMeta, isSilentCapture, type SampletteMeta, type StampedEven
 import { getAudio, getRecord, putCapture, type OutboxRecord } from '../../lib/outbox';
 import { uuidv7 } from '../../lib/uuidv7';
 import { log } from '../../lib/log';
-import {
-  afterCommit,
-  createSerialQueue,
-  failureMessage,
-  guardCapture,
-  heardFrame,
-  markLatencyMs,
-  nextMark,
-  startWatchdog,
-} from '../../lib/capture-guard';
+import { failureMessage, guardCapture, markLatencyMs, startWatchdog } from '../../lib/capture-guard';
+import { createRingClient, RING_READ_TIMEOUT_MS, type RingClient } from '../../lib/ring-client';
+import { createMarkController } from '../../lib/mark-controller';
 import { checkDurability } from '../../lib/storage';
 
 const RING_SECONDS = 180;
@@ -28,15 +21,12 @@ let ctx: AudioContext | undefined;
 let node: AudioWorkletNode | undefined;
 let stream: MediaStream | undefined;
 let armedTabId: number | undefined;
-let inMark: InMark | undefined;
 let events: StampedEvent[] = [];
 let samplette: SampletteMeta | undefined;
 let tabMuted = false;
 let mutedSeen = false; // the tab was muted at some point since the last in mark / capture
-let seq = 0;
-const pending = new Map<number, (v: any) => void>();
+let ring: RingClient | undefined; // every query times out; closed (pending rejected) on stop
 const blobUrls: string[] = [];
-const serial = createSerialQueue(); // marks and captures run one at a time (minor 5)
 let stopWatchdog: (() => void) | undefined;
 let failNextPut = false; // test hook: simulate an IndexedDB failure (quota, closed DB)
 
@@ -61,13 +51,21 @@ interface RingState {
   emptyQuanta: number;
 }
 
-function ask<T = any>(msg: Record<string, unknown>): Promise<T> {
-  const id = ++seq;
-  return new Promise((resolve) => {
-    pending.set(id, resolve);
-    node!.port.postMessage({ ...msg, id });
-  });
+function ask<T = any>(msg: { type: string } & Record<string, unknown>, timeoutMs?: number): Promise<T> {
+  if (!ring) return Promise.reject(new Error('not armed'));
+  return ring.query<T>(msg, timeoutMs);
 }
+
+// Serial, double-press safe, commit-or-keep, stall-safe marks (lib/mark-controller).
+const marks = createMarkController({
+  ring: () => (ctx ? ring : undefined),
+  sampleRate: () => ctx!.sampleRate,
+  latencyFor,
+  capture: (im, frame, via, swTime, latencyMs) => capture(im, frame, via, swTime, latencyMs),
+  onIn: () => {
+    mutedSeen = tabMuted;
+  },
+});
 
 async function start(m: { streamId: string; tabId: number; muted?: boolean; lastTrack?: TimelineMessage }) {
   stop();
@@ -86,13 +84,9 @@ async function start(m: { streamId: string; tabId: number; muted?: boolean; last
     channelCountMode: 'explicit',
     processorOptions: { seconds: RING_SECONDS },
   });
-  node.port.onmessage = (ev) => {
-    const r = pending.get(ev.data.id);
-    if (r) {
-      pending.delete(ev.data.id);
-      r(ev.data);
-    }
-  };
+  const client = createRingClient(node.port);
+  ring = client;
+  node.port.onmessage = (ev) => client.onMessage(ev.data);
   src.connect(ctx.destination); // tab capture mutes the tab locally; route it back so it stays audible
   src.connect(node);
   armedTabId = m.tabId;
@@ -105,7 +99,7 @@ async function start(m: { streamId: string; tabId: number; muted?: boolean; last
   const track = stream.getAudioTracks()[0];
   track.addEventListener('ended', () => streamEnded('track ended'));
   stopWatchdog = startWatchdog({
-    readFrame: () => ask<RingState>({ type: 'mark' }).then((r) => r.frame), // the watchdog times this out
+    readFrame: () => ask<RingState>({ type: 'mark' }).then((r) => r.frame),
     trackEnded: () => track.readyState === 'ended',
     onEnded: (reason) => streamEnded(`${reason} (AudioContext ${ctx?.state})`),
   });
@@ -127,14 +121,15 @@ async function start(m: { streamId: string; tabId: number; muted?: boolean; last
 function stop() {
   stopWatchdog?.();
   stopWatchdog = undefined;
-  pending.clear(); // ring queries that a dead worklet never answered
+  ring?.close('disarmed'); // reject every pending ring query: nothing waits forever
+  ring = undefined;
   stream?.getTracks().forEach((t) => t.stop());
   void ctx?.close();
   ctx = undefined;
   node = undefined;
   stream = undefined;
   armedTabId = undefined;
-  inMark = undefined;
+  marks.reset();
   events = [];
   samplette = undefined;
   tabMuted = mutedSeen = false;
@@ -145,7 +140,7 @@ function status() {
     ok: true,
     armed: !!ctx,
     tabId: armedTabId,
-    inMark,
+    inMark: marks.inMark,
     sampleRate: ctx?.sampleRate,
     state: ctx?.state,
     tabMuted,
@@ -159,37 +154,6 @@ async function timeline(m: TimelineMessage) {
   if (events.length > MAX_EVENTS) events = events.slice(-MAX_EVENTS);
   if (m.samplette) samplette = m.samplette;
   return { ok: true, frame: s.frame };
-}
-
-/** Hotkey / popup toggle: first press = in, second = out (capture). */
-function mark(via: MarkedWith, swTime: number, offsetMs: number) {
-  return serial(async () => {
-    if (!node || !ctx) return { ok: false, phase: 'not-armed' };
-    const s = await ask<RingState>({ type: 'mark' });
-    const latencyMs = latencyFor(offsetMs);
-    const frame = heardFrame(s.frame, latencyMs, ctx.sampleRate);
-    const step = nextMark(inMark, frame, ctx.sampleRate, swTime, via);
-    if (step.kind === 'in') {
-      inMark = step.inMark;
-      mutedSeen = tabMuted;
-      return { ok: true, phase: 'in', frame, rawFrame: s.frame, latencyMs, sampleRate: ctx.sampleRate };
-    }
-    if (step.kind === 'ignored') return { ok: true, phase: 'ignored', reason: step.reason };
-    // M1: the in mark is consumed only when the capture is committed; on failure the user can press again.
-    const r = await capture(step.inMark, frame, via, swTime, latencyMs);
-    inMark = afterCommit(inMark, r.ok);
-    return r;
-  });
-}
-
-/** Out with no in: the last 30 s. A pending in mark is left alone. */
-function last30(swTime: number, offsetMs: number) {
-  return serial(async () => {
-    if (!node || !ctx) return { ok: false, phase: 'not-armed' };
-    const s = await ask<RingState>({ type: 'mark' });
-    const latencyMs = latencyFor(offsetMs);
-    return capture(undefined, heardFrame(s.frame, latencyMs, ctx.sampleRate), 'last30', swTime, latencyMs);
-  });
 }
 
 async function capture(im: InMark | undefined, outFrame: number, via: MarkedWith, swTime: number, latencyMs: number) {
@@ -206,11 +170,10 @@ async function captureInner(im: InMark | undefined, outFrame: number, via: Marke
   const sr = ctx!.sampleRate;
   // The whole ring up to the out mark (R2: the service segments it). The worklet clamps the start
   // to the oldest frame it still holds at read time.
-  const r = await ask<{ start: number; end: number; channels: Float32Array[]; emptyQuanta: number }>({
-    type: 'read',
-    start: 0,
-    end: outFrame,
-  });
+  const r = await ask<{ start: number; end: number; channels: Float32Array[]; emptyQuanta: number }>(
+    { type: 'read', start: 0, end: outFrame },
+    RING_READ_TIMEOUT_MS,
+  );
   const region = resolveRegion(im, outFrame, sr, r.start, via);
   if (!region) return { ok: false, phase: 'empty', error: 'empty region (out at or before in)' };
   const wav = encodeWav(r.channels, sr, 24);
@@ -313,11 +276,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       case 'ping':
         return status();
       case 'mark':
-        return mark(msg.via ?? 'hotkey', msg.swTime ?? Date.now(), Number(msg.offsetMs ?? 0));
+        return marks.mark(msg.via ?? 'hotkey', msg.swTime ?? Date.now(), Number(msg.offsetMs ?? 0));
       case 'last30':
-        return last30(msg.swTime ?? Date.now(), Number(msg.offsetMs ?? 0));
+        return marks.last30(msg.swTime ?? Date.now(), Number(msg.offsetMs ?? 0));
       case 'test-fail-next-put':
         failNextPut = true;
+        return { ok: true };
+      case 'test-stall-ring':
+        // Test hook: the worklet stops answering (its port handler is detached) until re-armed.
+        if (node) node.port.onmessage = null;
         return { ok: true };
       case 'test-end-track':
         stream?.getAudioTracks()[0]?.stop(); // readyState -> ended; the watchdog notices

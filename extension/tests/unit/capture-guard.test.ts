@@ -81,6 +81,7 @@ describe('capture failure (M1)', () => {
     expect(captureErrorCode(new Error('x'))).toBe('CAPTURE_SAVE_FAILED');
     expect(captureErrorCode('string')).toBe('CAPTURE_SAVE_FAILED');
     expect(captureErrorCode(null)).toBe('CAPTURE_SAVE_FAILED');
+    expect(captureErrorCode({ name: 'RingTimeoutError' })).toBe('CAPTURE_STALLED');
   });
   it('guardCapture turns a throw into a failure result and passes success through', async () => {
     expect(await guardCapture('hotkey', async () => ({ ok: true as const, n: 1 }))).toEqual({ ok: true, n: 1 });

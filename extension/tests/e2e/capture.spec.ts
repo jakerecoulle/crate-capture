@@ -620,3 +620,27 @@ test('service worker killed while armed with an in mark: state survives in the o
     await ctx.close();
   }
 });
+
+test('mark while the ring worklet is stalled → red CAPTURE_STALLED, in mark kept; re-arm → marking works', async () => {
+  const { ctx, sw } = await launch();
+  try {
+    const { page: p, tabId } = await open(ctx, sw, '/tone440');
+    expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
+    expect((await cc(sw, 'mark', 'hotkey')).phase).toBe('in');
+    await cc(sw, 'stallRing');
+    const r = await cc(sw, 'mark', 'hotkey'); // times out after 1 s instead of hanging
+    expect(r).toMatchObject({ ok: false, phase: 'failed', code: 'CAPTURE_STALLED' });
+    expect(await sw.evaluate(() => chrome.action.getBadgeText({}))).toBe('ERR');
+    const alert: any = await sw.evaluate(async () => (await chrome.storage.local.get('lastAlert')).lastAlert);
+    expect(['CAPTURE_STALLED', 'CAPTURE_STREAM_ENDED']).toContain(alert.code); // the watchdog may disarm right after
+    // Re-arm: marks work again without reloading the extension.
+    expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
+    expect((await cc(sw, 'mark', 'hotkey')).phase).toBe('in');
+    await p.waitForTimeout(1000);
+    expect((await cc(sw, 'mark', 'hotkey')).phase).toBe('out');
+    await waitFor(async () => (received.length ? true : undefined));
+    expect(received).toHaveLength(1);
+  } finally {
+    await ctx.close();
+  }
+});

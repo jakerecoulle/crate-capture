@@ -41,9 +41,10 @@ Measured (Chromium 161, built-in output): applied latency 32 ms; the region then
 |---|---|---|
 | `STORAGE_QUOTA` / `CAPTURE_SAVE_FAILED` | the IndexedDB write fails at mark out | red `ERR` badge, notification, red popup line; the in mark is kept, so ⌥⇧S again retries while the audio is still in the ring |
 | `CAPTURE_STREAM_ENDED` | the capture track ends, or the ring frame stops advancing (or stops answering: each query times out after 1 s) for 3 s | red `ERR` badge, notification; the tab is disarmed |
+| `CAPTURE_STALLED` | a ring query (mark: 1 s, whole-ring read: 5 s) times out, or the capture is stopped while a mark is pending | red `ERR` badge, notification; the in mark is kept; later marks are never blocked, and re-arming restores marking |
 | `CAPTURE_FAILED` | any other error in a hotkey command | red `ERR` badge, notification |
 
-A second press less than 100 ms after the in mark is ignored (double press). Marks run strictly one at a time.
+A second press less than 100 ms after the in mark is ignored (double press). Marks run strictly one at a time (`lib/mark-controller.ts`). Every ring query has a timeout, and disarming rejects all pending queries (`lib/ring-client.ts`). Re-arming a tab releases its current capture first.
 
 ## Storage (M2)
 

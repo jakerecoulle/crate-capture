@@ -113,6 +113,8 @@ export default defineBackground(() => {
   async function arm(tabId: number, via: ArmVia) {
     const t0 = Date.now();
     try {
+      // Re-arm: release the current capture first; Chrome refuses a second stream for a captured tab.
+      if (await hasOffscreen()) await toOffscreen({ type: 'stop' });
       const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
       await ensureOffscreen();
       const tab = await chrome.tabs.get(tabId);
@@ -395,6 +397,7 @@ export default defineBackground(() => {
       setMarkOffset: (ms: number) => chrome.storage.local.set({ mark_offset_ms: ms }),
       failNextPut: () => toOffscreen({ type: 'test-fail-next-put' }),
       endTrack: () => toOffscreen({ type: 'test-end-track' }),
+      stallRing: () => toOffscreen({ type: 'test-stall-ring' }),
       status,
       drain,
       download,

@@ -71,10 +71,13 @@ export function createSerialQueue() {
 
 // ---- M1: failure codes ----
 
-export type CaptureFailureCode = 'STORAGE_QUOTA' | 'CAPTURE_SAVE_FAILED';
+export type CaptureFailureCode = 'STORAGE_QUOTA' | 'CAPTURE_SAVE_FAILED' | 'CAPTURE_STALLED';
 
 export function captureErrorCode(e: unknown): CaptureFailureCode {
-  return (e as { name?: string } | null)?.name === 'QuotaExceededError' ? 'STORAGE_QUOTA' : 'CAPTURE_SAVE_FAILED';
+  const name = (e as { name?: string } | null)?.name;
+  if (name === 'QuotaExceededError') return 'STORAGE_QUOTA';
+  if (name === 'RingTimeoutError' || name === 'RingClosedError') return 'CAPTURE_STALLED'; // the ring read timed out
+  return 'CAPTURE_SAVE_FAILED';
 }
 
 export interface CaptureFailure {
