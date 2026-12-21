@@ -143,3 +143,30 @@ non-finite `clip_len_s` like ≤ 0 (`WARP_UNAVAILABLE`), and add the row.
 | Band checked on value only (BT 94 + meta 95.8 green) | **Fixed**: `fuse.py` checks value, `warp_bpm` and `shown_bpm(warp_bpm)` (the name's rounding, shared with `fmt_bpm`). Test `test_octave_band_bt_94_meta_95_8_is_not_green` |
 | Rounding edges 69.96, 95.03-95.05 | **Fixed**: edge test, plus a sweep of 69.00-96.00 by 0.01 (x3: no meta, meta ±1.9 %): displayed/value/warp in band ⇒ never green, and outside ⇒ never flagged |
 | Non-finite `clip_len_s` | **Fixed**: NaN/±inf in `clip_len_s` or `segment` ⇒ red `INVALID_SIGNALS` (segment dropped). The hypothesis property now injects into signals, clip length and segment |
+
+## Re-review 2 at 9e45292
+
+Ran: `uv run --frozen pytest -q -m "not slow and not mac"`: 516 passed. My own adversarial script, plus a sweep over
+68.00–96.99 in 0.01 steps, each with meta absent, ×1.019, ×0.981, ×2 and ×½ (14,500 scored results). Not one
+green has a value, a warp_bpm or a shown BPM inside 70–95.
+
+| Case | Result |
+|---|---|
+| RB1: BT 94 + meta 95.8 | yellow `OCTAVE_AMBIGUOUS`, `94 BPM? (188)`: **fixed** |
+| RM1: 69.95 / 69.96 / 95.04 / 95.05 | yellow, named `70 BPM?` / `95 BPM?`; 69.94 and 95.06 green as `69.9` / `95.1`: **fixed** |
+| RM2: `clip_len_s` inf / NaN, segment NaN | red `INVALID_SIGNALS`, `?? BPM · ?? key !`: **fixed** |
+| m = ½ (A 180, meta 90) and m = 2 (A 47, meta 94) | yellow `OCTAVE_AMBIGUOUS` + `META_OCTAVE` |
+| Anchor past the clip end | still red `WARP_UNAVAILABLE` |
+| integer `clip_len_s` (22) | green, OK (finite check only rejects float NaN/inf) |
+
+I found no new wrong-green path. Checking the band on any of value, warp or shown BPM can only make the result
+more conservative.
+
+**Verdict: APPROVE.**
+
+Remaining minors (not blocking):
+- rm1 still open: `scoring/naming.py:36`. 120/80/80 (red) is named `120 BPM? (240)` because value 80 trips the
+  band. Apply the `2·warp` override only when warp_bpm or the shown BPM is in the band; otherwise keep the normal
+  runner-up (80).
+- rm3 (cosmetic): at the edges the double comes from the raw warp, not from the shown number. `70 BPM? (139.9)`
+  reads oddly; `2 × shown` would give `(140)`.
