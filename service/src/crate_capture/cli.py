@@ -21,10 +21,26 @@ def _serve(args: argparse.Namespace) -> int:
         return 2
     setup_logging(cfg.log_dir)
     app = create_app(cfg)
+    ctx = app.state.ctx
+
+    class _Server(uvicorn.Server):
+        def handle_exit(self, sig, frame):  # noqa: ANN001, ANN202
+            # F6b: parked long-polls answer an empty batch now instead of being cancelled (500) after the
+            # graceful-shutdown timeout.
+            ctx.begin_shutdown()
+            super().handle_exit(sig, frame)
+
     # Bound to 127.0.0.1 only (spec §2); there is no option to change the host.
-    uvicorn.run(
-        app, host=cfg.host, port=cfg.port, log_level="warning", access_log=False, timeout_graceful_shutdown=5
-    )
+    _Server(
+        uvicorn.Config(
+            app,
+            host=cfg.host,
+            port=cfg.port,
+            log_level="warning",
+            access_log=False,
+            timeout_graceful_shutdown=5,
+        )
+    ).run()
     return 0
 
 

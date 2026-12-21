@@ -8,9 +8,10 @@ Cursor (ruling A4): ``cursors.seq`` = every event at or below it is done. It cov
 highest seq ever returned to the lease holder. An unacked insert is returned to the holder on every poll
 whatever ``after`` says (the hint can only skip ``review.changed``), so no insert is ever lost.
 
-Lease (sticky): the first instance polling as ``role=inserter`` holds it until it is silent for more than
-``lease_timeout_s``; any other inserter poll meanwhile gets ``observer`` (409 on ack).
-Latest-wins made two Live instances insert one capture twice (F8 bench 8b).
+Lease (sticky): the first instance polling as ``role=inserter`` holds it until it releases it
+(``POST /v1/lease/release``) or does not renew it for ``lease_timeout_s`` (TTL, 20 s); any other inserter
+poll meanwhile gets ``observer`` (409 on ack). Latest-wins made two Live instances insert one capture twice
+(F8 bench 8b). A parked long-poll renews every ``lease_renew_s`` (F6b), so TTL < poll timeout is safe.
 """
 
 from __future__ import annotations
@@ -145,8 +146,13 @@ def pending_insert(conn: sqlite3.Connection, capture_id: str) -> int | None:
 # --- lease -----------------------------------------------------------------------------------------------
 
 
-def touch(conn: sqlite3.Connection, cfg: Config, instance: str, role: str, now: float) -> str:
-    """Record a poll; returns the lease this instance holds now (``inserter`` or ``observer``)."""
+def touch(
+    conn: sqlite3.Connection, cfg: Config, instance: str, role: str, now: float, may_take: bool = True
+) -> str:
+    """Record a poll; returns the lease this instance holds now (``inserter`` or ``observer``).
+
+    ``may_take=False`` only renews: a free lease is not taken (a poll that started as holder and lost the
+    lease to a release must not grab it back from the instance that is replacing it)."""
     conn.execute(
         "INSERT INTO instances(instance, first_seen_at, last_seen_at) VALUES (?, ?, ?)"
         " ON CONFLICT(instance) DO UPDATE SET last_seen_at=excluded.last_seen_at",
@@ -158,7 +164,8 @@ def touch(conn: sqlite3.Connection, cfg: Config, instance: str, role: str, now: 
     holder, seen = c["lease_instance"], c["lease_seen_at"]
     # Sticky (wave-2 cross-feature ruling): the holder keeps the lease until it is silent for longer than
     # lease_timeout_s. Any other instance polling as inserter meanwhile is an observer.
-    take = holder == instance or holder is None or seen is None or now - seen > cfg.lease_timeout_s
+    free = holder is None or seen is None or now - seen > cfg.lease_timeout_s
+    take = holder == instance or (free and may_take)
     if take:
         if holder != instance:
             log.info("lease taken", extra={"instance": instance, "previous": holder})
@@ -169,6 +176,16 @@ def touch(conn: sqlite3.Connection, cfg: Config, instance: str, role: str, now: 
         return "inserter"
     conn.execute("UPDATE cursors SET last_poll_at=? WHERE role='inserter'", (now,))
     return "observer"
+
+
+def release(conn: sqlite3.Connection, instance: str, now: float) -> bool:
+    """F6b: the holder gives the lease up (clean shutdown). A non-holder's release is a no-op."""
+    c = _cursor_row(conn)
+    if c["lease_instance"] != instance:
+        return False
+    conn.execute("UPDATE cursors SET lease_instance=NULL, lease_seen_at=NULL WHERE role='inserter'")
+    log.info("lease released", extra={"instance": instance})
+    return True
 
 
 def holder(conn: sqlite3.Connection, cfg: Config, now: float) -> tuple[str, float] | None:
