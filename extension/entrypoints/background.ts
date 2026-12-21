@@ -17,7 +17,7 @@ import { SERVICE_UNREACHABLE } from '../lib/upload-health';
 import { DEFAULT_SERVICE, listReviews, POLL_UNREACHABLE_AFTER, pollService, STATUS_UNAVAILABLE_AFTER, validServiceBase, type ServiceStatus } from '../lib/api';
 import * as A from '../lib/alerts';
 import type { AlertCode } from '../lib/alert-codes';
-import { noInputAlert, tabLabel, type InputHealth } from '../lib/input-guard';
+import { noInputAlert, noSound, tabLabel, type InputHealth } from '../lib/input-guard';
 
 const STATUS_UNAVAILABLE: AlertCode = 'STATUS_UNAVAILABLE';
 const ALERT_FAILED: AlertCode = 'ALERT_FAILED';
@@ -143,6 +143,7 @@ export default defineBackground(() => {
     return badgeFor({
       armed: st.armed,
       inMark: !!st.inMark,
+      noInput: !!st.armed && noSound(st.input),
       pending: sum.pending,
       dead: sum.deadUnacked,
       alert: act[0],
@@ -424,6 +425,7 @@ export default defineBackground(() => {
     const message = noInputAlert(h, audible, await hotkey());
     if (message) await raise(CAPTURE_NO_INPUT, message, 'capture');
     else await resolveAlert(CAPTURE_NO_INPUT, 'capture');
+    await renderBadge(); // NO♪ / REC / ON follow the input
     return { ok: true, alert: !!message };
   }
 

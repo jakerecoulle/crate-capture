@@ -1,7 +1,7 @@
 // F3b: input meter (worklet) + input health / CAPTURE_NO_INPUT decision.
 import { describe, expect, it } from 'vitest';
 import { InputMeter } from '../../public/ring-worklet.js';
-import { inputHealth, NO_INPUT_AFTER_MS, noInputAlert, shouldReport, NO_INPUT_RESEND_MS, tabLabel } from '../../lib/input-guard';
+import { inputHealth, NO_INPUT_AFTER_MS, noInputAlert, noSound, shouldReport, NO_INPUT_RESEND_MS, tabLabel } from '../../lib/input-guard';
 
 const SR = 44100;
 const q = (v: number) => [new Float32Array(128).fill(v), new Float32Array(128).fill(v)];
@@ -142,5 +142,19 @@ describe('tabLabel', () => {
     expect(tabLabel({ title: 'x'.repeat(80), url: 'https://a.b/' })).toMatch(/^"x{57}…" \(a\.b\)$/);
     expect(tabLabel({ url: 'https://a.b/' })).toBe('a.b');
     expect(tabLabel(undefined)).toBe('an unknown tab');
+  });
+});
+
+describe('noSound (one signal for the popup banner and the badge)', () => {
+  it('dead input or nothing heard since arming', () => {
+    expect(noSound(undefined)).toBe(false);
+    expect(noSound({ no_input: true, sound_s: 9 })).toBe(true);
+    expect(noSound({ no_input: false, sound_s: 0 })).toBe(true);
+    expect(noSound({ no_input: false, sound_s: 0.1 })).toBe(false);
+  });
+  it('shouldReport fires on the first sound since arming (badge leaves NO♪ at once)', () => {
+    const h = { no_input: false, sound_s: 0.2 } as any;
+    expect(shouldReport({ noInput: false, at: 0, noSound: true }, h, 1)).toBe(true);
+    expect(shouldReport({ noInput: false, at: 0, noSound: false }, h, 1)).toBe(false);
   });
 });

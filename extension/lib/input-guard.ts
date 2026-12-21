@@ -74,9 +74,15 @@ export function inputHealth(s: MeterSample, sampleRate: number, track: TrackInfo
 }
 
 /** Send the state to the background now? On every change of no_input, and every NO_INPUT_RESEND_MS while no input. */
-export function shouldReport(prev: { noInput: boolean; at: number } | undefined, h: InputHealth, now: number): boolean {
+/** The popup banner and the badge say "no sound" when this is true (one signal for both, quality review). */
+export function noSound(h: { no_input?: boolean; sound_s?: number } | undefined): boolean {
+  return !!h && (h.no_input === true || h.sound_s === 0);
+}
+
+export function shouldReport(prev: { noInput: boolean; at: number; noSound?: boolean } | undefined, h: InputHealth, now: number): boolean {
   if (!prev) return true;
   if (prev.noInput !== h.no_input) return true;
+  if (prev.noSound !== undefined && prev.noSound !== noSound(h)) return true; // first sound since arming: badge update
   return h.no_input && now - prev.at >= NO_INPUT_RESEND_MS;
 }
 

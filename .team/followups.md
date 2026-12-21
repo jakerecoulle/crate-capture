@@ -83,3 +83,9 @@
 ## F13 alerts, assurance minors (2026-12-21)
 - notify_system has no production caller yet. Wire it from the service's system-red paths. Minor.
 - No real banner was seen on screen in CI. The user confirmed banners appear on their Mac. Minor.
+
+## F3b silent capture, assurance minors (2026-12-21, assurance.md @ 8a21c15)
+- EMPTY_INPUT means at least 3 s of empty input channels while armed, not empty input in the marked region; region silence is SILENT_CAPTURE (peak 0). Align the spec wording with the code. Minor. Owner: leader.
+- A fresh arm has sound_s 0, so the popup and badge show the no-sound warning (NO♪) until the first audio arrives, which can flash briefly at start. Consider a short grace period. Minor. Owner: F3b author.
+- No real-browser popup/badge run locally (audio rule). Add an e2e with stubbed capture. Minor. Owner: assurance.
+- The tsc --noEmit errors reported were in node_modules types only, not in F3b. Minor. Owner: none (note).

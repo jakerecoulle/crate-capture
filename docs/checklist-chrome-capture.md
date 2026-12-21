@@ -15,7 +15,7 @@ Just tell Claude the numbers that passed or failed, e.g. "2–5 ok, 6 failed". C
 - [ ] 4. While capturing, did the tab keep playing normally? ✅ No echo, no drop in volume.
 - [ ] 5. In the popup, click **Save last 30 s** (a single ⌃⇧S press only sets a start mark; nothing is saved until the second press). ✅ You get the last 30 s.
 - [ ] 6. Click into another app, like Finder, and press **⌘⇧9**. ✅ It still marks the capture.
-- [ ] 7. Mute the tab (right-click the tab › Mute site), then capture. ✅ A 🔴 "silent capture" appears within 1 s.
+- [ ] 7. Mute the tab (right-click the tab › Mute site), then capture. ✅ The capture is still recorded with sound (muting a tab does not silence tab capture), there is **no** silent-capture alert, and the popup's last capture shows a normal peak (not "silence").
 
 **Only if you have an audio interface or Bluetooth headphones (optional)**
 - [ ] 8. Set your output to 48 or 96 kHz and capture. ✅ The WAV plays at the right speed and length.

@@ -2,7 +2,8 @@
 // Precedence (wave2-rulings F9, highest first):
 //   1. unresolved red alert (lastAlert → ERR, silent last capture → SIL)
 //   2. unacknowledged dead letters (N!)
-//   3. REC (red) while a mark is open: transient and user-initiated (leader D5 ruling; F3b: REC, so the
+//   3. NO♪ (amber) while armed with no sound reaching the recorder (F3b quality), else
+//      REC (red) while a mark is open: transient and user-initiated (leader D5 ruling; F3b: REC, so the
 //      user sees that it is recording; errors above still win)
 //   4. needs_review: red count on red, else yellow count on amber
 //   5. calibrating dot (appended to the idle text)
@@ -21,6 +22,8 @@ export const COLORS = {
 export interface BadgeInput {
   armed: boolean;
   inMark: boolean;
+  /** armed, but no sound is reaching the recorder (input-guard noSound: same signal as the popup banner) */
+  noInput?: boolean;
   pending: number; // pending + uploading
   dead: number; // dead letters not yet acknowledged
   alert?: { code: string; message?: string }; // newest active alert condition
@@ -73,6 +76,10 @@ export function badgeFor(s: BadgeInput): Badge {
       title: `crate-capture: ${plural(s.dead, 'capture')} rejected by the service (open the popup: Download WAV / Retry)${tail}`,
       level: 2,
     };
+  }
+  if (s.armed && s.noInput) {
+    // Quality review: never REC (or ON) while nothing is being recorded. Red errors and dead letters still win.
+    return { text: 'NO♪', color: COLORS.amber, title: `crate-capture: no sound reaching the recorder${s.inMark ? ' (in mark set)' : ''}: play the sample in the armed tab, or re-arm it${tail}`, level: 3 };
   }
   if (s.armed && s.inMark) {
     return { text: 'REC', color: COLORS.red, title: `crate-capture: recording (in mark set), mark again to save${tail}`, level: 3 };

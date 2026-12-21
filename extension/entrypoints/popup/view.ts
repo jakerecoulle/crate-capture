@@ -3,7 +3,7 @@
 import type { ServiceStatus, ReviewItem } from '../../lib/api';
 import type { OutboxSummary } from '../../lib/uploader';
 import { explain } from '../../lib/uploader';
-import { RECEIVING_MAX_SILENT_S } from '../../lib/input-guard';
+import { noSound, RECEIVING_MAX_SILENT_S } from '../../lib/input-guard';
 
 export function esc(s: unknown): string {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -78,7 +78,7 @@ export function statusHtml(
   if (!st?.armed) return `<div class="status off">Not armed<div class="small">${press('on the tab that plays')}</div></div>`;
   const where = esc(st.tab?.label ?? `tab ${st.tabId}`);
   const other = activeTabId !== undefined && st.tabId !== activeTabId ? ' <span class="small">(not this tab)</span>' : '';
-  const dead = !!st.input && (st.input.no_input === true || st.input.sound_s === 0);
+  const dead = noSound(st.input);
   const time = st.inMark ? ` <span class="time">${elapsed(now - st.inMark.at)}</span>` : '';
   if (dead) {
     return `<div class="status nosound">⚠ No sound reaching the recorder${time}<div class="small">Armed: ${where}${other}. Play the sample in this tab; if it is playing, re-arm it${hotkey ? ` (${key})` : ''}.</div></div>`;

@@ -117,3 +117,18 @@ describe('F9-B08 counts', () => {
     expect(b({ calibrating: true }).title).toMatch(/calibrating/);
   });
 });
+
+describe('F3b quality: badge follows input health', () => {
+  const base = { armed: true, inMark: true, pending: 0, dead: 0, statusOk: true };
+  it('in mark with no sound reaching the recorder → NO♪ amber, never REC', () => {
+    const r = badgeFor({ ...base, noInput: true });
+    expect(r).toMatchObject({ text: 'NO♪', color: COLORS.amber, level: 3 });
+  });
+  it('armed (no mark) with no sound → NO♪, not ON', () => expect(badgeFor({ ...base, inMark: false, noInput: true }).text).toBe('NO♪'));
+  it('sound flowing → REC', () => expect(badgeFor({ ...base, noInput: false }).text).toBe('REC'));
+  it('red errors and dead letters still win', () => {
+    expect(badgeFor({ ...base, noInput: true, alert: { code: 'CAPTURE_NO_INPUT' } }).text).toBe('ERR');
+    expect(badgeFor({ ...base, noInput: true, dead: 2 }).text).toBe('2!');
+  });
+  it('not armed: ignored', () => expect(badgeFor({ ...base, armed: false, inMark: false, noInput: true }).text).toBe('OFF'));
+});

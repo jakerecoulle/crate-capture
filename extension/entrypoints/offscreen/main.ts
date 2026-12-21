@@ -14,7 +14,7 @@ import { failureMessage, guardCapture, markLatencyMs, startWatchdog } from '../.
 import { createRingClient, RING_READ_TIMEOUT_MS, type RingClient } from '../../lib/ring-client';
 import { createMarkController } from '../../lib/mark-controller';
 import { checkDurability } from '../../lib/storage';
-import { INPUT_POLL_MS, inputHealth, shouldReport, type InputHealth, type MeterSample } from '../../lib/input-guard';
+import { INPUT_POLL_MS, inputHealth, noSound, shouldReport, type InputHealth, type MeterSample } from '../../lib/input-guard';
 
 const RING_SECONDS = 180;
 const MAX_EVENTS = 64;
@@ -66,7 +66,7 @@ function trackInfo() {
  * (no channels, or digital silence >= 3 s) to the background, which goes red before the user marks.
  */
 function startInputMonitor(tabId: number, baseEmpty: number) {
-  let prev: { noInput: boolean; at: number } | undefined;
+  let prev: { noInput: boolean; at: number; noSound?: boolean } | undefined;
   let busy = false;
   const timer = setInterval(async () => {
     if (busy || !ctx) return;
@@ -79,7 +79,7 @@ function startInputMonitor(tabId: number, baseEmpty: number) {
       const now = Date.now();
       if (shouldReport(prev, h, now)) {
         if (h.no_input && !prev?.noInput) void log('warn', 'CAPTURE_NO_INPUT', { tabId, ...h });
-        prev = { noInput: h.no_input, at: now };
+        prev = { noInput: h.no_input, at: now, noSound: noSound(h) };
         void chrome.runtime.sendMessage({ target: 'background', type: 'input-health', tabId, health: h }).catch(() => undefined);
       }
     } catch {
