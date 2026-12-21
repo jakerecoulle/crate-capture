@@ -12,3 +12,5 @@
 - (minor, F1/F4) Set `CRATE_CI=1` in the CI service job, and make S-KEY `load_checkpoint` refuse to run when it is set, so an unmarked test can't load non-commercial weights. (F1 review m4)
 - (minor, F15) Make plist-lint fail when `scripts/launchd/` exists but the template doesn't. Tell F15 the template path. (F1 review m5)
 - (minor, F1) Cache Playwright browsers in capture-e2e; use `!cancelled()` instead of `always()` for ci-ok. Check that a real docs-only PR runs no jobs. (F1 review m6–m8)
+- (major, F1) Now that ci.yml is on main, prove the path filters and the "skipped but changed" case against real main. The first docs-only PR, the first service-only PR and the first extension PR (F3) should each run only their own jobs. Record the result in F1 bench.md. (F1 assurance)
+- (decided, F1/#83) "A failing PR blocks merge" is rescoped to "ci-ok is red and the leader does not merge". Branch protection is unavailable on the free private plan. Close #83 with that note.
