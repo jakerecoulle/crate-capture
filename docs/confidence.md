@@ -168,6 +168,7 @@ constant is a fixed rule.
 | `BUFFER_UNREADABLE` | system | red | Captured audio unreadable: nothing was analyzed |
 | `INVALID_SIGNALS` | system | red | The signals contained NaN or infinity: nothing was scored |
 | `ALERT_FAILED` | system | info | The macOS notification could not be shown (level unchanged) |
+| `AUDIT_WRONG_GREEN` | system | red | A human review (audit, Needs review, /label) found a green wrong: alert, result unchanged |
 
 §4.4 of the spec used `EST_DISAGREE_META_RESOLVED`; Amendment M4 renamed it (`META_RESOLVED` for BPM,
 `KEY_META_RESOLVED` for key). The old name is never emitted. `EST_DISAGREE` is yellow for BPM and red for key.

@@ -1,0 +1,10 @@
+{
+  "review_id": "6a1d3b9f-4c8e-4d2f-8b7a-3e9c1f5d8b22",
+  "capture_id": "0193f2a4-6b1c-7d3e-9f00-4a5b6c7d8e9f",
+  "path": null,
+  "source": "label_page",
+  "bpm_verdict": "double",
+  "key_verdict": "wrong",
+  "atonal": true,
+  "downbeat_ok": false
+}
