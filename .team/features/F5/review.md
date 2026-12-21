@@ -94,3 +94,44 @@ it, but the leader should rule on the literal charter text; then add a table row
 | m2 consumers should show `warp_bpm` | **Fixed** (documented in `docs/confidence.md`) |
 | m3 no id ⇒ never audited | **Argued + documented**: audit samples captures only; `/analyze` results have no capture id. Covered by `test_a06` |
 | m4 green downbeat with null anchor | **Fixed**: falls back to the first beat ≥ 0 |
+
+## Re-review at b044f1e (main merged)
+
+Ran: `uv run --frozen pytest -q -m "not slow and not mac"`: 503 passed. Plus an adversarial script on band edges,
+WARP_UNAVAILABLE x OCTAVE_AMBIGUOUS, and the M2 ruling.
+
+**Previous findings:** B1 fixed (anchor past end, clip_len 0/negative/NaN ⇒ red `WARP_UNAVAILABLE`, name gets `?`).
+M1 fixed (NaN/inf ⇒ red `INVALID_SIGNALS` even with `validate=False`). M2 fixed per ruling (120/80/none and
+120/80/80 red `ESTIMATOR_CONFLICT`; 120/80/120 yellow `EST_DISAGREE`). m1, m2, m3, m4 addressed or documented.
+WARP_UNAVAILABLE + OCTAVE_AMBIGUOUS: red, `85.7 BPM? (171.4)`, correct.
+
+**Verdict: CHANGES REQUESTED** (one new blocker, one major).
+
+### Blocker
+
+**RB1. OCTAVE_AMBIGUOUS tests `value`, but the name and the warp use `warp_bpm`.** `scoring/fuse.py:113`.
+When Samplette is `same` as A (2 %), value = Samplette while warp_bpm = A. Observed:
+BT 94 / ES 94 / meta 95.8 ⇒ **green `94 BPM · D min`**, a tempo inside the 70–95 band shown green, which is
+the exact octave error the user's rule exists to catch. (The reverse, A 96 / meta 94.5, goes yellow with a bogus
+`(192)`.) Fix: test the band on `warp_bpm` (what the user hears and reads). Add the row
+`A 94, meta 95.8 ⇒ yellow OCTAVE_AMBIGUOUS` and a property: `70 ≤ warp_bpm ≤ 95 ⇒ bpm not green`.
+
+### Major
+
+**RM1. The band edges are tested on the raw float, but the name rounds.** `scoring/fuse.py:113` with
+`naming.py` `fmt_bpm`. BT=ES=95.03 or 95.05 ⇒ green `95 BPM`; 69.96 ⇒ green `70 BPM`. The clip says 95 and is
+green, which visibly contradicts "70–95 is never green". Fix: compare the band against the displayed value
+(`float(fmt_bpm(warp_bpm))`), or widen it by `round_tol`; add edge rows 69.95/69.96/95.04/95.05/95.06.
+
+**RM2. `clip_len_s = inf` is green with infinite marker times.** `scoring/warp.py:62` checks `clip_len_s > 0`
+but not finiteness, so the end marker is `(inf, inf)`: green, and not valid JSON for the device. Fix: treat
+non-finite `clip_len_s` like ≤ 0 (`WARP_UNAVAILABLE`), and add the row.
+
+### Minor
+
+- rm1. `scoring/naming.py:36`: the `2 * warp_bpm` override runs whenever `octave_ambiguous` is set, even when
+  the ambiguity came from `value` and not the warp. 120/80/80 is named `120 BPM? (240)`, hiding the real
+  alternative 80. It goes away once RB1 tests `warp_bpm`; otherwise apply the override only when warp_bpm is in
+  the band.
+- rm2. 120/80/80 lists `META_DISAGREE` while `bpm.value` = 80 = Samplette. This is consistent with the
+  conflict, but the reason text ("disagrees with the analysis") reads oddly next to a Samplette value. Optional.
