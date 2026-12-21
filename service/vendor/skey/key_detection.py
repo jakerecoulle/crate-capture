@@ -205,6 +205,10 @@ def load_checkpoint(checkpoint_path: str | Path | None = DEFAULT_CHECKPOINT_PATH
     if checkpoint_path is None:
         checkpoint_path = DEFAULT_CHECKPOINT_PATH
 
+    # crate-capture patch P2: CI must never load the non-commercial weights (see PATCHES.md)
+    if os.environ.get("CRATE_CI") == "1":
+        raise RuntimeError("S-KEY weights are non-commercial: loading is refused when CRATE_CI=1")
+
     logging.info(f"Loading checkpoint from {checkpoint_path}")
     if not os.path.exists(str(checkpoint_path)):
         raise FileNotFoundError(f"Checkpoint file {checkpoint_path} does not exist.")

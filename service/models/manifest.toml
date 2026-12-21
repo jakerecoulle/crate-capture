@@ -1,0 +1,17 @@
+# Model files fetched once by `crate-capture fetch-models` (F4 estimators/fetch.py).
+# Analysis never downloads: it loads the sha-verified local file or fails.
+# urls are tried in order; every url must be https. sha256 is lowercase hex.
+
+[beat_this_final0]
+file = "beat_this-final0.ckpt"
+sha256 = "8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8eb8331"
+size = 81058141
+version = "beat-this==1.1.0 final0"
+urls = [
+  "https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/final0.ckpt",
+  # Mirror (release asset). The repo is private: unauthenticated fetches 404 until F19 publishes
+  # a public mirror or CI passes a token (test plan E4).
+  "https://github.com/jakerecoulle/crate-capture/releases/download/models-v1/beat_this-final0.ckpt",
+]
+# Already-downloaded copies that may be reused (copied + sha-checked, never trusted blindly).
+local_candidates = ["~/.cache/torch/hub/checkpoints/beat_this-final0.ckpt"]
