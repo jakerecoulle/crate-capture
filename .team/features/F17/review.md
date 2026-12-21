@@ -1,0 +1,95 @@
+# F17 peer review: reviews, /label page, `crate-golden export`
+
+Reviewer: developer (peer). Branch `team/f17-reviews` @ fb7044f, PR #103. Date 2026-12-21.
+
+**Verdict: CHANGES REQUESTED.** Two blocking findings. Both come from one root cause: a bare Apply is
+treated as an answer. The fixes are small and local to `reviews.py`. Everything else checked holds up.
+
+## What I ran
+- `make test` equivalent: **1505 passed**, 24 deselected. `ruff check` clean, `ruff format --check` clean.
+- Playwright bench (`label_bench.mjs`), run twice: all checks PASS. Actions per clip were
+  `[5,5,6,4,4,5,5,5,5,4]` and `[5,4,6,5,4,4,4,4,4,4]` (see S3).
+- Throwaway probe tests (deleted, not committed) against the real app through TestClient: bare Apply,
+  repeats with new ids, the wrong-green alert count, origin/Host/content-type attacks, and an XSS title.
+
+## Blocking
+
+**B1. A bare Apply clears `audit` and `needs_review` and drops the capture from the queue.**
+`reviews.py:192-201` `answered()` counts any non-skip verdict, `source=apply` included. It is used at
+`api/reviews.py:93-101` (flag clearing) and `api/label.py:139` (the "labelled" test for group 2).
+- Failure: a green audit capture gets `POST {source: apply, capture_id, bpm_verdict: correct,
+  key_verdict: correct}`. The response is 201 and `audit` goes 1 -> 0 (probe P1). The same body on a
+  yellow octave capture takes `needs_review` 1 -> 0 (P1b).
+- Effect on R1: Apply is the normal flow in Live, so applied greens leave the 1-in-5 audit without a
+  human verdict. The audit sample becomes biased toward clips the user did not apply, and a yellow
+  disappears from Needs review with no label. F14 A3 says a bare Apply "is NOT a label", so it must not
+  clear anything. The service has to enforce this itself, because the F14 device has not landed yet
+  and may send these bodies.
+- Fix: one helper, e.g. `effective(body)`, that reduces an apply body to its user-chosen dimensions
+  (the same rule as `resolve`). Use it in `answered`, flag clearing and the queue. Tests: a bare apply
+  keeps `audit=1` and `needs_review=1`, and the item stays in the queue.
+
+**B2. Paths where a bare Apply still becomes gold.**
+(a) `reviews.py:308`: `resolve()` returns `downbeat_ok` whatever the source. An apply body with
+`downbeat_ok: true` and correct/correct exports a gold row `source=apply, downbeat_ok=true` (probe P2).
+(b) `reviews.py:270-275`: `_user_chosen_bpm/_key` treat any `true_bpm`/`true_key` as chosen. Apply with
+`correct` + `true_bpm=120.01` (the shown value) + `true_key="D minor"` (the shown key) exports gold and
+counts toward "gold greens 1 of 30" (P2).
+- Why this is a bare Apply: `check_consistent` (`reviews.py:166-186`) already forces `correct` to mean
+  "value ~= shown". So apply + correct + a value is by construction "the user did not change it". A
+  device that always attaches the values it applied gives self-confirming greens, which is exactly
+  what F14 A3 exists to prevent. `test_export.py` T08 currently asserts this case *is* gold
+  ("value chosen"). That test needs to flip, or the leader needs to rule explicitly that picking the
+  shown value counts.
+- Fix: for `source=apply`, a dimension is user-chosen only when its verdict is not `correct` (so it is
+  wrong/double/half/relative/atonal, or a value that differs from shown). Drop `downbeat_ok` from apply
+  bodies, because Apply in Live has no downbeat choice. Add tests for (a) and (b).
+
+## Should fix
+
+**S1. A stale clip silently keeps its previous gold row.** `golden/export.py:303-311` replaces rows only
+for clips exported in this run. If a clip was exported earlier and is now `stale` (the pinned stamp moved,
+or the latest capture is unstamped), the old `labels.csv` row and old snapshot are carried forward, even
+when newer reviews of that clip disagree with them. The two stay consistent with each other, so `eval`
+will not catch it. The report shows the clip as stale but does not say an older gold label is still live.
+Add a "kept from previous export" line per clip, or drop those rows when newer reviews exist.
+
+**S2. Repeats with a new `review_id` are stored as new rows.** Dedupe at `api/reviews.py:45-49` is by
+`review_id` only. In probe P3, three identical needs_review posts with fresh ids gave 3 rows and 3
+`review.changed` events, but still **one** gold row. So gold is safe, because export merges per clip
+and dimension. The row and event noise remains (the poller and hub wake once per row). Either dedupe
+identical canonical bodies per (capture, source) or document in `docs/labeling.md` that F14 must reuse
+the `review_id` on retry. Not blocking: no duplicate gold.
+
+**S3. The bench action counts do not reproduce.** `scripts/bench/label_bench.mjs:100` clicks Play when
+`__label.src === null`, but `src` is null while the next WAV is still decoding (`label.mjs:338-355`). The
+bench then counts an extra "Play" and toggles the loop. Wait for the load, for example with an
+`S.loading` flag, before deciding. `bench.md` should report a range, not one run. T72 still passes (at
+most 6).
+
+## Nits
+- N1 `api/reviews.py:30-37`: `_capture_for_path` realpaths every capture inside the write transaction.
+  That is O(n) syscalls under the lock. Fine at 100s of captures; index by clip path later.
+- N2 `golden/export.py:125-134,265`: when `clip.wav` is missing, the stand-in hash is written as
+  `audio_sha256`. Name it as a stand-in or skip the clip.
+- N3 `golden/export.py:269-274`: a merged row takes the source of its newest dimension, so bpm from
+  `audit` plus key from `apply` is exported as `apply`. F11 counts audits by source, so provenance can be
+  lost.
+- N4 `web/__init__.py:25`: `GET /v1/captures/{id}` is not in the Sec-Fetch-Site block. Another site
+  cannot read it without CORS, so this only matters for consistency with audio.
+
+## Verified OK (with evidence)
+| Check | Result |
+|---|---|
+| Prefill never gold without a click | Page: "Use this" is the only path (`label.mjs:496-497`); text via `textContent`; Save needs play + answer; Enter/Space never save (bench T07 PASS) |
+| 409 `REVIEW_CONFLICT`, first wins | `api/reviews.py:45-49` inside `store.tx()` (lock-serialised); T20 and T29 pass |
+| Analysis failures never gold | `failure_result` has no `signals`, so export lists `no_signals` (`export.py:241`); `correct/double/half` without a shown value gives 400 (`reviews.py:164`); `received/analyzing/analysis_failed` gives 409 |
+| AUDIT_WRONG_GREEN | Red system code registered; P5: 2 green captures called wrong, 3 wrong reviews -> exactly 2 red alerts, `wrong_green: 2`, 2 `last_errors` entries |
+| Export writes nothing unmatched | Path-only reviews with no capture are listed, never written; a stamp mismatch is listed as stale and not written; labels are written last after the strict re-read |
+| CSRF from any page | `Origin: https://evil.example` 403; `127.0.0.1:8080` 403; `null` 403; `text/plain`, form, multipart and `application/json+x` 415; no CORS headers, and the preflight gets 403 |
+| No-Origin cross-site | `Sec-Fetch-Site: cross-site/same-site` gives 403 on reviews, queue and audio (bench T41/T43 PASS in Chromium) |
+| DNS rebinding | `Host: evil.example:47823` gives 421 on `/v1/reviews` and `/label` |
+| Self-origin scope | Allowed on the page routes only; `POST /v1/captures`, `/v1/status`, `/v1/events` and redeliver with the self origin give 403 |
+| XSS from Samplette title | The queue returns the title as JSON data; the page has no `innerHTML`/`insertAdjacentHTML` sinks; CSP `script-src 'self'`; bench T47 PASS |
+| Framing | `frame-ancestors 'none'` + `X-Frame-Options: DENY` (bench T45 PASS) |
+| app.py edit minimal | 1 import + 4 lines replace 10 (net -6); `health.py` -7 lines |
