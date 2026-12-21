@@ -18,7 +18,7 @@ Make the 4-minute click file for L17 in a temp folder (not your music):
 
 ## First checks on load (note the result in the table)
 - **L14a** Drag `device/CrateCapture.amxd` from Finder onto the Master track of the new set. Max console: `panel f14-1 attached`, no red lines.
-- **L14b** node.script accepts the absolute script path baked in by the generator (if not: copy `device/src/node` next to the .amxd and rebuild with that path; report it).
+- **L14b** node.script finds `node_main.mjs` next to the .amxd (the device holds no absolute path; `install` puts the .amxd in `device/`, beside `node_main.mjs`, `src/node/`, `lom.js`, `observe.js`). If not found: report it; F15 must then copy `src/node` + `node_main.mjs` beside the installed .amxd (F15 interface item).
 - **L14c** node.script's right outlet sends `running 1` (the supervisor depends on that message name).
 
 ## Rows
@@ -33,7 +33,7 @@ Make the 4-minute click file for L17 in a temp folder (not your music):
 | L21 Yellow and red (T86) | Upload a fixture capture to the tmp-HOME service (yellow, then red). | Listed in Needs review, red first; red also gives the notification (F13) and the badge (F9). |
 | L22 Audit (T87) | Calibrating service; a capture whose id tail hex % 5 == 0. | Listed under Audit; "Confirm both" posts `source=audit`; it leaves the list. Answer x2 on another: red "A green was wrong" banner until "Got it". |
 | L23 Inbox (T88) | Quit Live, make 3 captures, reopen a new set with the device. | Inbox shows them; Insert one, Insert all (rest), Dismiss one yellow: it stays in Needs review. |
-| L24 Node killed (T89) | `pkill -f main.mjs` (only the device's node process). | Status shows restarting; back within ~10 s; a capture made meanwhile arrives once. Kill 6 times in 5 min: "click to restart"; Restart Node works. |
+| L24 Node killed (T89) | `pkill -f node_main.mjs` (only the device's node process). | Status shows restarting; back within ~10 s; a capture made meanwhile arrives once. Kill 6 times in 5 min: "click to restart"; Restart Node works. |
 | L25 Orphan (T90) | Hard to force in Live; skip unless an executor timeout happens. | A failed insert leaves a red `? capture failed` track; nothing deleted. |
 | L26 Guardrails (T91) | After all rows. | Other tracks, tempo, transport unchanged; the set was never saved by the device. |
 | L27 Disk safety (T92) | `touch $TMPDIR/f14-marker` before; after, a read-only `find` of the Ableton Music and Preferences folders with `-newer $TMPDIR/f14-marker`. | Nothing listed. |

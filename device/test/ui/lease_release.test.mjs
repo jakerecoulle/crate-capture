@@ -71,3 +71,39 @@ test("F6b client.releaseLease posts {instance} to /lease/release", async () => {
   await c.releaseLease(INSTANCE);
   assert.deepEqual(seen, [["http://127.0.0.1:1/v1/lease/release", "POST", { instance: INSTANCE }]]);
 });
+
+// ------------------------------------------------------------------ review S2: the TTL comes from the service
+const HOLDER = "99999999-2222-4333-8444-555555555555";
+function observerClient({ pollTtl, statusTtl, silentS }) {
+  const c = mockClient({ lease: "observer" });
+  const poll = c.poll;
+  c.poll = (o) => poll(o).then((r) => (pollTtl ? { ...r, ttl_s: pollTtl } : r));
+  c.status = async () => { c.calls.push("status"); return { inserter: { instance: HOLDER, last_seen_s: silentS, ...(statusTtl ? { ttl_s: statusTtl } : {}) } }; };
+  return c;
+}
+async function takesOver(client) {
+  const logs = [];
+  const brain = createBrain({ client, lom, instance: INSTANCE, config: { pollTimeoutS: 1, observerCheckMs: 30 }, log: (l, m) => logs.push([l, m]) });
+  brain.start();
+  await new Promise((r) => setTimeout(r, 200));
+  const ttl = brain.state().leaseTtlS;
+  await brain.stop();
+  return { took: logs.some(([, m]) => /taking the inserter lease/.test(m)), ttl };
+}
+
+test("S2 no hard-coded 20 s: a holder silent 45 s is kept with the 60 s fallback", async () => {
+  const r = await takesOver(observerClient({ silentS: 45 }));
+  assert.equal(r.took, false);
+  assert.equal(r.ttl, null);
+});
+
+test("S2 the poll's ttl_s (30 s) is used: a holder silent 45 s is taken over", async () => {
+  const r = await takesOver(observerClient({ pollTtl: 30, silentS: 45 }));
+  assert.equal(r.ttl, 30);
+  assert.equal(r.took, true);
+});
+
+test("S2 /status inserter.ttl_s wins over the poll's", async () => {
+  const r = await takesOver(observerClient({ pollTtl: 30, statusTtl: 50, silentS: 45 }));
+  assert.equal(r.took, false);
+});

@@ -29,7 +29,7 @@ export const DEFAULTS = Object.freeze({
   pageSize: 50,               // T24/T37
   confirmAllOver: 10,         // T37
   auditLimit: 500,
-  leaseTtlS: 60,              // §3.3; /status.inserter.ttl_s wins when present (F6b)
+  leaseTtlS: 60,              // fallback only (same as the brain): the poll's ttl_s, then /status inserter.ttl_s, win (F6b)
 });
 export const KEY_TONICS = Object.freeze(["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]);
 export const KEY_NAMES = Object.freeze(KEY_TONICS.flatMap((t) => [`${t} major`, `${t} minor`]));
@@ -342,6 +342,8 @@ export function failedExistingName(original) {
   if (o.startsWith("? ")) return o;
   return o ? sanitizeName(`? ${o}`) : "?";
 }
+// The tempo the clip name shows (name BPM == warp BPM); x2 and /2 apply to it, in the name and the label.
+export const overrideBase = (result) => (isNum(result?.bpm?.warp_bpm) ? result.bpm.warp_bpm : result?.bpm?.value);
 export const realMarkerCount = (markers) => Math.max(0, (Array.isArray(markers) ? markers.length : 0) - 1);  // minus Live's tail
 
 // override = {bpm: "double"|"half"|null, key: "<Tonic> major|minor"|null}
@@ -364,7 +366,7 @@ export function planApply({ result, analyzed, override = null, confirmReplace = 
     const [bpmPart0, keyPart0 = "?? key"] = sanitizeName(result.display.clip_name).replace(/ [!?]$/, "").split(SEP);
     let bpmPart = bpmPart0, keyPart = keyPart0.replace(/ !$/, "");
     if (ov.bpm) {
-      const base = isNum(result.bpm?.warp_bpm) ? result.bpm.warp_bpm : result.bpm?.value;
+      const base = overrideBase(result);
       if (!isNum(base)) return { ok: false, code: "NO_VALUE", message: "no tempo to double or halve" };
       if (!markers.length) return { ok: false, code: "NO_WARP", message: "no warp to rescale" };
       const f = ov.bpm === "double" ? 2 : 0.5;
@@ -539,6 +541,7 @@ export function createUi({ brain, client, out = () => {}, config = {}, now = () 
   let unregister = null;
   const waiters = new Map();        // capture_id -> resolve(outcome) for inserts
   const orphans = new Map();        // seq -> {track_name, tries, at}
+  const postedLabels = new Set();   // "clip_id|bpm|value", "clip_id|key|name": labels already saved
 
   function later(fn, ms) { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; }
   function cancel(t) { if (t) { clearTimeout(t); timers.delete(t); } }
@@ -589,7 +592,8 @@ export function createUi({ brain, client, out = () => {}, config = {}, now = () 
       const wg = Number(st?.audit?.wrong_green);
       if (Number.isInteger(wg) && wg >= 0) s.wrongGreen.count = wg;
       const ins = st?.inserter;
-      const ttl = isNum(ins?.ttl_s) ? ins.ttl_s : cfg.leaseTtlS;
+      const fromBrain = brain?.state?.().leaseTtlS;
+      const ttl = isNum(ins?.ttl_s) ? ins.ttl_s : isNum(fromBrain) ? fromBrain : cfg.leaseTtlS;
       s.lease.waitS = s.lease.observer && ins && isNum(ins.last_seen_s) && ins.instance !== brain?.instance
         ? Math.max(0, Math.ceil(ttl - ins.last_seen_s)) : 0;
     } catch { /* lists carry the down state */ }
@@ -813,7 +817,8 @@ export function createUi({ brain, client, out = () => {}, config = {}, now = () 
     if (!a.result) return { ok: false };
     a.override = { ...(a.override ?? {}) };
     if (dim === "bpm") a.override.bpm = value === "double" || value === "half" ? value : null;
-    if (dim === "key") a.override.key = value && KEY_NAMES.includes(value) ? value : null;
+    // picking the key the service already gave is not a change (review N1)
+    if (dim === "key") a.override.key = value && KEY_NAMES.includes(value) && value !== a.result.key?.value ? value : null;
     if (!a.override.bpm && !a.override.key) a.override = null;
     paint();
     return { ok: true };
@@ -857,28 +862,41 @@ export function createUi({ brain, client, out = () => {}, config = {}, now = () 
     } else if (res?.error?.code === "SELECTION_CHANGED") out = { ok: false, error: "SELECTION_CHANGED", message: "the selection changed: nothing was written" };
     else out = { ok: false, error: res?.error?.code ?? "OP_FAILED", message: `Apply failed: ${res?.error?.code ?? "?"} ${res?.error?.message ?? ""}`.trim() };
     a.applyMessage = out.message;
-    if (out.ok && plan.labelled) out.label = await postApplyLabel(plan);
+    if (out.ok && plan.labelled) out.label = await postApplyLabel();
     updateApplyEnabled();
     paint();
     return { ...out, plan, res };
   }
   // A3: only an Apply with a value the user changed is a label (source=apply).
-  async function postApplyLabel(plan) {
+  // One label per (clip, dimension, value): a repeated Apply never posts the same decision twice (review S1).
+  // F17 should also dedupe on the service side (same path + dimension + value).
+  async function postApplyLabel() {
     const a = s.analysis, ov = a.override ?? {};
-    const body = { review_id: a.labelId ?? (a.labelId = uuid()), capture_id: null, path: a.analyzed.file_path, source: "apply",
-      bpm_verdict: "skip", key_verdict: "skip" };
+    const body = { review_id: null, capture_id: null, path: a.analyzed.file_path, source: "apply", bpm_verdict: "skip", key_verdict: "skip" };
+    const keys = [];
+    const clip = a.analyzed.clip_id;
     if (ov.bpm) {
-      const base = a.result.bpm?.value;
-      body.bpm_verdict = ov.bpm; body.true_bpm = Math.round((ov.bpm === "double" ? base * 2 : base / 2) * 1000) / 1000;
+      const base = overrideBase(a.result);   // the same base the clip name uses (review S4)
+      const v = Math.round((ov.bpm === "double" ? base * 2 : base / 2) * 1000) / 1000;
+      const k = `${clip}|bpm|${v}`;
+      if (!postedLabels.has(k)) { body.bpm_verdict = ov.bpm; body.true_bpm = v; keys.push(k); }
     }
     if (ov.key) {
-      if (ov.key === relativeKey(a.result.key?.value)) { body.key_verdict = "relative"; body.true_key = ov.key; }
-      else if (ov.key !== a.result.key?.value) { body.key_verdict = "wrong"; body.true_key = ov.key; }
-      else body.key_verdict = "correct";
+      const k = `${clip}|key|${ov.key}`;
+      if (!postedLabels.has(k)) {
+        if (ov.key === relativeKey(a.result.key?.value)) { body.key_verdict = "relative"; body.true_key = ov.key; }
+        else { body.key_verdict = "wrong"; body.true_key = ov.key; }
+        keys.push(k);
+      }
     }
+    if (!keys.length) { a.applyMessage += " | label already saved"; return { ok: true, skipped: true }; }
+    const sig = keys.join(";");
+    if (a.labelPending?.sig !== sig) a.labelPending = { sig, id: uuid() };   // a retry of the same label reuses its id
+    body.review_id = a.labelPending.id;
     try {
       await client.review(body);
-      a.labelId = null;
+      for (const k of keys) postedLabels.add(k);
+      a.labelPending = null;
       a.applyMessage += " | your change was saved as a label";
       return { ok: true, body };
     } catch (e) {
@@ -908,7 +926,7 @@ export function createUi({ brain, client, out = () => {}, config = {}, now = () 
       const res = await brain.exec({ id: `orphan${seq}.${o.tries}`, mode: "cleanup", ops: [["flag_orphan_track", o.track_name]] });
       if (res?.status === "cleaned") {
         orphans.delete(seq);
-        if (res.orphan?.flagged) s.lastError = `An empty track "${o.track_name}" from a failed insert is now "${FAILED_TRACK_NAME}" (red). Remove it yourself.`;
+        if (res.orphan?.flagged) s.lastError = `An empty track "${o.track_name}" from a failed insert is now "${FAILED_TRACK_NAME}" (red). Remove it yourself (if it was your own track, rename it back).`;
         done.push({ seq, ...res.orphan });
       } else if (o.tries >= cfg.orphanTries) {
         orphans.delete(seq);

@@ -535,3 +535,79 @@ test("legend toggle (the (i) button) paints and hides the shared legend", async 
 test("render never throws on odd state (UI error isolation)", () => {
   assert.doesNotThrow(() => render({ now: 0, service: {}, analysis: {}, review: [{}], selected: { review: undefined } }));
 });
+
+// ------------------------------------------------------------------ review fixes S1 / S4 / N1
+const labels = (t) => t.svc.log.filter((e) => e.path === "/v1/reviews").map((e) => e.body);
+async function analyzed(t, result) {
+  await t.ui.start();
+  const clip = withClip(t);
+  t.svc.analyzeImpl = () => ({ body: result });
+  t.ui.onSelection(selOf(clip));
+  await waitFor(() => t.ui.state.analysis.result, 2000, "result");
+  return clip;
+}
+
+test("S1 a repeated Apply with the same override posts one label; a new value posts once more", async () => {
+  const t = await setup();
+  try {
+    await analyzed(t, greenResult());
+    t.ui.setOverride("bpm", "half");
+    assert.equal((await t.ui.apply()).ok, true);
+    const again = await t.ui.apply();
+    assert.equal(again.ok, true);
+    assert.equal(again.label.skipped, true);
+    assert.equal(labels(t).length, 1, "same clip, dimension and value: one label");
+    t.ui.setOverride("key", "D major");
+    const third = await t.ui.apply();
+    assert.equal(third.ok, true, JSON.stringify(third.label ?? third.message));
+    const ls = labels(t);
+    assert.equal(ls.length, 2);
+    assert.equal(ls[1].bpm_verdict, "skip", "the bpm label is not sent again");
+    assert.equal(ls[1].key_verdict, "wrong"); assert.equal(ls[1].true_key, "D major");
+    assert.notEqual(ls[0].review_id, ls[1].review_id);
+  } finally { await t.done(); }
+});
+
+test("S1 a failed label post is retried with the same review_id, then never again", async () => {
+  const t = await setup();
+  try {
+    await analyzed(t, greenResult());
+    t.ui.setOverride("bpm", "double");
+    t.svc.fault((e) => e.path === "/v1/reviews", { status: 500 });
+    const r1 = await t.ui.apply();
+    assert.equal(r1.label.ok, false);
+    const r2 = await t.ui.apply();
+    assert.equal(r2.label.ok, true);
+    const ls = labels(t);
+    assert.equal(ls.at(-1).review_id, ls[0].review_id, "a retry reuses the id");
+    await t.ui.apply();
+    assert.equal(labels(t).length, ls.length, "saved: no further post");
+  } finally { await t.done(); }
+});
+
+test("S4 the label's true_bpm uses the same base as the clip name (warp_bpm, not value)", async () => {
+  const t = await setup();
+  try {
+    const r = greenResult();
+    r.bpm.value = 119.8; r.bpm.warp_bpm = 120;   // meta-locked: the name and the warp say 120
+    const clip = await analyzed(t, r);
+    t.ui.setOverride("bpm", "half");
+    const out = await t.ui.apply();
+    assert.equal(out.ok, true, out.message);
+    assert.match(clip.name, /^60 BPM/);
+    assert.equal(labels(t)[0].true_bpm, 60);
+  } finally { await t.done(); }
+});
+
+test("N1 picking the key the service already gave is not an override: green stays green, no label", async () => {
+  const t = await setup();
+  try {
+    const clip = await analyzed(t, greenResult());
+    t.ui.setOverride("key", greenResult().key.value);
+    const out = await t.ui.apply();
+    assert.equal(out.ok, true, out.message);
+    assert.equal(clip.name, NAMES.green);
+    assert.equal(clip.color_index, 19);
+    assert.equal(labels(t).length, 0);
+  } finally { await t.done(); }
+});

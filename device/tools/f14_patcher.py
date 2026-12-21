@@ -16,7 +16,8 @@ Wiring:
                            drop (live.drop); ui_* (buttons)
   node.script outlet 0  -> exec -> lom.js; lom ping -> lom.js; status -> observe.js node_status; panel ... -> widgets
   node.script outlet 1  -> "running 0|1" -> observe.js node_running (supervisor, F8 A16)
-Open Live facts (checked in device/tools/f14_fixture_set.md): node.script with an absolute script path; the
+The device holds no absolute path: node.script loads node_main.mjs from the device folder (like lom.js).
+Open Live facts (checked in device/tools/f14_fixture_set.md): node.script finding node_main.mjs next to the .amxd; the
 dumpout "running" message; textbutton left outlet on click; live.drop output form.
 """
 
@@ -30,7 +31,7 @@ sys.path.insert(0, str(HERE))
 import m1_insert as m1  # noqa: E402
 
 DEVICE = HERE.parent
-NODE_MAIN = DEVICE / "src" / "node" / "main.mjs"
+NODE_SHIM = "node_main.mjs"   # device/node_main.mjs: resolved by Max next to the .amxd (no absolute path)
 UI_MJS = DEVICE / "src" / "node" / "ui.mjs"
 OBSERVE_SRC = DEVICE / "src" / "live" / "observe.js"
 BUILD = DEVICE / "build"
@@ -72,8 +73,7 @@ RECTS = {"status": [8, 4, 500, 18], "badge": [512, 4, 72, 18], "banner": [8, 26,
          "prompt": [620, 230, 216, 18], "legend": [8, 320, 600, 90]}
 
 
-def patcher(node_main=None):
-    node_main = node_main or str(NODE_MAIN)
+def patcher():
     base = m1.patcher()["patcher"]
     boxes, lines = list(base["boxes"]), list(base["lines"])
     box, obj, line = m1.box, m1.obj, m1.line
@@ -82,7 +82,7 @@ def patcher(node_main=None):
     def add(b):
         boxes.append(b)
 
-    add(obj("f14-node", "node.script %s @autostart 1 @watch 0" % node_main, [400, y, 300, 22], 1, 2))
+    add(obj("f14-node", "node.script %s @autostart 1 @watch 0" % NODE_SHIM, [400, y, 300, 22], 1, 2))
     add(obj("f14-node-route", "route exec lom status panel", [400, y + 30, 200, 22], 1, 5))
     add(obj("f14-dump", "route running", [720, y + 30, 90, 22], 1, 2))
     add(obj("f14-exec", "prepend exec", [400, y + 60, 80, 22], 1, 1))
@@ -173,6 +173,10 @@ def _keys(o):
 
 def check(p):
     errs = []
+    for b in p["patcher"]["boxes"]:
+        t = b["box"].get("text") or ""
+        if re.search(r"(^|\s)/(Users|home|private|tmp|Volumes)/", t):
+            errs.append("absolute path baked into %s: %s" % (b["box"]["id"], t))
     if "project" in set(_keys(p)):
         errs.append('a "project" key is present (crashed Live in S2)')
     boxes = {b["box"]["id"]: b["box"] for b in p["patcher"]["boxes"]}
@@ -215,6 +219,8 @@ def build(install=False):
     OUT.write_bytes(m1.amxd_bytes(p))
     for src in (m1.LOM_SRC, OBSERVE_SRC):
         shutil.copyfile(str(src), str(BUILD / src.name))
+    shim = (DEVICE / NODE_SHIM).read_text(encoding="utf-8").replace('"./src/node/', '"../src/node/')
+    (BUILD / NODE_SHIM).write_text(shim, encoding="utf-8")   # build/ sits one level below device/
     print("wrote %s" % OUT)
     if install:
         shutil.copyfile(str(OUT), str(m1.AMXD))

@@ -251,11 +251,8 @@ const plan = (result, o = {}) => planApply({ result, analyzed: SEL, id: "a1", ..
 test("T08 property over every valid result example: refuse iff colour/name flags disagree with the level", () => {
   for (const { file, json } of examples("valid", "result")) {
     const p = plan(json);
-    const colorOk = json.display.color_rgb === LEVEL_RGB[json.level];
-    if (!colorOk) {
-      assert.equal(p.ok, false, file); assert.equal(p.code, "COLOR_MISMATCH", file);   // e.g. result.green-all.json (3854650)
-      continue;
-    }
+    // contract: every example's display colour is the spec colour of its level (green 0x3DC300, ...)
+    assert.equal(json.display.color_rgb, LEVEL_RGB[json.level], `${file}: display.color_rgb vs level`);
     assert.ok(p.ok, `${file}: ${p.message}`);
     const color = p.request.ops.find((o) => o[0] === "set_clip_color")[2];
     const name = p.request.ops.find((o) => o[0] === "set_clip_name")[2];

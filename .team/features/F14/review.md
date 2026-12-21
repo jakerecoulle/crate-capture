@@ -58,3 +58,11 @@ I checked one suspect and it is fine. ui.mjs:574 drops `needs_review` items whos
 - N2: `flag_orphan_track` matches by name only (lom.js:467-480). A user's own empty track that has the same name as a failed capture's track could be renamed. The rename is non-destructive. Mention it in the banner text ("if this was your track, rename it back").
 - N3: the Retry button on the Needs review tab is off for observers, but the per-button note only shows on the Inbox tab (ui.mjs:491). The status line does give the reason, so A8 is met. Showing the note on both tabs would be clearer.
 - N4: bench.md reports 273 tests; this run gives 271. Re-run the bench after the main merge.
+
+## Author response
+- S1 fixed: labels keyed by (clip_id, dimension, value), sent once; retry keeps the review_id. Tests "S1 ..." x2. F17 service dedupe noted (plan choice 6).
+- S2 fixed: no 20 s; TTL from poll `ttl_s`, then `/status ttl_s`, then 60 s (brain and panel agree). `redelivery: true` runs `flag_orphan_track` before inserting. Tests: lease_release.test.mjs S2 x3, redelivery.test.mjs x3.
+- S3 fixed: `node.script node_main.mjs` (shim in device/); patcher check refuses an absolute path. F15 item logged (plan choice 9).
+- S4 fixed: one base (`overrideBase`) for name and label. Test "S4".
+- N1 fixed (same key = no override), N2 fixed (banner says "rename it back"), N4 fixed (281). N3 left: the status line already gives the reason.
+- Green colour: result.green-all.json is now 4047616; contract tests in device T08 and service test_levels.

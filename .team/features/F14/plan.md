@@ -54,6 +54,10 @@ Failed POST keeps the item and review_id (retry reuses it). Service down -> coun
 ## Choices logged (R1-safe readings)
 1. Audit list: F6 `/captures` has no `audit` filter; the device asks `needs_review=false&audit=true&limit=500` and filters `audit===true` itself (a service that ignores the param still gives a correct list, capped at 500).
 2. Failed inserts: also fetched with `state=insert_failed` (a green whose insert failed has `needs_review` false on F6 today) and shown first.
-3. A green result whose `display.color_rgb` is not the spec green is refused (COLOR_MISMATCH). Note: `contracts/examples/valid/result.green-all.json` has `3854650`, not `0x3DC300`; reported to the leader.
+3. A result whose `display.color_rgb` is not the spec colour of its level is refused (COLOR_MISMATCH). `result.green-all.json` is fixed to 4047616 (0x3DC300); a contract test (device T08 + service test_levels) checks colour against level for every example.
 4. Wrong-green banner acknowledgement is in memory: it shows again after a Node restart (louder, not quieter).
 5. Orphan matching: the last audio track whose name equals the failed insert's track name and that holds no clip. Rename + red only.
+6. Apply labels are deduped per (clip_id, dimension, value): a repeated Apply posts nothing; a new value posts only the new dimension. A failed post is retried with the same review_id. **F17 interface item:** the service should also dedupe `source=apply` labels on (path, dimension, value), since a Node restart clears the device's memory.
+7. The x2 or /2 label uses the same base as the clip name (`warp_bpm ?? value`), so the label and the clip agree. Picking the key the service already gave is not an override.
+8. Lease TTL is never hard-coded: the poll's `ttl_s` (F6b), then `/status inserter.ttl_s`, then a 60 s fallback (brain and panel agree). An insert with `redelivery: true` first runs one cleanup op (`flag_orphan_track` for its track name); `find_clip_by_path` still dedupes a finished clip.
+9. The device holds no absolute path: `node.script node_main.mjs`, a shim in `device/` that imports `src/node/main.mjs`. **F15 interface item:** copy `node_main.mjs` + `src/node/` beside the installed .amxd.

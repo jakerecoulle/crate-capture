@@ -6,7 +6,7 @@ PanelService fake (F8 FakeService + the panel endpoints).
 ## Commands
 ```
 cd device
-node --test $(find test -name '*.test.mjs' | sort)      # 273 tests, 0 fail
+node --test $(find test -name '*.test.mjs' | sort)      # 281 tests, 0 fail (after the review fixes; twice, no flakes)
 node --expose-gc test/ui/bench_ui.mjs                    # numbers below
 python3 tools/f14_patcher.py check                       # f14 patcher OK (108 boxes, 117 lines)
 ```
