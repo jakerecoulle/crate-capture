@@ -83,3 +83,5 @@
 ## F13 alerts, assurance minors (2026-12-21)
 - notify_system has no production caller yet. Wire it from the service's system-red paths. Minor.
 - No real banner was seen on screen in CI. The user confirmed banners appear on their Mac. Minor.
+
+- **F17c (Major, next after F17 merges):** make AUDIT_WRONG_GREEN rate-based per the 2026-12-21 user decision. A single wrong green is a 🟡 note; red fires above 2× the target over a rolling 20 audits. Update the alert text and the legend. Owner: the F17 author.
