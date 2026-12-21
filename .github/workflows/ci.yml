@@ -108,6 +108,8 @@ jobs:
     if: needs.changes.outputs.service == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      CRATE_CI: "1"   # S-KEY loader refuses to load non-commercial weights on CI
     defaults:
       run:
         working-directory: service
