@@ -44,3 +44,38 @@ Rule: when unsure, take the R1-safe reading (more alerts, never fewer); log the 
 ## Shared-file etiquette
 - F12, F13 and F16 all touch app.py. Keep each edit to the minimum lines.
 - Merge main before opening the PR. The leader resolves conflicts.
+
+## F14 device UI
+- **A1:** lease release becomes its own small F6 ticket, "F6b": a release endpoint on clean shutdown plus a shorter TTL. It lands before F14. Until then, F14 shows a visible "waiting for lease (Ns)" state.
+- **A2:** Confirm on a green audit records `correct` for each dimension shown, with source `audit`. It counts as a gold label. Skip leaves the item in Audit.
+- **A3:** a bare Apply of the service result is NOT a label. Only an Apply where the user changed or picked a value posts `source=apply`, and only that is gold. This protects the gate from greens that confirm themselves.
+- **A4:** never delete tracks. An orphan track is renamed `? capture failed` and colored red, and the user is told to remove it.
+- **A5:** order is failed inserts, then red, then yellow, newest first within each.
+- **A6:** accepted as suggested.
+- **A7:** analyze the first audio file and say so. Never queue.
+- **A8:** observers get the lists and reviews. Insert is disabled, with the reason shown.
+- **A9:** no offline queue. Keep the item, show the error, and let the user retry.
+- **A10:** yes, write `device/tools/f14_fixture_set.md`. Live runs use new unsaved sets only, and the leader drives them.
+
+## F15 install / upgrade / rollback / doctor
+- **A1:** yes, add `CRATE_LABEL` and `CRATE_CAPTURE_PORT` overrides. The harness refuses to run with defaults against the real HOME.
+- **A2 (safety):** by default the installer must NOT write into the Ableton user folders or read Ableton's preferences. It installs the device at `~/Library/Application Support/crate-capture/device/CrateCapture.amxd` and prints how to drag it into Live. A copy elsewhere happens only when the user passes `--device-dir <path>` explicitly. Tests never point `--device-dir` at a real Ableton folder.
+- **A3:** support both a local bundle path and a tag via `gh release download`. Tests use local bundles.
+- **A4:** accepted. `--purge` needs a typed confirmation.
+- **A5:** accepted. In a release install, a stub pipeline is an error and calibrating is a warning.
+- **A6:** accepted. Migrations are additive only. `--restore-db` is explicit, never silent.
+- **A7:** accepted. No drain; print the in-flight counts.
+- **A8:** accepted. Use bootstrap/bootout/kickstart -k/print under gui/$UID, and state the minimum macOS version.
+- **A9:** accepted. 60 s, plus a `CRATE_READY_TIMEOUT_S` env.
+- **A10:** accepted. Use a rotating file handler in the service.
+- **A11:** accepted. A weekly macOS workflow with the test label, plus ubuntu shim tests on PRs that touch scripts/**.
+
+## F17 reviews + labeling page
+- **A1:** accepted. A skip never clears.
+- **A2:** accepted. Allow the extension origin plus the service's own origins, require a JSON content type on POSTs, keep the Host check, and add no CORS headers.
+- **A3:** same as F14 A3.
+- **A4:** accepted in full. An audited wrong green gets a red banner on the device and popup, a doctor warning, and one F13 notification per new wrong green. Add `AUDIT_WRONG_GREEN` as a red system code.
+- **A5:** accepted. Use the fused `bpm.value`, and print the result on the button.
+- **A6:** accepted. Failed inserts first, then red, then yellow, oldest first, because the page is a work queue (unlike the device list).
+- **A7:** accepted. 409 `REVIEW_CONFLICT`, and the first one wins.
+- **A8–A12:** accepted. A prefill is never gold without an explicit confirm.
