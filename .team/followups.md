@@ -25,3 +25,6 @@
 - (minor, F5/F11) Assurance C7: the octave-risk band covers 70-95 only; 60-69 BPM (double 120-138) and very slow tempi can be green. Spec-conformant; revisit with user labels in F11. (F5 assurance)
 - (minor, F5/F7) Assurance C8: nothing checks clip_len_s against active_s. The warp now needs the anchor at least 10 ms before the clip end; a sanity check (clip shorter than one beat) belongs in F7 when it builds the context. (F5 assurance)
 - (minor, F3→F9) Add a test for 422 lastAlert. Quota failure is only tested by injection; do a real-quota manual check in F20. Popup calls persist() every second; cut that to once. Run manual checks F3-M01..M11 (user, 5-minute checklist).
+
+## F8 (re-review, 2026-12-21)
+- **minor**: after a Node restart, inserts pause 60–90 s until the old lease expires. This is accepted under ruling A11. Fix later: add a lease release on clean shutdown (needs an F6 endpoint). Owner: F6/F8.
