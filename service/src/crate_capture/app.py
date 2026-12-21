@@ -196,6 +196,7 @@ def create_app(
                 **rec,
             },
         )
+        alerts.set_failure_sink(ctx.record_error)  # F13: a failed summary records ALERT_FAILED
         pipeline.start(ctx)
         try:
             yield

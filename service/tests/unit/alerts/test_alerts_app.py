@@ -169,3 +169,17 @@ def test_n15_linux_status_is_honest(home):
         st = c.get("/v1/status").json()
         assert st["alerts"]["ok"] is False
         assert "ALERTS_NOT_IMPLEMENTED" in st["warnings"]
+
+
+def test_n08_failed_summary_reaches_last_errors_coalesced(home, mac):
+    with make_client(home) as c:
+        ctx = c.app.state.ctx
+        ctx.raise_alert(capture_id="y0", level="yellow", reasons=["AUDIO_SHORT"], title="T0")
+        mac.rc = 1
+        for i in range(1, 4):
+            ctx.raise_alert(capture_id=f"y{i}", level="yellow", reasons=["AUDIO_SHORT"], title=f"T{i}")
+        assert alerts.notifier().pending_count() == 3 and _alert_errors(c) == []
+        alerts.shutdown()  # flush the pending summary now; it fails
+        errs = _alert_errors(c)
+        assert len(errs) == 1 and errs[0]["count"] == 3  # one coalesced row covering the 3 captures
+        assert c.get("/v1/status").json()["alerts"]["ok"] is False

@@ -20,8 +20,6 @@ still exits 0 and nothing appears (test plan N63). **Action for the user:** run 
 ## Known limits
 
 - Hung osascript blocks the caller up to 5 s (the ack handler calls `raise_alert` inline). Measured: test N25.
-- A failed *summary* is visible as ERROR log + `/status.alerts.ok=false`, but lands in `last_errors` as
-  `ALERT_FAILED` only if `alerts.set_failure_sink(ctx.record_error)` is wired in app.py (one extra line; not done,
-  per the edit limit).
+- A failed *summary* records ALERT_FAILED per covered capture (coalesced row) via the failure sink wired in app.py.
 - `kill -9` with a pending summary loses that summary (A2, accepted).
 - `status.v1.json` does not yet describe the new `alerts` field (allowed: no `additionalProperties: false`).
