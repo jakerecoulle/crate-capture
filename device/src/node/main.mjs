@@ -31,8 +31,8 @@ export const DEFAULTS = Object.freeze({
   opTimeoutMs: 15000,            // §5: 15 s per op list
   backoffMs: [1000, 2000, 5000, 10000],
   rejectBackoffMs: [1000, 60000],// B1: first repeat after 1 s, doubling, capped at 60 s
-  observerCheckMs: 30000,        // how often an observer looks at /status for a silent holder
-  holderSilenceS: 60,            // §3.3: a holder silent > 60 s loses the lease
+  observerCheckMs: 5000,         // how often an observer looks at /status for a silent holder (F6b)
+  holderSilenceS: 20,            // F6b TTL; /status inserter.ttl_s wins when the service reports it
   ackTimeoutMs: 10000,
   errorMessageMax: 500,
   hungResetMs: 60000,            // S6: a request this overdue while lom.js answers pings is given up
@@ -462,7 +462,8 @@ export function createBrain({
     try {
       const s = await client.status({ signal: abort.signal });
       const h = s?.inserter;
-      if (!h || h.instance === instance || !(h.last_seen_s <= cfg.holderSilenceS)) {
+      const ttl = typeof h?.ttl_s === "number" && h.ttl_s > 0 ? h.ttl_s : cfg.holderSilenceS;
+      if (!h || h.instance === instance || !(h.last_seen_s <= ttl)) {
         log("INFO", `taking the inserter lease (holder ${h ? h.instance + " silent " + h.last_seen_s + " s" : "none"})`);
         mode = "inserter";
       }
@@ -539,6 +540,16 @@ export function createBrain({
       running = false;
       abort?.abort();
       await loopPromise;
+      // F6b: release AFTER the poll is aborted, so a parked poll cannot renew it. Never throws:
+      // if the service is down the TTL frees the lease.
+      if (mode === "inserter" && typeof client.releaseLease === "function") {
+        try { await client.releaseLease(instance); log("INFO", "inserter lease released"); }
+        catch (e) { log("WARN", `lease release failed (the TTL frees it): ${e?.message ?? e}`); }
+      }
+    },
+    // best effort from the crash handler: fire-and-forget, never throws
+    releaseLeaseNow() {
+      try { client.releaseLease?.(instance)?.catch?.(() => {}); } catch { /* TTL frees it */ }
     },
     // F14 hook. Replaces the previous handlers; returns an unregister function. Handlers are called
     // fire-and-forget: a throw or a never-settling promise cannot block or stop the loop.
@@ -585,7 +596,8 @@ async function startInMax() {
     process.exit(2);
   }
   const post = (level, msg) => { if (level !== "DEBUG") Max.post(`[crate-capture ${level}] ${msg}`); };
-  installCrashHandlers(process, { post, onFatal: () => Max.outlet("status", STATUS.STOPPED) });
+  let brainRef = null;
+  installCrashHandlers(process, { post, onFatal: () => { brainRef?.releaseLeaseNow(); Max.outlet("status", STATUS.STOPPED); } });
   post("INFO", `boot ${VERSION} node ${process.version} pid ${process.pid}`);   // A15
   const { instance, label } = bootIdentity();
   Max.outlet("instance", instance, label);
@@ -597,6 +609,7 @@ async function startInMax() {
   const brain = createBrain({ client: createClient({ baseUrl: process.env.CRATE_CAPTURE_URL || DEFAULT_BASE }), lom, instance, label, log: post, sink });
   // F14 (ui.mjs, same Node process) reads the brain from this global and calls registerUi().
   globalThis.crateCaptureBrain = brain;
+  brainRef = brain;
   try { (await import("./ui.mjs")).attachToMax({ Max, brain, post }); } catch (e) { post("ERROR", `panel (F14) not loaded: ${e?.stack ?? e}`); }
   Max.addHandler("/lom/result", (...a) => lom.onResult(a.join(" ")));
   Max.addHandler("/lom/log", (...a) => lom.onLog(a.join(" ")));
