@@ -47,6 +47,8 @@ export interface TimelineEvent extends TimelineEventInput {
 export interface TimelineMessage {
   type: 'timeline';
   event: TimelineEventInput;
+  /** F10 (review B4): monotonic per tab; the background drops a message whose seq <= the last applied one. */
+  seq?: number;
   samplette?: SampletteMeta;
 }
 

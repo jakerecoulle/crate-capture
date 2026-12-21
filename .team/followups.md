@@ -44,3 +44,9 @@
 - **minor m2:** alerts are a stub until F12/F9.
 - **minor m3:** a request with no Host header gets a plain-text 400; it should be JSON error.v1.
 - **minor m4:** F6 plan IDs aren't traceable to test names.
+
+## F10 assurance (2026-12-21)
+- **major, user:** only synthetic fixtures, so the real samplette.io markup is unverified. Needs 5 saved real pages (morning review). Metadata never raises a level, so a scrape miss can only lose labels or boundaries; it never produces a wrong 🟢.
+- **minor:** the "left" event is a null-identity boundary for F7. Check how F7 treats it in F12.
+- **minor:** cold service-worker lag and out-of-order delivery are not tested end to end.
+- **minor:** loadVideoById leaves a null id in the timeline (by ruling B1).
