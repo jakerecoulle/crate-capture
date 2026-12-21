@@ -1,0 +1,32 @@
+{
+  "schema": "signals/1",
+  "active_s": 71.5,
+  "n_beats": 0,
+  "t_bt": null,
+  "t_es": null,
+  "c_es": null,
+  "drift": null,
+  "ibi_cv": null,
+  "phase_jumps": 0,
+  "downbeat": {
+    "n": 0,
+    "spacing_mode": null,
+    "spacing_share": null,
+    "anchor_s": null,
+    "beats_per_bar": 4
+  },
+  "sk_top": [],
+  "sk_margin": null,
+  "sk_vote": null,
+  "es_key": null,
+  "t_meta": null,
+  "k_meta": null,
+  "health": {
+    "dropped_quanta": 0,
+    "playback_rate": null,
+    "timeline_present": true,
+    "region_spans_tracks": false
+  },
+  "beats_clip_s": [],
+  "lsfit": null
+}

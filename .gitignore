@@ -11,5 +11,10 @@ dist/
 *.wav
 !**/fixtures/**/*.wav
 .pytest_cache/
+.ruff_cache/
+.hypothesis/
+*.egg-info/
+build/
+service/models/cache/
 device/lom.js
 device/selftest-results.log

@@ -1,0 +1,50 @@
+{
+  "schema": "signals/1",
+  "active_s": 71.5,
+  "n_beats": 118,
+  "t_bt": 87.01,
+  "t_es": 173.9,
+  "c_es": 3.55,
+  "drift": 0.006,
+  "ibi_cv": 0.012,
+  "phase_jumps": 0,
+  "downbeat": {
+    "n": 29,
+    "spacing_mode": 4,
+    "spacing_share": 0.93,
+    "anchor_s": 0.412,
+    "beats_per_bar": 4
+  },
+  "sk_top": [
+    [
+      "C major",
+      0.41
+    ],
+    [
+      "A minor",
+      0.22
+    ]
+  ],
+  "sk_margin": -0.1,
+  "sk_vote": 0.83,
+  "es_key": [
+    "C major",
+    0.74
+  ],
+  "t_meta": 174.0,
+  "k_meta": null,
+  "health": {
+    "dropped_quanta": 0,
+    "playback_rate": null,
+    "timeline_present": true,
+    "region_spans_tracks": false
+  },
+  "beats_clip_s": [
+    0.412,
+    1.101
+  ],
+  "lsfit": {
+    "period_s": 0.6896,
+    "intercept_s": 0.412
+  }
+}
