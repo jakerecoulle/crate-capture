@@ -83,3 +83,5 @@ The failure on the first run was at `tests/e2e/capture.spec.ts:627`: `expect(pop
 | Nits | fixed | import moved up; `noInputAlert` takes `InputHealth`; `RECEIVING_MAX_SILENT_S`. |
 
 Leader/user additions in the same push: popup status line (Recording / Armed / Not armed with elapsed time), red `REC` badge while marking (errors still win), stale SILENT_CAPTURE shown as grey history once audio is coming in again (no SIL badge), mark shortcut `MacCtrl+Shift+S` (⌃⇧S) on Mac / `Ctrl+Shift+S` elsewhere, messages use the user's actual shortcut (`chrome.commands.getAll`), checklist updated.
+
+Leader item (CI badge "?" after CAPTURE_STREAM_ENDED): race found. `raise()` stored the condition, then awaited the desktop notification, and only then rendered the badge; until the notification resolved, the badge kept the previous lower state ("?" with the test stub service). Fixed: render before notifying. e2e (muted, no sound) with a 3 s notification hook: before the fix ERR after 2992 ms (fails `< 1000`), after the fix immediate, and it stays ERR over 20 forced re-renders.

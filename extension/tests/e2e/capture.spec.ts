@@ -465,14 +465,24 @@ test('failed save is loud, keeps the in mark, and a retry succeeds; double press
 });
 
 test('capture stream ends → red alert CAPTURE_STREAM_ENDED and disarmed (M4)', async () => {
-  const { ctx, sw } = await launch();
+  const { ctx, sw } = await launch(true, true); // --mute-audio: needs no audible sound
   try {
     const { tabId } = await open(ctx, sw, '/tone440');
     expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
+    // R1 badge race (CI once read "?" here): a slow desktop notification must not delay the red badge.
+    await cc(sw, 'slowNotify', 3000);
     await cc(sw, 'endTrack');
     const alert: any = await waitFor(() => sw.evaluate(async () => (await chrome.storage.local.get('lastAlert')).lastAlert), 8000);
     expect(alert.code).toBe('CAPTURE_STREAM_ENDED');
-    expect(await sw.evaluate(() => chrome.action.getBadgeText({}))).toBe('ERR');
+    const t0 = Date.now();
+    await waitFor(async () => ((await sw.evaluate(() => chrome.action.getBadgeText({}))) === 'ERR' ? true : undefined), 3000);
+    expect(Date.now() - t0).toBeLessThan(1000); // not after the 3 s notification
+    // ...and it stays red: no lower state ('?', ON, REC) replaces it while the condition holds.
+    for (let i = 0; i < 20; i++) {
+      await cc(sw, 'renderBadge');
+      expect(await sw.evaluate(() => chrome.action.getBadgeText({}))).toBe('ERR');
+      await new Promise((r) => setTimeout(r, 100));
+    }
     expect((await cc(sw, 'status')).armed).toBe(false);
   } finally {
     await ctx.close();

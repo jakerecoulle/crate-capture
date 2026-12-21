@@ -33,6 +33,7 @@ const ALARM = 'outbox'; // upload retry, 1 min
 const STATUS_ALARM = 'status'; // B1: /v1/status every 30 s (Chrome's minimum alarm period)
 const POLL_MIN_GAP_MS = 10_000; // a worker wake-up polls at most this often
 const timelineChains = new Map<number, Promise<unknown>>();
+let notifyDelayMs = 0; // test hook: chrome.notifications.create takes this long
 let failNextStreamId: string | undefined; // test hook: the next getMediaStreamId fails with this message
 
 type ArmVia = 'popup' | 'hotkey' | 'action' | 'test';
@@ -199,11 +200,14 @@ export default defineBackground(() => {
       const r = A.raise(set, code, message, source, Date.now());
       return { set: r.set, out: r.notify };
     });
+    // R1 badge race (CI: "?" instead of ERR after CAPTURE_STREAM_ENDED): the badge was rendered only AFTER the
+    // desktop notification resolved, which can take a while; until then the badge kept the previous lower state
+    // ("?", ON, REC) although the red condition was already stored. Render first, then notify.
+    await renderBadge();
     if (notifyNow) {
       await log('error', code, { message, source });
       if (await notify(`alert-${code}`, `crate-capture: ${code}`, message)) await log('info', `notify ${code}`, { source });
     }
-    await renderBadge();
   }
 
   async function resolveAlert(code: string, source: A.AlertSource) {
@@ -246,6 +250,7 @@ export default defineBackground(() => {
    */
   async function notify(id: string, title: string, message: string): Promise<boolean> {
     try {
+      if (notifyDelayMs) await new Promise((r) => setTimeout(r, notifyDelayMs)); // test hook: a slow notification
       await chrome.notifications.create(id, {
         type: 'basic',
         iconUrl: chrome.runtime.getURL('/icon-128.png'),
@@ -717,6 +722,7 @@ export default defineBackground(() => {
       endTrack: () => toOffscreen({ type: 'test-end-track' }),
       stallRing: () => toOffscreen({ type: 'test-stall-ring' }),
       failNextArm: (message: string) => void (failNextStreamId = message),
+      slowNotify: (ms: number) => void (notifyDelayMs = ms),
       testInput: (mode: 'empty' | 'silent' | 'restore') => toOffscreen({ type: 'test-input', mode }),
       status,
       drain,
