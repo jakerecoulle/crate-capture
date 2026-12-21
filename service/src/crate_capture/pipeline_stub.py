@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from . import events
+from .config import fault
 from .logging import get_logger
 from .scoring import ScoreContext, TrackInfo, failure_result
 from .store import captures as cap
@@ -130,6 +131,7 @@ class StubPipeline:
             return True
         with ctx.store.tx() as conn:  # attempts committed before the work starts
             cap.transition(conn, cid, "received", "analyzing", now=ctx.now(), attempts=row["attempts"] + 1)
+        fault("stub_analyzing")
         row = dict(row) | {"attempts": row["attempts"] + 1}
         try:
             meta = json.loads(row["meta"])
@@ -141,6 +143,7 @@ class StubPipeline:
             result, ref, clip_len = self._prepare(row, reason, extra, cut=True)
             with ctx.store.tx() as conn:
                 self._commit(conn, cid, "analyzing", result, ref, clip_len)
+            fault("after_event_append")
         except Exception as e:
             log.exception("stub analysis attempt failed", extra={"capture_id": cid})
             with ctx.store.tx() as conn:
