@@ -13,11 +13,18 @@ Change anything here and I'll adjust. Newest first.
 | 5 | GitHub test machines can't time audio exactly (they add 60–164 ms of random delay). The exact-timing test runs only on your Mac | A test that randomly fails is worse than none | Low |
 | 6 | The device rejects any clip whose name and color disagree, e.g. a 🟢 name with "?" in it | Defence in depth for R1 | Low |
 | 7 | The calibration gate counts a 🟢 as wrong if the BPM is off by more than 2%, the warp BPM is off, the key is wrong, or beat 1 is wrong | Strict = trustworthy 🟢 | Medium |
+| 8 | **F3 Chrome capture merged** (5 of 6 first-wave features done). F9 badge/popup and F10 Samplette reader started | — | — |
+| 9 | Only one Live set at a time inserts captures (a "sticky lease"); a second open set just watches | Testing showed 2 open sets inserted one capture twice | Low |
+| 10 | Badge priority: 🔴 alert > failed uploads > review count > calibrating | Most urgent thing always shows | Low |
+| 11 | Key 🟢 bar: real-song test shows **6.7% of green keys wrong** (limit 5%). Proposal: raise the bar so ~2–3% are wrong; more keys become 🟡. I'll apply it once the calibration tool is reviewed | R1 | Low, one number |
+| 12 | ⚠️ **My mistake:** main's GitHub tests were red from the F4 merge until now (one test skipped itself on GitHub's machines, and CI counts any skip as a failure). Local tests always passed. Fixed (4d16c85); main is green. From now on I merge only after I've checked the PR's GitHub run is green | Honest log | Low, nothing was wrong in the code |
+| 13 | Key 🟢 bar test on real songs (held-out half): wrong 🟢 keys fall **6.7% → 1.8%**, but songs with a 🟢 key fall **64% → 46%** (more 🟡). I'll apply it after F11 merges; you can loosen it later once your 100 labelled songs exist | R1 first | Medium: more 🟡 keys |
 
 ## Small decisions
 - Contract: the device now receives the clip length (`clip_len_s`) so it can check the last warp marker.
 - Explainer doc written: "How Crate Capture works", incl. a Max for Live primer.
 
 ## Needs you (nothing urgent)
+- Save 5 Samplette pages (File › Save Page As) so the Samplette reader is tested on real pages; until then it uses look-alike pages.
 - Run the 11 manual Chrome checks for F3 (I'll make a 5-minute checklist).
 - Tempo-97 listening rows in the device self-test (needs you to set Live's tempo).

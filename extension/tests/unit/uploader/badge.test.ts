@@ -17,7 +17,7 @@ describe('B1 four states against a mocked /status', () => {
   });
 });
 
-describe('precedence: alert > dead > review > calibrating > idle', () => {
+describe('precedence: alert > dead > IN > review > calibrating > idle', () => {
   it('F9-B21 alert ERR beats everything', () => {
     expect(b({ alert: { code: 'SERVICE_UNREACHABLE' }, dead: 2, review: { red: 4, yellow: 1 }, calibrating: true, pending: 3 })).toMatchObject({
       text: 'ERR',
@@ -27,9 +27,15 @@ describe('precedence: alert > dead > review > calibrating > idle', () => {
   });
   it('F9-B20 silent capture SIL beats a 0-red poll', () => expect(b({ silent: true })).toMatchObject({ text: 'SIL', color: COLORS.red }));
   it('dead letters N! beat review counts', () => expect(b({ dead: 2, review: { red: 4, yellow: 0 } })).toMatchObject({ text: '2!', color: COLORS.red, level: 2 }));
-  it('calibrating dot rides on the idle text', () => expect(b({ calibrating: true })).toMatchObject({ text: 'ON•', level: 4 }));
-  it('review count beats calibrating', () => expect(b({ calibrating: true, review: { red: 0, yellow: 1 } })).toMatchObject({ text: '1', level: 3 }));
-  it('F9-B03 pending count (grey) beats ON/IN/OFF', () => expect(b({ pending: 2, inMark: true })).toMatchObject({ text: '↑2', color: COLORS.grey }));
+  it('calibrating dot rides on the idle text', () => expect(b({ calibrating: true })).toMatchObject({ text: 'ON•', level: 5 }));
+  it('review count beats calibrating', () => expect(b({ calibrating: true, review: { red: 0, yellow: 1 } })).toMatchObject({ text: '1', level: 4 }));
+  it('D5: an open mark (IN) beats review counts, pending and calibrating', () =>
+    expect(b({ inMark: true, review: { red: 3, yellow: 2 }, pending: 2, calibrating: true })).toMatchObject({ text: 'IN', color: COLORS.green, level: 3 }));
+  it('D5: IN loses to an alert and to dead letters', () => {
+    expect(b({ inMark: true, alert: { code: 'X' } }).text).toBe('ERR');
+    expect(b({ inMark: true, dead: 1 }).text).toBe('1!');
+  });
+  it('F9-B03 pending count (grey) beats ON/OFF', () => expect(b({ pending: 2 })).toMatchObject({ text: '↑2', color: COLORS.grey }));
   it('F9-B05 disarmed, nothing else → OFF', () => expect(b({ armed: false })).toMatchObject({ text: 'OFF', color: COLORS.grey }));
   it('in mark → IN green', () => expect(b({ inMark: true })).toMatchObject({ text: 'IN', color: COLORS.green }));
   it('F9-R08 disarmed never hides reds or unsent captures', () => {
@@ -40,7 +46,7 @@ describe('precedence: alert > dead > review > calibrating > idle', () => {
 
 describe('F9-B09 table: every combination', () => {
   const bools = [false, true];
-  it('matches the precedence table; no ON/OFF/IN/empty badge while alert, dead, reds or pending exist', () => {
+  it('matches the precedence table; no ON/OFF/empty badge while alert, dead, reds or pending exist; IN only while a mark is open', () => {
     let n = 0;
     for (const armed of bools)
       for (const inMark of bools)
@@ -67,14 +73,17 @@ describe('F9-B09 table: every combination', () => {
                         ? 1
                         : dead
                           ? 2
-                          : statusOk && (red || yellow)
+                          : armed && inMark
                             ? 3
-                            : statusOk && calibrating
+                            : statusOk && (red || yellow)
                               ? 4
-                              : 5;
+                              : statusOk && calibrating
+                                ? 5
+                                : 6;
                       expect(r.level).toBe(expected);
-                      if (alert || dead || (statusOk && red)) expect(r.color).toBe(COLORS.red);
-                      if (pending && r.level >= 4) expect(r.text.startsWith('↑')).toBe(true);
+                      if (alert || dead || (statusOk && red && !(armed && inMark))) expect(r.color).toBe(COLORS.red);
+                      if (!alert && !dead && armed && inMark) expect(r.text).toBe('IN');
+                      if (pending && r.level >= 5) expect(r.text.startsWith('↑')).toBe(true);
                       expect(r.text.replace('•', '').length).toBeLessThanOrEqual(4);
                     }
     expect(n).toBe(512);

@@ -92,7 +92,9 @@ no usable beat after the anchor there is no warp (red `WARP_UNAVAILABLE`). Every
 
 ### System
 
-Red, yellow or informational codes from capture health and the pipeline; see the table. NaN or infinity anywhere
+Red, yellow or informational codes from capture health and the pipeline; see the table. Segment-context codes from F7 (`META_INCOMPLETE`, `TRACK_BOUNDARY_NEAR`,
+`REGION_HAS_GAP`, `REGION_CLAMPED` yellow; `CLIP_TOO_SHORT` red under 1.0 s) cap the clip at their level and
+never raise it (wave 2 rulings A2–A8). NaN or infinity anywhere
 in the signals gives a red `INVALID_SIGNALS` result (named like a failed analysis), even with validation off.
 
 ## Names
@@ -158,6 +160,12 @@ constant is a fixed rule.
 | `CAPTURE_DROPOUTS` | system | yellow | The capture dropped audio quanta |
 | `TIMELINE_MISSING` | system | yellow | No track timeline: segmentation used silence only |
 | `WARP_FALLBACK` | system | yellow | Clip was trimmed to the anchor (clip_mode=aligned) |
+| `META_INCOMPLETE` | system | yellow | Capture metadata incomplete (no buffer_start_frame: 0 assumed) |
+| `TRACK_BOUNDARY_NEAR` | system | yellow | The region is within 250 ms of a track change |
+| `REGION_HAS_GAP` | system | yellow | Silence in the region, >1.0 s at an edge, or <50% active |
+| `REGION_CLAMPED` | system | yellow | The region start was clamped to the oldest buffered audio |
+| `CLIP_TOO_SHORT` | system | red | Under 1.0 s of active audio in the marked region |
+| `BUFFER_UNREADABLE` | system | red | Captured audio unreadable: nothing was analyzed |
 | `INVALID_SIGNALS` | system | red | The signals contained NaN or infinity: nothing was scored |
 | `ALERT_FAILED` | system | info | The macOS notification could not be shown (level unchanged) |
 

@@ -2,9 +2,10 @@
 // Precedence (wave2-rulings F9, highest first):
 //   1. unresolved red alert (lastAlert → ERR, silent last capture → SIL)
 //   2. unacknowledged dead letters (N!)
-//   3. needs_review: red count on red, else yellow count on amber
-//   4. calibrating dot (appended to the idle text)
-//   5. idle: pending count ↑N, else IN / ON / OFF
+//   3. IN (green) while a mark is open: transient and user-initiated (leader D5 ruling)
+//   4. needs_review: red count on red, else yellow count on amber
+//   5. calibrating dot (appended to the idle text)
+//   6. idle: pending count ↑N, else ON / OFF
 // A failed /status poll never shows counts as zero: the title says the count is unknown (plan D4).
 
 export const COLORS = {
@@ -31,7 +32,7 @@ export interface Badge {
   text: string;
   color: string;
   title: string;
-  level: 1 | 2 | 3 | 4 | 5;
+  level: 1 | 2 | 3 | 4 | 5 | 6;
 }
 
 export function count(n: number): string {
@@ -62,21 +63,24 @@ export function badgeFor(s: BadgeInput): Badge {
       level: 2,
     };
   }
+  if (s.armed && s.inMark) {
+    return { text: 'IN', color: COLORS.green, title: `crate-capture: in mark set, press ⌥⇧S again to mark out${tail}`, level: 3 };
+  }
   if (s.statusOk && s.review && s.review.red > 0) {
-    return { text: count(s.review.red), color: COLORS.red, title: `crate-capture: ${plural(s.review.red, 'red capture')} need review${tail}`, level: 3 };
+    return { text: count(s.review.red), color: COLORS.red, title: `crate-capture: ${plural(s.review.red, 'red capture')} need review${tail}`, level: 4 };
   }
   if (s.statusOk && s.review && s.review.yellow > 0) {
     return {
       text: count(s.review.yellow),
       color: COLORS.amber,
       title: `crate-capture: ${plural(s.review.yellow, 'yellow capture')} need review${tail}`,
-      level: 3,
+      level: 4,
     };
   }
-  const idle = s.pending > 0 ? `↑${count(s.pending)}` : s.armed ? (s.inMark ? 'IN' : 'ON') : 'OFF';
-  const idleColor = s.pending === 0 && s.armed && s.inMark ? COLORS.green : COLORS.grey;
+  const idle = s.pending > 0 ? `↑${count(s.pending)}` : s.armed ? 'ON' : 'OFF';
+  const idleColor = COLORS.grey;
   if (s.calibrating && s.statusOk) {
-    return { text: `${idle}•`, color: idleColor, title: `crate-capture: calibrating (green results are not yet verified)${tail}`, level: 4 };
+    return { text: `${idle}•`, color: idleColor, title: `crate-capture: calibrating (green results are not yet verified)${tail}`, level: 5 };
   }
-  return { text: idle, color: idleColor, title: `crate-capture${tail}`, level: 5 };
+  return { text: idle, color: idleColor, title: `crate-capture${tail}`, level: 6 };
 }

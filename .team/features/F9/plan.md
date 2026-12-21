@@ -31,9 +31,10 @@ every outcome → uploadHealth (F3 reducer, red SERVICE_UNREACHABLE after 3) →
 
 1. unresolved red alert: `lastAlert` (`ERR`), or last capture SILENT (`SIL`); red.
 2. unacknowledged dead letters: `N!`, red.
-3. needs_review: red count (red bg), else yellow count (amber). `99+` cap.
-4. calibrating dot: idle text + `•` (grey).
-5. idle: pending count `↑N` grey if any waiting; else `IN` (green) / `ON` (grey) / `OFF` (grey).
+3. `IN` (green) while a mark is open (leader D5 ruling: transient, user-initiated).
+4. needs_review: red count (red bg), else yellow count (amber). `99+` cap.
+5. calibrating dot: idle text + `•` (grey).
+6. idle: pending count `↑N` grey if any waiting; else `ON` / `OFF` (grey).
 
 `title` always explains the state in words, including "review count unknown" when `/status` failed.
 
@@ -43,7 +44,7 @@ every outcome → uploadHealth (F3 reducer, red SERVICE_UNREACHABLE after 3) →
 - **D2 retry schedule (G4).** No exponential backoff: the 1-min alarm retries, and the 30 s status poll triggers a drain as soon as `/status` answers. Recovery after an outage is ≤ 30 s. Localhost connection refusals are cheap.
 - **D3 unreachable (G1, G8).** Keep F3: red `SERVICE_UNREACHABLE` after 3 failed uploads, one notification. Also: `/status` failing for ≥ 3 min in a row raises the same alert (once), so a down service is reported when nothing is pending. A good poll or upload clears it.
 - **D4 `/status` errors (R05, G10).** A failed or schema-invalid poll never shows counts as zero. The badge keeps its other state, its title says "review count unknown", the popup says so. Last good counts are kept but labelled stale.
-- **D5 IN vs counts.** Per ruling, `IN`/`ON` are idle and lose to a review count. The in-mark is still visible in the popup and the badge title. Flag for the user: with an unreviewed yellow, `IN` is not shown on the badge.
+- **D5 IN vs counts.** Leader ruling (after review): IN is transient and user-initiated, so it outranks the review count. Order: red alert > dead letters > IN (only while a mark is open) > needs_review > calibrating > idle.
 - **D6 dead letters (G3).** Dead counts on the badge until acknowledged in the popup ("Dismiss"). Dismiss keeps the record and its WAV (no deletion in v1; deleting data is a user decision). Retry = CAS `dead → pending` + drain; refused from any other state.
 - **D7 status mapping (G6).** F3 `classifyResponse` stays: 400/409/413/415/422 and any body with `retryable:false` (incl. F6's 403 `FORBIDDEN_ORIGIN`, 421 `MISDIRECTED`) are dead; 5xx/429/network retry. Dead 403/421 get a message naming the likely cause (extension id / service URL).
 - **D8 settings (U54).** Service URL must be `http://127.0.0.1:<port>` (the manifest's host permission covers only 127.0.0.1, so `localhost` would fail as CORS); anything else is refused in settings. Mark offset: integer -500..500 ms.
