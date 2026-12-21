@@ -131,4 +131,3 @@ def tempo_signals(beats: np.ndarray, min_beats: int = MIN_BEATS) -> TempoSignals
         fit=fit,
         pieces=tuple(pieces),
     )
-

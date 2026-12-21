@@ -5,7 +5,7 @@
     uv run --frozen python tests/unit/estimators/bench_f4.py accuracy /tmp/f4fx
     uv run --frozen python tests/unit/estimators/bench_f4.py rss /tmp/f4fx/buffer_180_126_Gmin.wav
     uv run --frozen python tests/unit/estimators/bench_f4.py timing /tmp/f4fx/buffer_180_126_Gmin.wav
-    uv run --frozen python tests/unit/estimators/bench_f4.py giantsteps ~/Dev/crate-capture-data/giantsteps_key 20
+    uv run --frozen python tests/unit/estimators/bench_f4.py giantsteps DATA/giantsteps_key 20
 
 Each mode prints a JSON line per item to stdout (the bench's own output; models print to stderr).
 """
@@ -39,14 +39,32 @@ def accuracy(fx_dir: Path) -> None:
         dt = time.perf_counter() - t0
         validate("signals", s)
         tb = truth.get("true_bpm")
-        print(json.dumps({
-            "fixture": wav.stem, "true_bpm": tb, "t_bt": s["t_bt"], "err_bt": _rel(s["t_bt"], tb),
-            "t_es": s["t_es"], "err_es": _rel(s["t_es"], tb), "c_es": s["c_es"], "n_beats": s["n_beats"],
-            "phase_jumps": s["phase_jumps"], "drift": s["drift"], "downbeat": s["downbeat"],
-            "true_key": truth.get("true_key"), "sk_top": s["sk_top"], "sk_margin": s["sk_margin"],
-            "sk_vote": s["sk_vote"], "sk_windows": s["sk_windows"], "es_key": s["es_key"],
-            "active_s": s["active_s"], "secs": round(dt, 3),
-        }), flush=True)
+        print(
+            json.dumps(
+                {
+                    "fixture": wav.stem,
+                    "true_bpm": tb,
+                    "t_bt": s["t_bt"],
+                    "err_bt": _rel(s["t_bt"], tb),
+                    "t_es": s["t_es"],
+                    "err_es": _rel(s["t_es"], tb),
+                    "c_es": s["c_es"],
+                    "n_beats": s["n_beats"],
+                    "phase_jumps": s["phase_jumps"],
+                    "drift": s["drift"],
+                    "downbeat": s["downbeat"],
+                    "true_key": truth.get("true_key"),
+                    "sk_top": s["sk_top"],
+                    "sk_margin": s["sk_margin"],
+                    "sk_vote": s["sk_vote"],
+                    "sk_windows": s["sk_windows"],
+                    "es_key": s["es_key"],
+                    "active_s": s["active_s"],
+                    "secs": round(dt, 3),
+                }
+            ),
+            flush=True,
+        )
 
 
 def rss(wav: Path) -> None:
@@ -61,10 +79,23 @@ def rss(wav: Path) -> None:
     t1 = time.perf_counter()
     s = extract_signals(a.samples, a.sr, models=models)
     t_ex = time.perf_counter() - t1
-    peak_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 * 1024 if sys.platform == "darwin" else 1024)
-    print(json.dumps({"file": wav.name, "duration_s": a.duration_s, "cold_load_s": round(t_load, 2),
-                      "first_extract_s": round(t_ex, 2), "peak_rss_mb": round(peak_mb, 1),
-                      "sk_windows": s["sk_windows"], "t_bt": s["t_bt"]}), flush=True)
+    peak_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (
+        1024 * 1024 if sys.platform == "darwin" else 1024
+    )
+    print(
+        json.dumps(
+            {
+                "file": wav.name,
+                "duration_s": a.duration_s,
+                "cold_load_s": round(t_load, 2),
+                "first_extract_s": round(t_ex, 2),
+                "peak_rss_mb": round(peak_mb, 1),
+                "sk_windows": s["sk_windows"],
+                "t_bt": s["t_bt"],
+            }
+        ),
+        flush=True,
+    )
 
 
 def timing(wav: Path, seconds: float = 120.0, runs: int = 3) -> None:
@@ -81,8 +112,16 @@ def timing(wav: Path, seconds: float = 120.0, runs: int = 3) -> None:
         t0 = time.perf_counter()
         extract_signals(seg, a.sr, models=models)
         times.append(time.perf_counter() - t0)
-    print(json.dumps({"segment_s": len(seg) / a.sr, "runs": [round(t, 2) for t in times],
-                      "median_s": round(float(np.median(times)), 2)}), flush=True)
+    print(
+        json.dumps(
+            {
+                "segment_s": len(seg) / a.sr,
+                "runs": [round(t, 2) for t in times],
+                "median_s": round(float(np.median(times)), 2),
+            }
+        ),
+        flush=True,
+    )
 
 
 def giantsteps(root: Path, n: int = 20) -> None:
@@ -105,11 +144,23 @@ def giantsteps(root: Path, n: int = 20) -> None:
         a = load_audio(mp3, formats=ANY_SNDFILE)
         t0 = time.perf_counter()
         s = extract_signals(a.samples, a.sr, models=models)
-        print(json.dumps({"track": mp3.name, "label": label,
-                          "sk1": s["sk_top"][0][0] if s["sk_top"] else None, "sk_margin": s["sk_margin"],
-                          "sk_vote": s["sk_vote"], "es_key": s["es_key"][0] if s["es_key"] else None,
-                          "t_bt": s["t_bt"], "t_es": s["t_es"], "c_es": s["c_es"],
-                          "secs": round(time.perf_counter() - t0, 2)}), flush=True)
+        print(
+            json.dumps(
+                {
+                    "track": mp3.name,
+                    "label": label,
+                    "sk1": s["sk_top"][0][0] if s["sk_top"] else None,
+                    "sk_margin": s["sk_margin"],
+                    "sk_vote": s["sk_vote"],
+                    "es_key": s["es_key"][0] if s["es_key"] else None,
+                    "t_bt": s["t_bt"],
+                    "t_es": s["t_es"],
+                    "c_es": s["c_es"],
+                    "secs": round(time.perf_counter() - t0, 2),
+                }
+            ),
+            flush=True,
+        )
 
 
 if __name__ == "__main__":

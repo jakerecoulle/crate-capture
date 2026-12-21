@@ -122,7 +122,12 @@ def estimator_stamp(bt_sha: str | None = None) -> dict[str, str]:
 
 
 def neutral_health() -> dict[str, Any]:
-    return {"dropped_quanta": 0, "playback_rate": None, "timeline_present": False, "region_spans_tracks": False}
+    return {
+        "dropped_quanta": 0,
+        "playback_rate": None,
+        "timeline_present": False,
+        "region_spans_tracks": False,
+    }
 
 
 def _attempt(what: str, fn, *args):

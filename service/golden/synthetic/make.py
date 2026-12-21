@@ -21,7 +21,20 @@ import soundfile as sf
 SR = 44100
 SEED = 20261220
 
-TONIC_PC = {"C": 0, "Db": 1, "D": 2, "Eb": 3, "E": 4, "F": 5, "F#": 6, "G": 7, "Ab": 8, "A": 9, "Bb": 10, "B": 11}
+TONIC_PC = {
+    "C": 0,
+    "Db": 1,
+    "D": 2,
+    "Eb": 3,
+    "E": 4,
+    "F": 5,
+    "F#": 6,
+    "G": 7,
+    "Ab": 8,
+    "A": 9,
+    "Bb": 10,
+    "B": 11,
+}
 MAJOR_PROG = [(0, "maj"), (5, "maj"), (7, "maj"), (0, "maj")]  # I IV V I
 MINOR_PROG = [(0, "min"), (5, "min"), (7, "maj"), (0, "min")]  # i iv V i (harmonic minor)
 TRIAD = {"maj": (0, 4, 7), "min": (0, 3, 7)}
@@ -150,7 +163,9 @@ def _song(name: str, bpm: float, key: str, dur: float = 60.0, **kw) -> Callable[
     def build():
         y, b, d = render(bpm, dur, key, **kw)
         meter = kw.get("meter", 4)
-        return Truth(name, dur, true_bpm=bpm, true_key=key, meter=meter, beats=b.tolist(), downbeats=d.tolist()), y
+        return Truth(
+            name, dur, true_bpm=bpm, true_key=key, meter=meter, beats=b.tolist(), downbeats=d.tolist()
+        ), y
 
     return build
 
@@ -160,8 +175,16 @@ def _splice() -> tuple[Truth, np.ndarray]:
     b2 = b1[-1] + 60 / 120 + (60 / 135) * np.arange(20)
     beats = np.concatenate([b1, b2])
     y, _, d = render(None, float(beats[-1] + 1.0), "C major", beats=beats)
-    return Truth("splice_120_135", float(beats[-1] + 1.0), true_bpm=None, true_key="C major", meter=4,
-                 beats=beats.tolist(), downbeats=d.tolist(), note="tempo splice 120 -> 135 after 20 beats"), y
+    return Truth(
+        "splice_120_135",
+        float(beats[-1] + 1.0),
+        true_bpm=None,
+        true_key="C major",
+        meter=4,
+        beats=beats.tolist(),
+        downbeats=d.tolist(),
+        note="tempo splice 120 -> 135 after 20 beats",
+    ), y
 
 
 def _phase_jump() -> tuple[Truth, np.ndarray]:
@@ -170,8 +193,16 @@ def _phase_jump() -> tuple[Truth, np.ndarray]:
     beats = np.concatenate([b1, b2])
     dur = float(beats[-1] + 1.0)
     y, _, d = render(None, dur, "C major", beats=beats)
-    return Truth("phasejump_120_Cmaj", dur, true_bpm=120.0, true_key="C major", meter=4, beats=beats.tolist(),
-                 downbeats=d.tolist(), note="120 BPM; grid shifts by half a beat after beat 40"), y
+    return Truth(
+        "phasejump_120_Cmaj",
+        dur,
+        true_bpm=120.0,
+        true_key="C major",
+        meter=4,
+        beats=beats.tolist(),
+        downbeats=d.tolist(),
+        note="120 BPM; grid shifts by half a beat after beat 40",
+    ), y
 
 
 def _silence() -> tuple[Truth, np.ndarray]:
@@ -179,13 +210,23 @@ def _silence() -> tuple[Truth, np.ndarray]:
 
 
 def _noise() -> tuple[Truth, np.ndarray]:
-    return Truth("pink_noise_60", 60.0, note="seeded pink noise"), pink_noise(60 * SR, np.random.default_rng(SEED))
+    return Truth("pink_noise_60", 60.0, note="seeded pink noise"), pink_noise(
+        60 * SR, np.random.default_rng(SEED)
+    )
 
 
 def _buffer_180() -> tuple[Truth, np.ndarray]:
     y, b, d = render(126.0, 180.0, "G minor")
-    return Truth("buffer_180_126_Gmin", 180.0, true_bpm=126.0, true_key="G minor", meter=4,
-                 beats=b.tolist(), downbeats=d.tolist(), note="RSS bench (T13)"), y
+    return Truth(
+        "buffer_180_126_Gmin",
+        180.0,
+        true_bpm=126.0,
+        true_key="G minor",
+        meter=4,
+        beats=b.tolist(),
+        downbeats=d.tolist(),
+        note="RSS bench (T13)",
+    ), y
 
 
 FIXTURES: dict[str, Callable[[], tuple[Truth, np.ndarray]]] = {
