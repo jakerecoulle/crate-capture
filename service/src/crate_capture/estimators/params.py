@@ -1,6 +1,7 @@
-"""F4 estimator knobs. Defaults here; ``thresholds.toml`` (F5) overrides any key it defines.
+"""F4 estimator knobs. Defaults here; ``thresholds.toml`` overrides any key it defines.
 
-Read keys: ``[bpm] bpm_min bpm_max``, ``[key] window_s hop_s window_min_active``.
+Read keys: ``[estimators.bpm] bpm_min bpm_max``, ``[estimators.key] window_s hop_s window_min_active``
+(namespaced so F5's strict loader knows them; F11 ruling A18).
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ DEFAULTS: dict[str, dict[str, float]] = {
 def params(path: Path = THRESHOLDS) -> dict[str, dict[str, float]]:
     out = {k: dict(v) for k, v in DEFAULTS.items()}
     if path.is_file():
-        data = tomllib.loads(path.read_text())
+        data = tomllib.loads(path.read_text()).get("estimators", {})
         for section, keys in out.items():
             for k in keys:
                 if k in data.get(section, {}):

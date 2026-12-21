@@ -70,6 +70,28 @@ class AuditThresholds:
 
 
 @dataclass(frozen=True)
+class EstimatorBpmParams:
+    bpm_min: float
+    bpm_max: float
+
+
+@dataclass(frozen=True)
+class EstimatorKeyParams:
+    window_s: float
+    hop_s: float
+    window_min_active: float
+
+
+@dataclass(frozen=True)
+class EstimatorParams:
+    """F4's knobs (``[estimators.*]``), read by ``estimators/params.py``. Not scoring rules; they are here
+    so the strict loader knows every key of the one shared file (F4/F5 follow-up, ruling A18)."""
+
+    bpm: EstimatorBpmParams
+    key: EstimatorKeyParams
+
+
+@dataclass(frozen=True)
 class Thresholds:
     version: str
     calibrated: bool
@@ -79,6 +101,7 @@ class Thresholds:
     system: SystemThresholds
     naming: NamingThresholds
     audit: AuditThresholds
+    estimators: EstimatorParams
 
     @property
     def calibrating(self) -> bool:

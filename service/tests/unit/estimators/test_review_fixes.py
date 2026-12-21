@@ -92,7 +92,10 @@ def test_all_noise_floor_no_key():
 
 def test_thresholds_toml_overrides(tmp_path):
     p = tmp_path / "thresholds.toml"
-    p.write_text("[key]\nwindow_min_active = 0.9\nwindow_s = 15\n[bpm]\nbpm_max = 300\n")
+    p.write_text(
+        "[estimators.key]\nwindow_min_active = 0.9\nwindow_s = 15\n[estimators.bpm]\nbpm_max = 300\n"
+        "[key]\nwindow_s = 99\n"  # a scoring [key] table is not an estimator override
+    )
     got = params.params(p)
     assert got["key"]["window_min_active"] == 0.9 and got["key"]["window_s"] == 15.0
     assert got["key"]["hop_s"] == 10.0 and got["bpm"]["bpm_max"] == 300.0 and got["bpm"]["bpm_min"] == 20.0
