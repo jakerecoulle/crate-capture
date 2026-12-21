@@ -14,3 +14,4 @@
 - (minor, F1) Cache Playwright browsers in capture-e2e; use `!cancelled()` instead of `always()` for ci-ok. Check that a real docs-only PR runs no jobs. (F1 review m6–m8)
 - (major, F1) Now that ci.yml is on main, prove the path filters and the "skipped but changed" case against real main. The first docs-only PR, the first service-only PR and the first extension PR (F3) should each run only their own jobs. Record the result in F1 bench.md. (F1 assurance)
 - (decided, F1/#83) "A failing PR blocks merge" is rescoped to "ci-ok is red and the leader does not merge". Branch protection is unavailable on the free private plan. Close #83 with that note.
+- (minor, F5/F4) F5's strict thresholds.toml loader rejects F4's override keys. Merge the two key sets, or namespace them as [estimators], before F11 tuning. (F4 re-review)
