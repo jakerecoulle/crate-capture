@@ -19,3 +19,7 @@ Last updated: 2026-12-20 (design review; spec `design/implementation.md`). See `
 - Device-dependent proofs (R1 clip color, R4, R5, parts of R9, R7 frozen .amxd) cannot reach "verified" from CI alone; see definition-of-done.md.
 - R1 and R3 cannot reach "verified" on synthetic fixtures; they need the user-labeled golden set (charter authority: user labels).
 - Design review 2026-12-20: all requirements are `designed`; R1 and R2 carry blockers B1/B2 until the leader amends the spec. No requirement dropped. Deliverables 1-4 map to F0, F15/F18, F11, F1/F18.
+
+
+## F6 update (2026-12-21)
+F6 service core: **tested** for its share of R1 (carrier paths), R2 (buffer persisted), R4 (events) and R9 (persist-before-ack, SIGKILL recovery). 1008 passed. Details: `features/F6/quality.md`. Nothing is `verified` yet.
