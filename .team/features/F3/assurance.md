@@ -40,3 +40,36 @@ Throwaway test file (not committed): extension/tests/e2e/assurance.spec.ts in /t
    - The split is documented in `docs/test-local.md`.
 2. **Major (service down).** Fixed. `lib/upload-health.ts` gives `SERVICE_UNREACHABLE` after 3 consecutive retryable failures: red badge, one notification, `lastAlert`. It clears on the next accepted upload. Unit tests (5) and an e2e test cover it.
 3. **Minor (422).** Fixed. Any final rejection now calls `raiseAlert`, which sets `lastAlert`.
+
+---
+
+# Re-check 2026-12-21 (fixes at c1be39f, branch head f7caa57, draft PR #91)
+
+## Verdict: SHIP WITH FOLLOW-UPS
+
+Merged f7caa57 with main a015c20 in a throwaway worktree. Results:
+- vitest: 100/100 (12 files, includes new upload-health tests).
+- Playwright CI set: 13/13.
+- Playwright with `CI_AUDIO_EXACT=1`: 15/15.
+- PR #91 CI run 50747347544: `capture-e2e`, `extension` and `ci-ok` green. Left open for the leader.
+
+| Earlier concern | Status |
+|---|---|
+| Blocker: `capture-e2e` red on CI | Fixed. Arming now waits for the ring to run in real time (`waitForRing`, CAPTURE_NOT_RUNNING after 5 s), and CI is green |
+| Major: service down gave no red alert | Fixed. `SERVICE_UNREACHABLE` is raised after 3 consecutive retryable failures (about 3 minutes), then cleared on the next success. Covered by e2e test 13 and unit tests |
+| Minor: 422 sets no `lastAlert` | Fixed in code (`raiseAlert` on dead). No test asserts `lastAlert` for a 422 |
+
+## @local-only split
+
+Only the absolute offset check (region start within 50 ms of media time minus latency) moved to local-only. The CI version still checks:
+- `mark_latency_ms` matches the applied latency (20 ms);
+- the 200 ms `mark_offset_ms` shift is applied (20 ms);
+- the measured region-start shift equals the applied shift (25 ms).
+
+It runs both marks in one session, so the runner's fixed delay cancels. That is a valid relative test. Passes locally with `CI_AUDIO_EXACT=1` too, so the absolute check still gates local runs. The lossless correlation/SNR test was already local-only. Nothing else was hidden.
+
+## Remaining concerns
+
+1. **Minor.** No test asserts `lastAlert` after a 422. Owner: F3.
+2. **Minor.** Absolute mark-latency accuracy on the runner (60 to 164 ms of added delay) is only checked locally and by the manual M3 run. Owner: leader to log in followups.
+3. **Minor.** IDB quota is still tested only by injection (`failNextPut`).
