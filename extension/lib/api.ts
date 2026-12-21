@@ -38,7 +38,8 @@ async function withTimeout<T>(ms: number, f: (signal: AbortSignal) => Promise<T>
   }
 }
 
-/** Only loopback HTTP is allowed as the service base (plan D8, test-plan U54). */
+/** Only http://127.0.0.1:<port> (plan D8, test-plan U54): the manifest's host_permissions cover 127.0.0.1 only,
+ * so a localhost URL would fail every upload as CORS. */
 export function validServiceBase(url: string): string | undefined {
   let u: URL;
   try {
@@ -46,7 +47,7 @@ export function validServiceBase(url: string): string | undefined {
   } catch {
     return undefined;
   }
-  if (u.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(u.hostname)) return undefined;
+  if (u.protocol !== 'http:' || u.hostname !== '127.0.0.1') return undefined;
   if (u.pathname !== '/' || u.search || u.hash || u.username || u.password) return undefined;
   return `${u.protocol}//${u.host}`;
 }

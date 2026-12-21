@@ -98,10 +98,10 @@ describe('pollAlertAction (D3)', () => {
 });
 
 describe('validServiceBase (F9-U54)', () => {
-  it('accepts loopback http only and normalises', () => {
+  it('accepts http://127.0.0.1 only (the host permission) and normalises', () => {
     expect(validServiceBase('http://127.0.0.1:47823/')).toBe('http://127.0.0.1:47823');
-    expect(validServiceBase(' http://localhost:5000 ')).toBe('http://localhost:5000');
-    for (const bad of ['http://evil.com', 'https://127.0.0.1:47823', 'http://127.0.0.2', 'http://127.0.0.1:1/x', 'ftp://localhost', 'nonsense', 'http://u:p@localhost'])
+    expect(validServiceBase(' http://127.0.0.1:5000 ')).toBe('http://127.0.0.1:5000');
+    for (const bad of ['http://localhost:47823', 'http://evil.com', 'https://127.0.0.1:47823', 'http://127.0.0.2', 'http://127.0.0.1:1/x', 'ftp://localhost', 'nonsense', 'http://u:p@localhost'])
       expect(validServiceBase(bad), bad).toBeUndefined();
   });
 });

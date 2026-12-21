@@ -16,7 +16,7 @@ import { SERVICE_UNREACHABLE } from '../lib/upload-health';
 import { DEFAULT_SERVICE, listReviews, pollAlertAction, pollService, validServiceBase, type ServiceStatus } from '../lib/api';
 import { badgeFor, type Badge } from '../lib/badge';
 import { createUploader, type KV, type Outcome } from '../lib/uploader';
-import { encodeWav } from '../lib/wav';
+import { encodeWav, sha256Hex } from '../lib/wav';
 import { uuidv7 } from '../lib/uuidv7';
 import type { CaptureMeta } from '../lib/meta';
 
@@ -350,7 +350,7 @@ export default defineBackground(() => {
     const patch: Record<string, unknown> = {};
     if (v.serviceBase !== undefined) {
       const ok = validServiceBase(v.serviceBase);
-      if (!ok) return { ok: false, error: 'The service URL must be http://127.0.0.1:<port> or http://localhost:<port>.' };
+      if (!ok) return { ok: false, error: 'The service URL must be http://127.0.0.1:<port> (the extension may only reach 127.0.0.1).' };
       patch.serviceBase = ok;
     }
     if (v.mark_offset_ms !== undefined) {
@@ -376,8 +376,8 @@ export default defineBackground(() => {
       schema: 'capture-meta/1',
       capture_id: id,
       captured_at: new Date(at).toISOString(),
-      client: { name: 'extension', version: 'test' },
-      audio: { sha256: 'test', sample_rate: sr, channels: 2, format: 'pcm_s24le', frames: ch.length },
+      client: { name: 'extension', version: '0.1.0-test' },
+      audio: { sha256: await sha256Hex(wav), sample_rate: sr, channels: 2, format: 'pcm_s24le', frames: ch.length },
       region: { in_frame: 0, out_frame: ch.length, marked_with: 'hotkey' },
       timeline: [],
       capture_health: { dropped_quanta: 0, buffer_filled_s: seconds, playback_rate: 1, peak: 0.5, tab_muted: false, clamped_start: false, buffer_start_frame: 0, mark_latency_ms: 0 },

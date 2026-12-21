@@ -46,7 +46,7 @@ every outcome → uploadHealth (F3 reducer, red SERVICE_UNREACHABLE after 3) →
 - **D5 IN vs counts.** Per ruling, `IN`/`ON` are idle and lose to a review count. The in-mark is still visible in the popup and the badge title. Flag for the user: with an unreviewed yellow, `IN` is not shown on the badge.
 - **D6 dead letters (G3).** Dead counts on the badge until acknowledged in the popup ("Dismiss"). Dismiss keeps the record and its WAV (no deletion in v1; deleting data is a user decision). Retry = CAS `dead → pending` + drain; refused from any other state.
 - **D7 status mapping (G6).** F3 `classifyResponse` stays: 400/409/413/415/422 and any body with `retryable:false` (incl. F6's 403 `FORBIDDEN_ORIGIN`, 421 `MISDIRECTED`) are dead; 5xx/429/network retry. Dead 403/421 get a message naming the likely cause (extension id / service URL).
-- **D8 settings (U54).** Service URL must be `http://127.0.0.1:<port>` or `http://localhost:<port>`; anything else is refused in settings. Mark offset: integer -500..500 ms.
+- **D8 settings (U54).** Service URL must be `http://127.0.0.1:<port>` (the manifest's host permission covers only 127.0.0.1, so `localhost` would fail as CORS); anything else is refused in settings. Mark offset: integer -500..500 ms.
 - **D9 calibrating (G9).** Source: `GET /v1/health.calibrating`, polled with `/status`. Unknown (service down) shows "calibration state unknown", never "calibrated".
 - **D10 e2e file.** Ownership lists `tests/unit/uploader/**` only; the brief asks for e2e. I add a new file `tests/e2e/uploader.spec.ts` (no F3 file touched).
 - **D11 fetch timeouts.** Upload 4 min (below Chrome's 5-min event limit), status/health 5 s.
