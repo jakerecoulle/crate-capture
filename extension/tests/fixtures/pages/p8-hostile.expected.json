@@ -1,0 +1,13 @@
+{
+  "page_url": "https://samplette.io/",
+  "title": "<img src=x onerror=alert(1)>Evil <script>alert(2)</script> Title",
+  "artist": "Bold Artist",
+  "year": 1980,
+  "youtube_id": "h0st1le_ID1",
+  "key": "A minor",
+  "tempo": null,
+  "scraper_version": 2,
+  "warnings": [
+    "tempo_unparsed"
+  ]
+}

@@ -1,0 +1,61 @@
+{
+ "id": "ev17",
+ "mode": "insert",
+ "ops": [
+  [
+   "find_clip_by_path",
+   "/Users/me/Music/crate-capture/library/2026/12/0193f2a4-6b1c-7d3e-9f00-4a5b6c7d8e9f/clip.wav"
+  ],
+  [
+   "create_audio_track"
+  ],
+  [
+   "set_track_name",
+   "$track",
+   "Artist B – Song B"
+  ],
+  [
+   "create_audio_clip",
+   "$track",
+   0,
+   "/Users/me/Music/crate-capture/library/2026/12/0193f2a4-6b1c-7d3e-9f00-4a5b6c7d8e9f/clip.wav"
+  ],
+  [
+   "set_warping",
+   "$clip",
+   1
+  ],
+  [
+   "remove_existing_warp_markers",
+   "$clip"
+  ],
+  [
+   "add_warp_marker",
+   "$clip",
+   0,
+   0.412
+  ],
+  [
+   "add_warp_marker",
+   "$clip",
+   64,
+   22.48
+  ],
+  [
+   "set_clip_color",
+   "$clip",
+   16770560
+  ],
+  [
+   "set_clip_name",
+   "$clip",
+   "174 BPM? (87) · C maj"
+  ],
+  [
+   "readback",
+   {
+    "level": "yellow"
+   }
+  ]
+ ]
+}

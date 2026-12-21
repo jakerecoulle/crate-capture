@@ -1,0 +1,25 @@
+{
+ "/v1/health": 69,
+ "/v1/status": 2,
+ "ack": 179,
+ "ack_status:duplicate": 3,
+ "ack_status:failed": 54,
+ "ack_status:inboxed": 4,
+ "ack_status:inserted": 118,
+ "ack_valid": 179,
+ "event_invalid": 11,
+ "event_invalid:it6": 3,
+ "event_invalid:it7": 6,
+ "event_invalid:it8": 2,
+ "event_valid": 152,
+ "lom_exec": 146,
+ "poll": 443
+}
+VIOLATIONS 6
+  ["lom:dev", "op not in whitelist", "delete_track"]
+  ["lom:dev", "dangling ref", "delete_track", "$track"]
+  ["lom:dev", "op not in whitelist", "clear_warp_markers"]
+  ["lom:dev", "dangling ref", "clear_warp_markers", "$clip"]
+  ["lom:dev", "op not in whitelist", "set_tempo"]
+  ["lom:dev", "op not in whitelist", "save"]
+invalid events served by service (deliberately malformed negative inputs): {'event_invalid:it6': 3, 'event_invalid:it7': 6, 'event_invalid:it8': 2}

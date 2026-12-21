@@ -25,6 +25,11 @@
 - (minor, F5/F11) Assurance C7: the octave-risk band covers 70-95 only; 60-69 BPM (double 120-138) and very slow tempi can be green. Spec-conformant; revisit with user labels in F11. (F5 assurance)
 - (minor, F5/F7) Assurance C8: nothing checks clip_len_s against active_s. The warp now needs the anchor at least 10 ms before the clip end; a sanity check (clip shorter than one beat) belongs in F7 when it builds the context. (F5 assurance)
 - (minor, F3→F9) Add a test for 422 lastAlert. Quota failure is only tested by injection; do a real-quota manual check in F20. Popup calls persist() every second; cut that to once. Run manual checks F3-M01..M11 (user, 5-minute checklist).
+- (minor, F6/leader, F8) Unknown event types: add `ignored` to `ack.v1` or drop wave2 A14; F8 currently warns and does not ack. (from the F8 done-check)
+- (minor, F6, F8) Add `library_root` to `/health` so F8's A13 clip-in-library check is live; keep the lease sticky (F8 bench 8b: latest-wins double-inserts). (from the F8 done-check)
+- (minor, F14/F20, F8) Run F8-L90..L95 and SELFTEST rows 13/14 in Live; node.script wiring in `.team/features/F8/bench.md` section 7. (from the F8 done-check)
+- (minor, F8) m1 LEASE_LOST text should say the capture may also appear in the other set; m2 brain-only READBACK_MISMATCH leaves a green-looking clip; m5 name truncation vs flag (F5). (from the F8 review)
+- (minor, F20) CI must run node tests with a file list, not a directory (Node 24); F8 note for the setup doc. (from the F8 done-check)
 - (minor, F7 review m3) Scraper timeline latency beyond the +/-250 ms guard is not modelled (a track entry stamped 1-2 s late puts song B's start into A's run with A's metadata). F10 should measure poll latency; consider a wider guard. (F7 review, quality)
 - (minor, F7 review m4/T05) A one-entry Samplette timeline over an unscraped track change gives no reason at all, and T05 (no timeline, crossfade) gives only yellow. F7 has no audio-novelty detector; assurance X02 must show neither reaches green. (F7 review, quality)
 - (minor, F7 review m5) Region edge silence is measured on the region's 50 ms grid and the partial last frame is dropped, so edge silence of 1.0-1.1 s can be missed by `REGION_HAS_GAP`. Count a silent partial tail frame, as `silence_runs` does, or log beside the grid-bound silence note. (F7 re-review, quality)
@@ -33,8 +38,25 @@
 ## F8 (re-review, 2026-12-21)
 - **minor**: after a Node restart, inserts pause 60–90 s until the old lease expires. This is accepted under ruling A11. Fix later: add a lease release on clean shutdown (needs an F6 endpoint). Owner: F6/F8.
 
+## F8 assurance (2026-12-21)
+- **major, deferred:** after a Node restart, inserts pause for about 100 s with default timings, until the old lease expires. Captures from that window wait in the Inbox: nothing is lost and nothing gets a wrong level. Fix: release the lease on clean shutdown plus a shorter lease TTL. This needs an F6 endpoint. Owner: F6/F8. Do this before F14 (Live wiring).
+- **minor:** a rejected-ack retry is paced by the 25 s poll timeout, not by the 1/2/4 s backoff. The pacing is safe, but it isn't what was specified.
+- **minor:** a timeout partway through the op list leaves an empty orphan track in Live. The insert is reported as failed (red). Clean up in F14.
+- **minor:** F8 hasn't been tested against the real F6 service yet. Do that in the release integration test.
 ## F7 assurance (2026-12-21)
 - **minor C2:** failure_result drops SILENT_INPUT. The level is already red, but the reason is lost. Owner: F5.
 - **minor C3:** a track that starts after silence gives a red spans-tracks result. Over-alerting is the R1-safe direction; tune it with real captures. Owner: F7.
 - **minor C5:** PEAK_MISMATCH is only a plan note and never reaches the result. Owner: F12.
 - C1 and C4 are already fixed on main (BUFFER_UNREADABLE is registered, and the CLIP_TOO_SHORT text is updated).
+
+## F6 assurance (2026-12-21)
+- **minor m1:** a BUFFER_UNREADABLE event's clip_path points at the broken file. F8 then fails the insert, and the capture stays red. Use clip_path null for analysis failures. Owner: F6/F12.
+- **minor m2:** alerts are a stub until F12/F9.
+- **minor m3:** a request with no Host header gets a plain-text 400; it should be JSON error.v1.
+- **minor m4:** F6 plan IDs aren't traceable to test names.
+
+## F10 assurance (2026-12-21)
+- **major, user:** only synthetic fixtures, so the real samplette.io markup is unverified. Needs 5 saved real pages (morning review). Metadata never raises a level, so a scrape miss can only lose labels or boundaries; it never produces a wrong 🟢.
+- **minor:** the "left" event is a null-identity boundary for F7. Check how F7 treats it in F12.
+- **minor:** cold service-worker lag and out-of-order delivery are not tested end to end.
+- **minor:** loadVideoById leaves a null id in the timeline (by ruling B1).
