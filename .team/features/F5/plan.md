@@ -35,7 +35,7 @@ fuse → per-dimension rules → clip level = worst → naming, warp, audit → 
 7. `SILENT_INPUT` (system red) is derived from `active_s < 1` in the scorer; `REGION_SPANS_TRACKS`, `CAPTURE_DROPOUTS`, `TIMELINE_MISSING` from `signals.health`. Other system codes come from the caller (`ctx.system_reasons`), checked against the registry.
 8. `sk_vote` null (single window, <20 s) ⇒ `KEY_SINGLE_WINDOW`; `sk_margin` null ⇒ `LOW_MARGIN`; `drift`/`c_es` null ⇒ the condition fails.
 9. Downbeat anchor: green ⇒ `signals.downbeat.anchor_s`; otherwise first beat ≥ 0 from `beats_clip_s` (fallback `anchor_s`). `beats_per_bar` = `spacing_mode` if green else 4.
-10. Warp second marker = LS-fit grid (`lsfit.intercept_s`) snapped, period `60/A` so the warp tempo always equals `warp_bpm` (W03 beats W11 if they disagree).
+10. Warp (leader's Live 12.4.16 rule, supersedes §4.5's `k` whole bars): first marker `(0, anchor)`, last marker at the **end of clip.wav**, beat time extrapolated at `60/A` (`(clip_len − anchor)·m/P`). DRIFT_SEVERE: anchor, each measured beat after it, then the end marker. So the tempo always equals `warp_bpm` and no audio follows the last marker. Anchor within 1 ms of the end ⇒ `warp.mode = none`.
 11. Track name: `Artist – Title`; one of them alone ⇒ that one; else `YouTube <id>`; else `Capture HH:MM` (caller passes the local `HH:MM`, pure). Whitespace collapsed, capped at 100 chars.
 12. Failure result (T17/m5): `?? BPM · ?? key !`, or `? <original>` for `/analyze`; `warp.mode = none`.
 
