@@ -85,3 +85,8 @@ In the 10-min outage run, the first capture was delivered 1.0 s after the servic
 - SW heap during a 50 MB upload (no API in the worker).
 - Real tab audio on the F9 paths: the captures are synthetic, injected into the outbox. F3's e2e covers the capture → outbox part.
 - A 47 MB upload that really takes longer than 2 min (slow disk). D1 makes the 2-min stale window irrelevant inside one worker; the 4-min fetch timeout bounds it.
+
+## 8. CI (draft PR #94)
+
+- Run 50842666040: `capture-e2e` failed on F9-E05. It was a race: the worker's start-up `/status` poll, made before the test set the service URL, was still in flight, and the forced poll returned it. Fix: a forced poll runs again after an in-flight one. The same race affected a settings change.
+- Run 50843718540 (head 549f687): `extension`, `capture-e2e` and `ci-ok` are green. F3 e2e and the F9 e2e both run on ubuntu/xvfb.
