@@ -1,20 +1,20 @@
-# Status board
+# Status board (updated 2026-12-21)
 
-Updated 2026-12-21 (overnight). ✅ done · 🔄 in progress · 🔁 fixing · ⏳ waiting
-
-| F | Feature | Test plan | Build | Review | Quality | Assurance | Merged |
+| Feature | Plan | Build | Review | Quality | Assurance | CI | Merged |
 |---|---|---|---|---|---|---|---|
-| F0 | Scaffold + contracts | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| F1 | Base CI | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| F2 | Live op-executor | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| F3 | Extension capture | ✅ | ✅ | ✅ | ✅ | 🔄 re-check | ⏳ |
-| F4 | Estimators | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| F5 | Scoring | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| F6 | Service core | ✅ | 🔄 | | | | |
-| F7 | Segmentation + cut | ✅ | 🔄 | | | | |
-| F8 | Device brain | ✅ | 🔄 | | | | |
-| F9 | Uploader + badge | ⏳ after F3 | | | | | |
-| F10 | Samplette scraper | ⏳ after F3 | | | | | |
-| F11 | Golden harness + gate | ✅ | 🔄 | | | | |
+| F0–F5 (wave 1) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| F6 service core | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| F7 segmentation | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| F8 device brain | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| F9 uploader/badge | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| F10 Samplette scraper | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| F11 golden + gate | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| key margin_min 0.5 | — | 🔄 | — | — | — | — | — |
+| F12 pipeline + /analyze | 🔄 | — | — | — | — | — | — |
+| F13 alerts | 🔄 | — | — | — | — | — | — |
+| F14 device UI | 🔄 | — | — | — | — | — | — |
+| F15 install/doctor | 🔄 | — | — | — | — | — | — |
+| F16 sync folder | 🔄 | — | — | — | — | — | — |
+| F17 reviews + labeling | 🔄 | — | — | — | — | — | — |
 
-Decisions for the user: see `.team/morning-review.md`.
+Needs the user: see `.team/morning-review.md`.

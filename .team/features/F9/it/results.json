@@ -1,0 +1,657 @@
+{
+  "results": {
+    "T1.posts": [
+      202
+    ],
+    "T1.status.needs_review": {
+      "red": 1,
+      "yellow": 0
+    },
+    "T1.badge": {
+      "text": "1",
+      "color": [
+        255,
+        54,
+        54,
+        255
+      ],
+      "title": "crate-capture: 1 red capture need review · 1 red, 0 yellow to review · armed"
+    },
+    "T1.service_row": {
+      "state": "delivering",
+      "level": "red"
+    },
+    "T2.failure_progress": [
+      {
+        "label": "after aborted upload (failure 1)",
+        "badge": "1",
+        "alerts": [],
+        "notif": 0
+      },
+      {
+        "label": "after drain (failure 2)",
+        "badge": "1",
+        "alerts": [],
+        "notif": 0
+      },
+      {
+        "label": "after drain (failure 3)",
+        "badge": "ERR",
+        "alerts": [
+          "SERVICE_UNREACHABLE"
+        ],
+        "notif": 1
+      }
+    ],
+    "T2.notifications_all": [
+      "alert-SERVICE_UNREACHABLE|crate-capture: SERVICE_UNREACHABLE|The crate-capture service did not accept uploads 3 times in a row. Last error: NETWORK. Captures are kept and retried every minute. Is the service running and healthy?"
+    ],
+    "T2.log_notify": 1,
+    "T2.badge_while_down": {
+      "text": "ERR",
+      "color": [
+        255,
+        54,
+        54,
+        255
+      ],
+      "title": "crate-capture: SERVICE_UNREACHABLE: The crate-capture service did not accept uploads 6 times in a row. Last error: NETWORK. Captures are kept and retried every minute. Is the service running and healthy? (+1 more) · 1 red, 0 yellow to review (last known) · 1 capture waiting to upload · not armed"
+    },
+    "T2.posts": [
+      "0:stall",
+      "0:stall",
+      "0:upstream-down",
+      "0:upstream-down",
+      "0:upstream-down",
+      "0:upstream-down",
+      "0:upstream-down",
+      "202"
+    ],
+    "T2.extlog": [
+      "2026-12-21T17:17:50.313Z armed via test  {\"ms\":443,\"muted\":false,\"sampleRate\":44100,\"tabId\":420933118}",
+      "2026-12-21T17:17:51.122Z mark in  {\"frame\":52093,\"via\":\"hotkey\"}",
+      "2026-12-21T17:17:53.655Z captured bc9dde {\"marked_with\":\"hotkey\",\"seconds\":2.507755102040816}",
+      "2026-12-21T17:17:53.826Z upload → pending bc9dde {\"attempts\":1,\"error\":{\"code\":\"NETWORK\",\"message\":\"Failed to fetch\"}}",
+      "2026-12-21T17:17:54.130Z upload → pending bc9dde {\"attempts\":2,\"error\":{\"code\":\"NETWORK\",\"message\":\"Failed to fetch\"}}",
+      "2026-12-21T17:17:54.144Z upload → pending bc9dde {\"attempts\":3,\"error\":{\"code\":\"NETWORK\",\"message\":\"Failed to fetch\"}}",
+      "2026-12-21T17:17:54.153Z SERVICE_UNREACHABLE  {\"message\":\"The crate-capture service did not accept uploads 3 times in a row. Last error: NETWORK. Captures are kept and retried every minute. Is the service running and healthy?\",\"source\":\"upload\"}",
+      "2026-12-21T17:17:54.154Z notify SERVICE_UNREACHABLE  {\"source\":\"upload\"}",
+      "2026-12-21T17:17:54.166Z upload → pending bc9dde {\"attempts\":4,\"error\":{\"code\":\"NETWORK\",\"message\":\"Failed to fetch\"}}",
+      "2026-12-21T17:17:54.173Z upload → pending bc9dde {\"attempts\":5,\"error\":{\"code\":\"NETWORK\",\"message\":\"Failed to fetch\"}}",
+      "2026-12-21T17:17:54.626Z armed via test  {\"ms\":442,\"muted\":false,\"sampleRate\":44100,\"tabId\":420933118}",
+      "2026-12-21T17:17:55.257Z CAPTURE_STREAM_ENDED  {\"message\":\"Tab capture stopped (track ended). Re-arm with ⌥⇧S.\",\"source\":\"capture\"}",
+      "2026-12-21T17:17:55.257Z notify CAPTURE_STREAM_ENDED  {\"source\":\"capture\"}",
+      "2026-12-21T17:17:56.455Z upload → pending bc9dde {\"attempts\":6,\"error\":{\"code\":\"NETWORK\",\"message\":\"Failed to fetch\"}}",
+      "2026-12-21T17:17:56.940Z upload → done bc9dde {\"attempts\":7}",
+      "2026-12-21T17:17:56.944Z alert cleared SERVICE_UNREACHABLE  {\"source\":\"upload\"}"
+    ],
+    "T2.sw_fetch_posts": [
+      "1797873473658 POST /v1/captures",
+      "1797873474126 POST /v1/captures",
+      "1797873474140 POST /v1/captures",
+      "1797873474164 POST /v1/captures",
+      "1797873474171 POST /v1/captures",
+      "1797873476450 POST /v1/captures",
+      "1797873476903 POST /v1/captures"
+    ],
+    "T2.badge_after": {
+      "text": "ERR",
+      "color": [
+        255,
+        54,
+        54,
+        255
+      ],
+      "title": "crate-capture: CAPTURE_STREAM_ENDED: Tab capture stopped (track ended). Re-arm with ⌥⇧S. · 2 red, 0 yellow to review · not armed"
+    },
+    "T2.clear_calls": [
+      "alert-SERVICE_UNREACHABLE",
+      "alert-SERVICE_UNREACHABLE"
+    ],
+    "T3.pre": {
+      "before": {
+        "red": 2,
+        "yellow": 0
+      },
+      "badge": "2"
+    },
+    "T3.progress": [
+      {
+        "failed_status_polls": 2,
+        "badge": "2",
+        "alerts": []
+      },
+      {
+        "failed_status_polls": 3,
+        "badge": "ERR",
+        "alerts": [
+          "STATUS_UNAVAILABLE"
+        ]
+      },
+      {
+        "failed_status_polls": 4,
+        "badge": "ERR",
+        "alerts": [
+          "STATUS_UNAVAILABLE"
+        ]
+      },
+      {
+        "failed_status_polls": 5,
+        "badge": "ERR",
+        "alerts": [
+          "STATUS_UNAVAILABLE"
+        ]
+      }
+    ],
+    "T3.badge_broken": {
+      "text": "ERR",
+      "color": [
+        255,
+        54,
+        54,
+        255
+      ],
+      "title": "crate-capture: STATUS_UNAVAILABLE: The service answers but its review counts failed 7 times in a row (/status: HTTP 500). The badge count is stale (last updated 1 min ago). · 2 red, 0 yellow to review (last known) · not armed"
+    },
+    "T3.real_vs_stale": {
+      "real": {
+        "red": 4,
+        "yellow": 0
+      },
+      "stale_note": "crate-capture: STATUS_UNAVAILABLE: The service answers but its review counts failed 7 times in a row (/status: HTTP 500). The badge count is stale (last updated 1 min ago). · 2 red, 0 yellow to review (last known) · not armed"
+    },
+    "T3.popup_service": "Service answered with an invalid status (/status: HTTP 500). Review count unknown; last known 2 red, 0 yellow, last updated less than a minute ago.\n● calibrating: green is not yet verified on your labels.",
+    "T3.recovered": {
+      "badge": {
+        "text": "4",
+        "color": [
+          255,
+          54,
+          54,
+          255
+        ],
+        "title": "crate-capture: 4 red captures need review · 4 red, 0 yellow to review · not armed"
+      },
+      "needs_review": {
+        "red": 4,
+        "yellow": 0
+      }
+    },
+    "T4.A": {
+      "state": "dead",
+      "err": {
+        "code": "AUDIO_MISMATCH",
+        "message": "sha256 of the audio part differs from meta.audio.sha256",
+        "status": 422
+      },
+      "posts": [
+        "422:corruptAudio"
+      ]
+    },
+    "T4.notifications": [
+      "dead-AUDIO_MISMATCH-1797873478718|crate-capture: capture rejected (AUDIO_MISMATCH)|Capture rejected by the service: sha256 of the audio part differs from meta.audio.sha256 The WAV stays available (popup: Download WAV / Retry).",
+      "dead-TOO_LARGE-1797873478730|crate-capture: capture rejected (TOO_LARGE)|Capture rejected by the service: fault injection The WAV stays available (popup: Download WAV / Retry)."
+    ],
+    "T4.popup_dead": "2 not sent (rejected by the service):\n11:17:58 AM, 2.0 s, 0.1 MB: TOO_LARGE\nfault injection\nDownload WAVRetryDismiss from badge\n11:17:58 AM, 2.0 s, 0.1 MB: AUDIO_MISMATCH\nsha256 of the audio part differs from meta.audio.sha256\nDownload WAVRetryDismiss from badge",
+    "T4.after_retry": {
+      "text": "5",
+      "color": [
+        255,
+        54,
+        54,
+        255
+      ],
+      "title": "crate-capture: 5 red captures need review · 5 red, 0 yellow to review · not armed"
+    },
+    "T5.sequence": [
+      [
+        "disarmed, reviews exist",
+        "6"
+      ],
+      [
+        "armed, reviews exist",
+        "6"
+      ],
+      [
+        "in mark, reviews exist",
+        "IN"
+      ],
+      [
+        "in mark + dead",
+        "1!"
+      ],
+      [
+        "in mark + dead + unreachable",
+        "ERR"
+      ],
+      [
+        "after mark-out during outage",
+        "ERR"
+      ],
+      [
+        "recovered, dead unacked",
+        "1!"
+      ],
+      [
+        "dead acknowledged",
+        "8"
+      ]
+    ],
+    "T5.sequence_partial": [
+      [
+        "disarmed, reviews exist",
+        "6"
+      ],
+      [
+        "armed, reviews exist",
+        "6"
+      ],
+      [
+        "in mark, reviews exist",
+        "IN"
+      ],
+      [
+        "in mark + dead",
+        "1!"
+      ],
+      [
+        "in mark + dead + unreachable",
+        "ERR"
+      ],
+      [
+        "after mark-out during outage",
+        "ERR"
+      ],
+      [
+        "recovered, dead unacked",
+        "1!"
+      ],
+      [
+        "dead acknowledged",
+        "8"
+      ]
+    ],
+    "T6.extlog": [
+      "2026-12-21T17:18:06.209Z upload → done edf69c",
+      "2026-12-21T17:18:06.448Z orphaned upload reset to pending e810ec",
+      "2026-12-21T17:18:06.462Z upload → done e810ec",
+      "2026-12-21T17:18:06.488Z upload → done 55adb7"
+    ],
+    "T6.recovery_ms": 3,
+    "T6.accepted_order": [
+      [
+        "A",
+        202
+      ],
+      [
+        "B",
+        202
+      ],
+      [
+        "B",
+        200
+      ],
+      [
+        "C",
+        202
+      ]
+    ],
+    "T7.delivery_ms_after_start": 156,
+    "T8.schema_checks": {
+      "total": 70,
+      "failed": []
+    }
+  },
+  "schemaChecks": [
+    {
+      "what": "POST meta (as sent by extension)",
+      "schema": "capture-meta",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/captures/{id}",
+      "schema": "capture",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/captures item 01a2999c",
+      "schema": "capture",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status after recovery",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "real F6 4xx body",
+      "schema": "error",
+      "ok": true
+    },
+    {
+      "what": "injected 413 body",
+      "schema": "error",
+      "ok": true
+    },
+    {
+      "what": "meta 01a2999c",
+      "schema": "capture-meta",
+      "ok": true
+    },
+    {
+      "what": "meta 01a2999c",
+      "schema": "capture-meta",
+      "ok": true
+    },
+    {
+      "what": "meta 01a2999c",
+      "schema": "capture-meta",
+      "ok": true
+    },
+    {
+      "what": "meta 01a2999c",
+      "schema": "capture-meta",
+      "ok": true
+    },
+    {
+      "what": "meta 01a2999c",
+      "schema": "capture-meta",
+      "ok": true
+    },
+    {
+      "what": "meta 01a2999c",
+      "schema": "capture-meta",
+      "ok": true
+    },
+    {
+      "what": "meta 01a2999c",
+      "schema": "capture-meta",
+      "ok": true
+    },
+    {
+      "what": "meta 01a2999c",
+      "schema": "capture-meta",
+      "ok": true
+    },
+    {
+      "what": "meta 01a2999c",
+      "schema": "capture-meta",
+      "ok": true
+    },
+    {
+      "what": "meta 01a2999c",
+      "schema": "capture-meta",
+      "ok": true
+    },
+    {
+      "what": "meta 01a2999c",
+      "schema": "capture-meta",
+      "ok": true
+    },
+    {
+      "what": "meta 01a2999c",
+      "schema": "capture-meta",
+      "ok": true
+    },
+    {
+      "what": "meta 01a2999c",
+      "schema": "capture-meta",
+      "ok": true
+    },
+    {
+      "what": "meta 01a2999c",
+      "schema": "capture-meta",
+      "ok": true
+    },
+    {
+      "what": "meta 01a2999c",
+      "schema": "capture-meta",
+      "ok": true
+    },
+    {
+      "what": "error body 422 /v1/captures",
+      "schema": "error",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "GET /v1/status as received",
+      "schema": "status",
+      "ok": true
+    },
+    {
+      "what": "capture 01a2999c",
+      "schema": "capture",
+      "ok": true
+    },
+    {
+      "what": "capture 01a2999c",
+      "schema": "capture",
+      "ok": true
+    },
+    {
+      "what": "capture 01a2999c",
+      "schema": "capture",
+      "ok": true
+    },
+    {
+      "what": "capture 01a2999c",
+      "schema": "capture",
+      "ok": true
+    },
+    {
+      "what": "capture 01a2999c",
+      "schema": "capture",
+      "ok": true
+    },
+    {
+      "what": "capture 01a2999c",
+      "schema": "capture",
+      "ok": true
+    },
+    {
+      "what": "capture 01a2999c",
+      "schema": "capture",
+      "ok": true
+    },
+    {
+      "what": "capture 01a2999c",
+      "schema": "capture",
+      "ok": true
+    },
+    {
+      "what": "capture 01a2999c",
+      "schema": "capture",
+      "ok": true
+    },
+    {
+      "what": "capture 01a2999c",
+      "schema": "capture",
+      "ok": true
+    },
+    {
+      "what": "capture 01a2999c",
+      "schema": "capture",
+      "ok": true
+    },
+    {
+      "what": "capture 01a2999c",
+      "schema": "capture",
+      "ok": true
+    },
+    {
+      "what": "capture 01a2999c",
+      "schema": "capture",
+      "ok": true
+    },
+    {
+      "what": "capture 01a2999c",
+      "schema": "capture",
+      "ok": true
+    }
+  ]
+}

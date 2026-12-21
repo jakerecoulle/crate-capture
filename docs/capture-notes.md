@@ -42,12 +42,41 @@ Measured (Chromium 161, built-in output): applied latency 32 ms; the region then
 | `STORAGE_QUOTA` / `CAPTURE_SAVE_FAILED` | the IndexedDB write fails at mark out | red `ERR` badge, notification, red popup line; the in mark is kept, so ⌥⇧S again retries while the audio is still in the ring |
 | `CAPTURE_STREAM_ENDED` | the capture track ends, or the ring frame stops advancing (or stops answering: each query times out after 1 s) for 3 s | red `ERR` badge, notification; the tab is disarmed |
 | `CAPTURE_STALLED` | a ring query (mark: 1 s, whole-ring read: 5 s) times out, or the capture is stopped while a mark is pending | red `ERR` badge, notification; the in mark is kept; later marks are never blocked, and re-arming restores marking |
-| `SERVICE_UNREACHABLE` | 3 consecutive retryable upload failures (about 3 min; the outbox keeps everything and keeps retrying) | red `ERR` badge, one notification; cleared on the next accepted upload |
-| any service error code on a final rejection (e.g. `AUDIO_MISMATCH` for a 422) | the service rejects the capture for good | red `ERR` badge, notification, red popup line; the WAV stays downloadable |
+| `SERVICE_UNREACHABLE`, dead letters | see the uploader section below | |
 | `CAPTURE_NOT_RUNNING` | arming: the audio did not start within 5 s | arming fails with that error |
 | `CAPTURE_FAILED` | any other error in a hotkey command | red `ERR` badge, notification |
 
 A second press less than 100 ms after the in mark is ignored (double press). Marks run strictly one at a time (`lib/mark-controller.ts`). Every ring query has a timeout, and disarming rejects all pending queries (`lib/ring-client.ts`). Re-arming a tab releases its current capture first.
+
+## Uploader, badge and alerts (F9)
+
+Code: `lib/uploader.ts`, `lib/api.ts`, `lib/alerts.ts`, `lib/badge.ts`, `lib/alert-codes.ts` (the extension's alert code list, guarded by a test).
+
+**Uploads.** The service worker drains the outbox oldest first, one capture at a time. It retries on a 1-minute alarm, at every worker start, and as soon as the 30 s `/v1/status` poll answers. A retryable failure (network, 5xx, 503, 507) stops the drain, so the order is kept. A final rejection (400, 409, 413, 415, 422, or any `retryable:false`) makes the capture a **dead letter**: the popup lists it with **Download WAV**, **Retry** and **Dismiss from badge**. The record and its WAV are never deleted automatically.
+
+**Alert conditions.** An alert is a condition, keyed by its code. It is notified once, when it becomes active, and stays red until real recovery. **Dismiss notification** in the popup only hides the desktop notification.
+
+| Code | Raised when | Cleared only when |
+|---|---|---|
+| `SERVICE_UNREACHABLE` | 3 consecutive failed `/health` polls (30 s apart), or 3 consecutive retryable upload failures (the message names the last error code) | `/health` answers (poll side) **and** an upload is answered (upload side). Re-arming, a new capture, a tab ending or a dismiss never clear it |
+| `STATUS_UNAVAILABLE` | 3 consecutive `/status` failures while `/health` answers; the review counts are stale ("last updated N min ago" in the popup) | a `/status` call succeeds |
+| `OUTBOX_FAILED` | 3 consecutive drain runs fail (IndexedDB errors) | a drain run succeeds |
+| `ALERT_FAILED` | a desktop notification cannot be shown; logged as `ALERT_FAILED`; the badge and popup still show the alert | the next notification is shown |
+| dead letter (the service's `error.code`, or `AUDIO_MISSING`) | a final rejection | **Retry** succeeds (Dismiss from badge only removes it from the badge) |
+| capture codes above (`STORAGE_QUOTA`, `CAPTURE_*`) | see the table above | a re-arm or a good capture |
+
+**Badge order** (highest first):
+
+| # | State | Badge |
+|---|---|---|
+| 1 | any active alert condition / silent last capture | `ERR` / `SIL`, red |
+| 2 | dead letters not dismissed | `N!`, red |
+| 3 | a mark is open | `IN`, green |
+| 4 | needs review (last known counts; a failed or slow poll never lowers them) | red count, else amber count; grey `?` if never known and the service is not answering |
+| 5 | calibrating | idle text + `•` |
+| 6 | idle | `↑N` (waiting to upload), `ON` (armed) or `OFF` |
+
+The badge tooltip always lists the dead letters, review counts, pending uploads and arm state. **Settings** (popup): service URL (`http://127.0.0.1:<port>` only, the host permission) and `mark_offset_ms` (−500 to 500).
 
 ## Storage (M2)
 
