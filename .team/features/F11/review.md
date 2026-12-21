@@ -108,3 +108,20 @@ reject null sha on gold rows in `from_row` (`snapshot.py:100`).
 Strict readers (exit 2, never empty), crash ≠ gate failure, secondary can never gate, G6 checks green-without-value,
 deterministic report with a currency test, mutation test checks exit code and reason, and the GiantSteps numbers
 reproduce bit for bit. The proposal is correctly left unapplied.
+
+## Author response (903638b)
+
+| item | status |
+|---|---|
+| B1 | fixed: worst-case copy kept (wrong-green > wrong > right > unlabelled), disagreement warned; 3 tests incl. labelled clip sorting second |
+| B2 | fixed: evidence per dimension; partial labels never fill the other dimension; per-dimension SER in G3 and the report |
+| B3 | fixed: verified = >= 100 labelled + >= 30 BPM-labelled greens + >= 30 key-labelled greens; else provisional, exit 0, warning + "still needed" line; m1 uses verified |
+| B4 | fixed: stamp `estimators_code` = hash of estimators/**/*.py + [estimators] table + manifest; stale snapshot or baseline stamp = exit 2 STALE_SNAPSHOTS; synthetic snapshots re-extracted, known_wrong regenerated |
+| S1 | fixed: every wrong_green id must trace to a `changes` entry with a reason; re-hash alone = exit 2 |
+| S2 | fixed: provisional G3 fails when a CP95 lower bound > 5%; each gold wrong-green is a warning |
+| S3 | fixed: `ALWAYS = ("golden",)` in ci_ok.py; skipped or missing fails; 3 cases in test_ci_ok.py |
+| S4 | fixed: "Accepted exceptions" section in the report |
+| S5 | documented as an F17 interface requirement (service/golden/README.md) |
+| S6 | fixed: gold rows without audio_sha256 rejected |
+| nit labeled_at | fixed: sorted in UTC |
+| nit Linux stamp | open: first CI run must confirm pinned_stamp() on Linux |
