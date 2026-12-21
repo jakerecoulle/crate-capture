@@ -56,3 +56,6 @@ Items marked **[SELFTEST]** are confirmed only when the F2 self-test runs in Liv
 - Out: `/lom/result <json>`, which is `{id,status:"inserted|duplicate|failed|applied",error?:{code,message},readback,stats,timing_ms,engine,version}`.
 - Error codes: `OP_NOT_ALLOWED`, `INVALID_OPS`, `MARKERS_LT_2`, `BAD_JSON`, `NO_LIVEAPI`, `TRACK_CREATE_FAILED`, `CLIP_CREATE_FAILED`, `WARP_TIMEOUT`, `WARP_FAILED`, `READBACK_MISMATCH`, `GUARDRAIL`, `NO_CLIP`, `NOT_AUDIO`, `NEEDS_CONFIRM`, `OP_FAILED`.
 - The golden op list for an insert is in `device/fixtures/manifest.json` (`request.ops`). The F0 contracts were not merged when F2 was written, so this follows spec §5. Re-check it against `contracts/` when F0 lands.
+- F0 contracts are now merged. Two points to check:
+  - `ack.v1` `error.code` must be lowercase snake_case (`^[a-z][a-z0-9_]*$`), but spec §5 and the executor use `WARP_FAILED` and the other codes in upper case. F8 must lower-case `result.error.code` when it builds the ack, or the leader changes the pattern.
+  - `warp.mode = "none"` (T17) maps to an op list with no `set_warping` or marker ops. The executor supports that.
