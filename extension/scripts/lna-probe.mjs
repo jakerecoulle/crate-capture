@@ -32,12 +32,21 @@ const page = ctx.pages()[0] ?? (await ctx.newPage());
 await page.goto(base + '/');
 const tabId = await sw.evaluate(async () => (await chrome.tabs.query({ active: true }))[0].id);
 const manifestHosts = await sw.evaluate(() => chrome.runtime.getManifest().host_permissions);
-const swProbe = await sw.evaluate((u) => globalThis.__s3.postProbe(u), base + '/probe');
-const arm = await sw.evaluate((id) => globalThis.__s3.arm(id), tabId);
-await sw.evaluate((u) => globalThis.__s3.toOffscreen({ type: 'setIngest', url: u }), base + '/ingest');
-await sw.evaluate(() => globalThis.__s3.mark());
+const swProbe = await sw.evaluate(async (u) => {
+  try {
+    const r = await fetch(u, { method: 'POST', body: 'ping-from-sw', headers: { 'content-type': 'text/plain' } });
+    return { ok: r.ok, status: r.status };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}, base + '/probe');
+await sw.evaluate((u) => globalThis.__cc.setService(u), base);
+const arm = await sw.evaluate((id) => globalThis.__cc.arm(id), tabId);
+await sw.evaluate(() => globalThis.__cc.mark('hotkey'));
 await page.waitForTimeout(500);
-const out = await sw.evaluate(() => globalThis.__s3.mark());
-console.log(JSON.stringify({ chromium: ctx.browser()?.version(), manifestHosts, swProbe, armOk: arm.ok, offscreenIngest: out.ingest, serverSaw: hits }, null, 2));
+const out = await sw.evaluate(() => globalThis.__cc.mark('hotkey'));
+await sw.evaluate(() => globalThis.__cc.drain());
+const rec = (await sw.evaluate(() => globalThis.__cc.outbox())).find((r) => r.capture_id === out.capture_id);
+console.log(JSON.stringify({ chromium: ctx.browser()?.version(), manifestHosts, swProbe, armOk: arm.ok, upload: { state: rec?.state, last_error: rec?.last_error }, serverSaw: hits }, null, 2));
 await ctx.close();
 server.close();

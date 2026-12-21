@@ -6,7 +6,7 @@
 // mark out → whole ring [oldest, out) → WAV s24le → sha256 → capture-meta/1 → IndexedDB outbox.
 import { encodeWav, peakOf, sha256Hex, sliceWav } from '../../lib/wav';
 import { resolveRegion, type InMark, type MarkedWith } from '../../lib/mark';
-import { buildCaptureMeta, type SampletteMeta, type StampedEvent, type TimelineMessage } from '../../lib/meta';
+import { buildCaptureMeta, isSilentCapture, type SampletteMeta, type StampedEvent, type TimelineMessage } from '../../lib/meta';
 import { getAudio, getRecord, putCapture, type OutboxRecord } from '../../lib/outbox';
 import { uuidv7 } from '../../lib/uuidv7';
 import { log } from '../../lib/log';
@@ -164,13 +164,17 @@ async function capture(im: InMark | undefined, outFrame: number, via: MarkedWith
     region,
     events,
     droppedQuanta: r.emptyQuanta,
+    peak,
+    tabMuted: muted,
     samplette,
   });
-  const silent = peak === 0 || muted;
+  // SILENT_CAPTURE: still uploaded (capture_health.peak / tab_muted tell the service to go red and
+  // skip analysis), and raised loudly here as well. Never a normal capture.
+  const silent = isSilentCapture(meta.capture_health);
   const now = Date.now();
   const rec: OutboxRecord = {
     capture_id: captureId,
-    state: silent ? 'dead' : 'pending',
+    state: 'pending',
     created_at: now,
     updated_at: now,
     attempts: 0,
@@ -180,7 +184,7 @@ async function capture(im: InMark | undefined, outFrame: number, via: MarkedWith
     bytes: wav.byteLength,
   };
   if (silent) {
-    rec.last_error = {
+    rec.alert = {
       code: 'SILENT_CAPTURE',
       message: muted
         ? 'The tab was muted: the capture is digital silence. Unmute the tab and capture again.'
@@ -195,7 +199,7 @@ async function capture(im: InMark | undefined, outFrame: number, via: MarkedWith
     phase: 'out',
     capture_id: captureId,
     state: rec.state,
-    error: rec.last_error,
+    alert: rec.alert,
     marked_with: region.markedWith,
     inFrame: region.inFrame,
     outFrame: region.outFrame,

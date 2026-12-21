@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { buildCaptureMeta, isTimelineMessage, normalizeTimeline, type SampletteMeta, type StampedEvent } from '../../lib/meta';
+import { buildCaptureMeta, isSilentCapture, isTimelineMessage, normalizeTimeline, type SampletteMeta, type StampedEvent } from '../../lib/meta';
 import type { Region } from '../../lib/mark';
 
 const SR = 48000;
 const ev = (absFrame: number, youtube_id: string): StampedEvent => ({ kind: 'track', youtube_id, title: `t-${youtube_id}`, artist: 'a', absFrame });
 
-describe('normalizeTimeline', () => {
-  it('keeps the latest event before the buffer start, clamped to frame 0, and drops older ones', () => {
+describe('normalizeTimeline (absolute frames since arming)', () => {
+  it('keeps the latest event before the buffer start with its absolute frame, drops older ones', () => {
     const out = normalizeTimeline([ev(10, 'a'), ev(500, 'b'), ev(2000, 'c')], 1000, 10_000);
     expect(out.map((e) => [e.frame, e.youtube_id])).toEqual([
-      [0, 'b'],
-      [1000, 'c'],
+      [500, 'b'],
+      [2000, 'c'],
     ]);
     expect(out[0]).not.toHaveProperty('absFrame');
   });
@@ -20,11 +20,21 @@ describe('normalizeTimeline', () => {
     expect(out.map((e) => e.youtube_id)).toEqual(['x', 'y']);
   });
 
-  it('an event exactly at the buffer start becomes frame 0', () => {
-    expect(normalizeTimeline([ev(1000, 'a')], 1000, 2000)).toEqual([{ frame: 0, kind: 'track', youtube_id: 'a', title: 't-a', artist: 'a' }]);
+  it('frames stay monotonic after a ring wrap (no rebasing)', () => {
+    const start = 200 * SR; // ring wrapped: buffer = last 180 s
+    const out = normalizeTimeline([ev(0, 'a'), ev(30 * SR, 'b'), ev(190 * SR, 'c')], start - 180 * SR, start);
+    expect(out.map((e) => e.frame)).toEqual([0, 30 * SR, 190 * SR].filter((f) => f >= 0));
   });
 
-  it('empty in, empty out', () => {
+  it('collapses repeated messages for the same track', () => {
+    const out = normalizeTimeline([ev(100, 'a'), ev(200, 'a'), ev(300, 'b'), ev(400, 'b')], 0, 1000);
+    expect(out.map((e) => [e.frame, e.youtube_id])).toEqual([
+      [100, 'a'],
+      [300, 'b'],
+    ]);
+  });
+
+  it('empty in, empty out (never fabricates a track)', () => {
     expect(normalizeTimeline([], 0, 10)).toEqual([]);
   });
 });
@@ -53,6 +63,8 @@ describe('buildCaptureMeta', () => {
     region,
     events: [ev(0, 'abc'), ev(1000 + 5_100_000, 'def')],
     droppedQuanta: 0,
+    peak: 0.71,
+    tabMuted: false,
   };
 
   it('matches the spec §3.2 example shape', () => {
@@ -66,9 +78,17 @@ describe('buildCaptureMeta', () => {
       region: { in_frame: 7_200_000, out_frame: 8_400_000, marked_with: 'hotkey' },
       timeline: [
         { frame: 0, kind: 'track', youtube_id: 'abc', title: 't-abc', artist: 'a' },
-        { frame: 5_100_000, kind: 'track', youtube_id: 'def', title: 't-def', artist: 'a' },
+        { frame: 1000 + 5_100_000, kind: 'track', youtube_id: 'def', title: 't-def', artist: 'a' },
       ],
-      capture_health: { dropped_quanta: 0, buffer_filled_s: 180, playback_rate: null },
+      capture_health: {
+        dropped_quanta: 0,
+        buffer_filled_s: 180,
+        playback_rate: null,
+        peak: 0.71,
+        tab_muted: false,
+        clamped_start: false,
+        buffer_start_frame: 1000,
+      },
       samplette,
     });
   });
@@ -92,5 +112,13 @@ describe('isTimelineMessage', () => {
     expect(isTimelineMessage({ type: 'timeline', event: { kind: 'seek' } })).toBe(false);
     expect(isTimelineMessage({ type: 'mark' })).toBe(false);
     expect(isTimelineMessage(null)).toBe(false);
+  });
+});
+
+describe('isSilentCapture (S3 rule)', () => {
+  it('peak exactly 0 or a muted tab is silent; 1 LSB is not', () => {
+    expect(isSilentCapture({ peak: 0, tab_muted: false })).toBe(true);
+    expect(isSilentCapture({ peak: 0.5, tab_muted: true })).toBe(true);
+    expect(isSilentCapture({ peak: 1 / 8388608, tab_muted: false })).toBe(false);
   });
 });

@@ -32,7 +32,11 @@ export interface StampedEvent extends TimelineEventInput {
 }
 
 export interface TimelineEvent extends TimelineEventInput {
-  frame: number; // relative to the start of the uploaded buffer
+  /**
+   * Absolute ring frame, monotonic since arming (leader clarification 2026-12-20): a ring wrap needs no
+   * rebasing. The uploaded buffer starts at capture_health.buffer_start_frame in the same frame space.
+   */
+  frame: number;
 }
 
 /**
@@ -53,8 +57,24 @@ export interface CaptureMeta {
   audio: { sha256: string; sample_rate: number; channels: number; format: 'pcm_s24le'; frames: number };
   region: { in_frame: number; out_frame: number; marked_with: MarkedWith };
   timeline: TimelineEvent[];
-  capture_health: { dropped_quanta: number; buffer_filled_s: number; playback_rate: number | null };
+  capture_health: {
+    dropped_quanta: number;
+    buffer_filled_s: number;
+    playback_rate: number | null;
+    /** max |sample| over the marked REGION; 0 => SILENT_CAPTURE */
+    peak: number;
+    /** the tab was muted at some point during the region => SILENT_CAPTURE */
+    tab_muted: boolean;
+    /** extension extras (not in capture-meta.v1 yet; readers ignore unknown fields) */
+    clamped_start: boolean;
+    buffer_start_frame: number;
+  };
   samplette?: SampletteMeta;
+}
+
+/** SILENT_CAPTURE rule (S3, leader clarification): region peak 0, or the tab was muted. */
+export function isSilentCapture(h: Pick<CaptureMeta['capture_health'], 'peak' | 'tab_muted'>): boolean {
+  return h.peak === 0 || h.tab_muted;
 }
 
 export function isTimelineMessage(m: unknown): m is TimelineMessage {
@@ -63,26 +83,32 @@ export function isTimelineMessage(m: unknown): m is TimelineMessage {
 }
 
 /**
- * Convert absolute-frame events to buffer-relative frames for a buffer [bufferStart, bufferEnd).
- * - Events are sorted by frame.
- * - The latest event at or before bufferStart is kept and clamped to frame 0 (it says what was playing).
- * - Earlier ones and events at or after bufferEnd are dropped.
+ * Timeline for a buffer [bufferStart, bufferEnd), frames kept ABSOLUTE (since arming).
+ * - Sorted by frame; consecutive events for the same track (same youtube_id and title) collapse to the first.
+ * - The latest event at or before bufferStart is kept (it says what was playing at buffer frame 0);
+ *   earlier ones, and events at or after bufferEnd, are dropped.
  */
 export function normalizeTimeline(events: StampedEvent[], bufferStart: number, bufferEnd: number): TimelineEvent[] {
   const sorted = [...events].sort((a, b) => a.absFrame - b.absFrame);
+  const deduped: StampedEvent[] = [];
+  for (const e of sorted) {
+    const prev = deduped[deduped.length - 1];
+    if (prev && prev.kind === e.kind && prev.youtube_id === e.youtube_id && prev.title === e.title) continue;
+    deduped.push(e);
+  }
   const out: TimelineEvent[] = [];
   let before: StampedEvent | undefined;
-  for (const e of sorted) {
+  for (const e of deduped) {
     if (e.absFrame <= bufferStart) before = e;
-    else if (e.absFrame < bufferEnd) out.push(strip(e, e.absFrame - bufferStart));
+    else if (e.absFrame < bufferEnd) out.push(strip(e));
   }
-  if (before) out.unshift(strip(before, 0));
+  if (before) out.unshift(strip(before));
   return out;
 }
 
-function strip(e: StampedEvent, frame: number): TimelineEvent {
-  const { absFrame: _, ...rest } = e;
-  return { frame, ...rest };
+function strip(e: StampedEvent): TimelineEvent {
+  const { absFrame, ...rest } = e;
+  return { frame: absFrame, ...rest };
 }
 
 export interface BuildMetaInput {
@@ -97,6 +123,8 @@ export interface BuildMetaInput {
   region: Region;
   events: StampedEvent[];
   droppedQuanta: number;
+  peak: number;
+  tabMuted: boolean;
   samplette?: SampletteMeta;
 }
 
@@ -119,6 +147,10 @@ export function buildCaptureMeta(i: BuildMetaInput): CaptureMeta {
       dropped_quanta: i.droppedQuanta,
       buffer_filled_s: Math.round((frames / i.sampleRate) * 1000) / 1000,
       playback_rate: null,
+      peak: Math.min(1, i.peak),
+      tab_muted: i.tabMuted,
+      clamped_start: i.region.clamped,
+      buffer_start_frame: i.bufferStart,
     },
   };
   if (i.samplette) meta.samplette = i.samplette;

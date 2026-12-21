@@ -7,7 +7,7 @@ import type { CaptureMeta } from './meta';
 export type OutboxState = 'pending' | 'uploading' | 'done' | 'dead';
 
 export interface OutboxError {
-  code: string; // service error.code, 'network', or 'SILENT_CAPTURE'
+  code: string; // service error.code, 'network', 'audio_missing' or 'SILENT_CAPTURE' (alert only)
   message: string;
   status?: number;
 }
@@ -23,6 +23,8 @@ export interface OutboxRecord {
   tab_muted: boolean;
   bytes: number;
   last_error?: OutboxError;
+  /** R1 alert raised by the extension itself (SILENT_CAPTURE); the capture is still uploaded with the flags */
+  alert?: OutboxError;
   done_at?: number;
 }
 

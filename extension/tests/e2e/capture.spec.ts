@@ -1,105 +1,167 @@
-// S3 e2e: real Chromium + unpacked extension; capture a known test loop and verify the WAV.
-import { chromium, expect, test, type BrowserContext, type Worker } from '@playwright/test';
+// F3 e2e: real Chromium + the built extension. A local server plays known signals AND stands in for
+// the crate-capture service (POST /v1/captures). Covers R2 capture and the R1 SILENT_CAPTURE rule.
+import { chromium, expect, test, type BrowserContext, type Page, type Worker } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { decodeWav, encodeWav } from '../../lib/wav';
-import { compare, makeSource } from './signal';
+import { decodeWav, encodeWav, readHeader, sliceWav } from '../../lib/wav';
+import { compare, makeSine, makeSource, peakFrequency, rms } from './signal';
 
 const EXT = resolve(import.meta.dirname, '../../.output/chrome-mv3');
 const EXT_ID = 'kgbhjcpfldnmldjocipmbjbfhdpebhef';
 const HEADLESS = process.env.HEADED !== '1';
 const SRC_RATE = Number(process.env.SRC_RATE ?? 44100);
 const MARK_SECONDS = Number(process.env.MARK_SECONDS ?? 4);
-// No <audio loop>: the element's loop seam is not sample-continuous, so play one long, unique source.
-const SRC_SECONDS = MARK_SECONDS + 10;
-const OUT = resolve(import.meta.dirname, '../../test-results/s3');
+const SRC_SECONDS = MARK_SECONDS + 10; // one long unique source: <audio loop> is not sample-continuous
+const OUT = resolve(import.meta.dirname, '../../test-results/f3');
+const SPA_FREQS = [330, 440, 550, 660];
 
 const source = makeSource(SRC_RATE, SRC_SECONDS);
-const sourceWav = Buffer.from(encodeWav(source, SRC_RATE, 24));
-const ingested: { path: string; headers: Record<string, unknown>; body: Buffer }[] = [];
+const wavs: Record<string, Buffer> = {
+  '/source.wav': Buffer.from(encodeWav(source, SRC_RATE, 24)),
+  '/silence.wav': Buffer.from(encodeWav([new Float32Array(SRC_RATE * 20), new Float32Array(SRC_RATE * 20)], SRC_RATE, 16)),
+};
+for (const f of SPA_FREQS) wavs[`/tone/${f}.wav`] = Buffer.from(encodeWav(makeSine(SRC_RATE, 30, f), SRC_RATE, 16));
 
+interface Received {
+  origin?: string;
+  meta: any;
+  audio: Buffer;
+  filename?: string;
+  audioType?: string;
+}
+const received: Received[] = [];
+let serviceUp = true;
 let server: Server;
 let base = '';
+
+const page = (src: string, extra = '') => `<!doctype html><title>crate-capture test</title>
+  <audio id="a" src="${src}"></audio>
+  <script>
+    const a = document.getElementById('a');
+    a.addEventListener('playing', () => { window.playing = true; });
+    a.play().catch(e => { window.playError = String(e); });
+    ${extra}
+  </script>`;
+
+// A fake SPA "next sample" button: pushState + swap the audio source, no page load.
+const spaScript = `
+  window.track = 0;
+  document.body.insertAdjacentHTML('beforeend', '<button id="next">Next sample</button>');
+  document.getElementById('next').onclick = () => {
+    window.track++;
+    history.pushState({}, '', '/sample/' + window.track);
+    a.src = '/tone/' + ${JSON.stringify(SPA_FREQS)}[window.track] + '.wav';
+    a.play();
+  };`;
 
 test.beforeAll(async () => {
   mkdirSync(OUT, { recursive: true });
   server = createServer((req, res) => {
-    if (req.method === 'POST' || req.method === 'OPTIONS') {
+    if (req.method === 'POST' && req.url === '/v1/captures') {
       const chunks: Buffer[] = [];
       req.on('data', (c) => chunks.push(c));
-      req.on('end', () => {
-        ingested.push({ path: req.url!, headers: req.headers, body: Buffer.concat(chunks) });
-        // Echo the private-network preflight header in case Chrome sends one.
-        res.writeHead(200, {
-          'access-control-allow-origin': '*',
-          'access-control-allow-headers': '*',
-          'access-control-allow-private-network': 'true',
-          'content-type': 'text/plain',
+      req.on('end', async () => {
+        if (!serviceUp) {
+          res.writeHead(503, { 'content-type': 'application/json' });
+          return res.end(JSON.stringify({ error: { code: 'not_ready', message: 'test: down', retryable: true } }));
+        }
+        const form = await new Request('http://x/', {
+          method: 'POST',
+          headers: req.headers as Record<string, string>,
+          body: Buffer.concat(chunks),
+        }).formData();
+        const meta = JSON.parse(String(form.get('meta')));
+        const audio = form.get('audio') as File;
+        received.push({
+          origin: req.headers.origin,
+          meta,
+          audio: Buffer.from(await audio.arrayBuffer()),
+          filename: audio.name,
+          audioType: audio.type,
         });
-        res.end(`got ${Buffer.concat(chunks).length} bytes`);
+        res.writeHead(202, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ capture_id: meta.capture_id, state: 'received' }));
       });
       return;
     }
-    if (req.url === '/source.wav') {
-      res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': sourceWav.length });
-      return res.end(sourceWav);
+    const wav = wavs[req.url!];
+    if (wav) {
+      res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': wav.length });
+      return res.end(wav);
     }
     res.writeHead(200, { 'content-type': 'text/html' });
-    res.end(`<!doctype html><title>S3 test tone</title>
-      <audio id="a" src="/source.wav"></audio>
-      <script>
-        const a = document.getElementById('a');
-        a.addEventListener('playing', () => { window.playing = true; });
-        a.play().catch(e => { window.playError = String(e); });
-      </script>`);
+    if (req.url === '/tone440') return res.end(page('/tone/440.wav'));
+    if (req.url === '/silent') return res.end(page('/silence.wav'));
+    if (req.url?.startsWith('/spa') || req.url?.startsWith('/sample/')) return res.end(page(`/tone/${SPA_FREQS[0]}.wav`, spaScript));
+    res.end(page('/source.wav'));
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as any).port}`;
 });
 
 test.afterAll(() => server?.close());
+test.beforeEach(() => {
+  received.length = 0;
+  serviceUp = true;
+});
 
-async function launch(allowlist: boolean): Promise<{ ctx: BrowserContext; sw: Worker; downloads: string }> {
-  const userDir = mkdtempSync(join(tmpdir(), 's3-profile-'));
-  const downloads = join(userDir, 'Downloads');
-  const args = [
-    `--disable-extensions-except=${EXT}`,
-    `--load-extension=${EXT}`,
-    '--autoplay-policy=no-user-gesture-required',
-  ];
+async function launch(allowlist = true, muteAudio = false): Promise<{ ctx: BrowserContext; sw: Worker }> {
+  const userDir = mkdtempSync(join(tmpdir(), 'f3-profile-'));
+  const args = [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, '--autoplay-policy=no-user-gesture-required'];
   if (allowlist) args.push(`--allowlisted-extension-id=${EXT_ID}`);
   const ctx = await chromium.launchPersistentContext(userDir, {
-    channel: 'chromium', // full Chromium (new headless supports extensions)
+    channel: 'chromium',
     headless: HEADLESS,
-    // Playwright adds --mute-audio in headless mode; a muted tab captures pure silence.
-    ignoreDefaultArgs: ['--mute-audio'],
+    // Playwright's default --mute-audio makes every capture silent (S3 trap; F3-R02 uses it on purpose).
+    ignoreDefaultArgs: muteAudio ? [] : ['--mute-audio'],
     args,
     acceptDownloads: true,
-    downloadsPath: downloads,
+    downloadsPath: join(userDir, 'Downloads'),
   });
   const sw = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent('serviceworker'));
   expect(sw.url()).toContain(EXT_ID);
-  return { ctx, sw, downloads };
+  await sw.evaluate((u) => (globalThis as any).__cc.setService(u), base);
+  return { ctx, sw };
 }
 
-async function openTonePage(ctx: BrowserContext, sw: Worker) {
-  const page = ctx.pages()[0] ?? (await ctx.newPage());
-  await page.goto(`${base}/`);
-  await page.waitForFunction(() => (window as any).playing === true || (window as any).playError, null, { timeout: 10_000 });
-  expect(await page.evaluate(() => (window as any).playError)).toBeUndefined();
+async function open(ctx: BrowserContext, sw: Worker, path: string): Promise<{ page: Page; tabId: number }> {
+  const p = ctx.pages()[0] ?? (await ctx.newPage());
+  await p.goto(`${base}${path}`);
+  await p.waitForFunction(() => (window as any).playing === true || (window as any).playError, null, { timeout: 10_000 });
+  expect(await p.evaluate(() => (window as any).playError)).toBeUndefined();
   const tabId = await sw.evaluate(async (url) => (await chrome.tabs.query({ url: url + '/*' }))[0]?.id, base);
   expect(tabId).toBeGreaterThan(0);
-  return { page, tabId: tabId as number };
+  return { page: p, tabId: tabId as number };
 }
 
-test('without allowlist, capture without a user gesture is refused', async () => {
+const cc = <T = any>(sw: Worker, fn: string, ...args: unknown[]): Promise<T> =>
+  sw.evaluate(([f, a]) => (globalThis as any).__cc[f as string](...(a as unknown[])), [fn, args] as const);
+
+async function waitFor<T>(fn: () => Promise<T | undefined>, ms = 10_000): Promise<T> {
+  const t0 = Date.now();
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() - t0 > ms) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+/** Region channels of an uploaded whole-buffer WAV. */
+function regionOf(r: Received) {
+  const buf = decodeWav(r.audio);
+  const { in_frame, out_frame } = r.meta.region;
+  return { buf, sr: buf.sampleRate, ch: buf.channels.map((c) => c.subarray(in_frame, out_frame)) };
+}
+
+test('without allowlist, arming without a user gesture is refused', async () => {
   const { ctx, sw } = await launch(false);
   try {
-    const { tabId } = await openTonePage(ctx, sw);
-    const r = await sw.evaluate((id) => (globalThis as any).__s3.arm(id), tabId);
-    writeFileSync(join(OUT, 'no-gesture.json'), JSON.stringify(r, null, 2));
+    const { tabId } = await open(ctx, sw, '/');
+    const r = await cc(sw, 'arm', tabId);
     expect(r.ok).toBe(false);
     expect(r.error).toMatch(/invoked/i);
   } finally {
@@ -107,104 +169,299 @@ test('without allowlist, capture without a user gesture is refused', async () =>
   }
 });
 
-test('captures a marked region as lossless PCM WAV', async () => {
+test('lossless region, outbox written before upload, whole buffer + meta uploaded once (#13, #14, #84)', async () => {
   test.setTimeout(90_000 + MARK_SECONDS * 2000);
-  const { ctx, sw, downloads } = await launch(true);
+  const { ctx, sw } = await launch();
   try {
-    const { page, tabId } = await openTonePage(ctx, sw);
-    const arm = await sw.evaluate((id) => (globalThis as any).__s3.arm(id), tabId);
+    const { page: p, tabId } = await open(ctx, sw, '/');
+    const arm = await cc(sw, 'arm', tabId);
     expect(arm.ok, JSON.stringify(arm)).toBe(true);
-    await sw.evaluate((u) => (globalThis as any).__s3.toOffscreen({ type: 'setIngest', url: u }), `${base}/ingest`);
-
-    // Local-network probe from the service worker (the offscreen doc POSTs the WAV on mark out).
-    const probe = await sw.evaluate((u) => (globalThis as any).__s3.postProbe(u), `${base}/probe`);
-
-    // Is the tab still audible? Chrome reports audible tabs via chrome.tabs (audible flag).
-    await page.waitForTimeout(1000);
+    await p.waitForTimeout(1000);
     const audible = await sw.evaluate(async (id) => (await chrome.tabs.get(id)).audible, tabId);
 
-    const srcTimeAtIn = await page.evaluate(() => (document.getElementById('a') as HTMLAudioElement).currentTime);
-    const markIn = await sw.evaluate(() => (globalThis as any).__s3.mark());
-    expect(markIn.phase).toBe('in');
-    await page.waitForTimeout(MARK_SECONDS * 1000);
-    const out = await sw.evaluate(() => (globalThis as any).__s3.mark());
-    expect(out.phase).toBe('out');
+    serviceUp = false; // the service is down at mark out: the record must still be durable
+    const srcTimeAtIn = await p.evaluate(() => (document.getElementById('a') as HTMLAudioElement).currentTime);
+    expect((await cc(sw, 'mark', 'hotkey')).phase).toBe('in');
+    await p.waitForTimeout(MARK_SECONDS * 1000);
+    const out = await cc(sw, 'mark', 'hotkey');
+    expect(out.phase, JSON.stringify(out)).toBe('out');
+    expect(out.state).toBe('pending');
 
-    // 1) duration: WAV length vs wall-clock span between the two marks (in the SW)
+    const pendingRec = await waitFor(async () => {
+      const recs = await cc<any[]>(sw, 'outbox');
+      const r = recs.find((x) => x.capture_id === out.capture_id);
+      return r && r.state === 'pending' && r.attempts >= 1 ? r : undefined;
+    });
+    expect(received).toHaveLength(0);
+
+    serviceUp = true;
+    await cc(sw, 'drain');
+    const doneRec = (await cc<any[]>(sw, 'outbox')).find((x) => x.capture_id === out.capture_id);
+    expect(doneRec.state).toBe('done');
+    await cc(sw, 'drain'); // nothing left: no second POST
+    expect(received).toHaveLength(1);
+    const got = received[0];
+
+    // Contract checks (capture-meta/1, spec §3.2; assumptions in plan.md)
+    const m = got.meta;
+    const h = readHeader(got.audio);
+    expect(got.origin).toBe(`chrome-extension://${EXT_ID}`);
+    expect([got.filename, got.audioType]).toEqual(['buffer.wav', 'audio/wav']);
+    expect(m.schema).toBe('capture-meta/1');
+    expect(m.capture_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7/);
+    expect(m.audio).toEqual({
+      sha256: createHash('sha256').update(got.audio).digest('hex'),
+      sample_rate: out.sampleRate,
+      channels: 2,
+      format: 'pcm_s24le',
+      frames: h.frames,
+    });
+    expect([h.bitDepth, h.sampleRate]).toEqual([24, out.sampleRate]);
+    expect(m.region.marked_with).toBe('hotkey');
+    expect(m.region.out_frame).toBe(h.frames); // the buffer ends at the out mark
+    expect(m.region.out_frame - m.region.in_frame).toBe(out.frames);
+    expect(m).not.toHaveProperty('samplette'); // non-Samplette tab (#84)
+    expect(m.timeline).toEqual([]);
+    expect(m.capture_health.dropped_quanta).toBe(0);
+
+    // Region length vs the SW wall clock (± 50 ms) and lossless content (correlation, SNR)
     const wavMs = (out.frames / out.sampleRate) * 1000;
+    const { ch, sr } = regionOf(got);
+    // Source time of the region's first frame: shifted when the in mark fell out of the ring.
+    const hint = srcTimeAtIn + (out.clampedStart ? (out.swSpanMs - wavMs) / 1000 : 0);
+    const L = compare(ch[0], sr, source[0], SRC_RATE, hint);
+    const R = compare(ch[1], sr, source[1], SRC_RATE, hint);
 
-    // 2) the POSTed (24-bit) WAV, and the two downloaded files
-    const posted = ingested.find((x) => x.path === '/ingest');
-    expect(posted, 'offscreen POST reached the local server').toBeTruthy();
-    const dl = await sw.evaluate(async (ids: Record<string, number>) => {
-      const res: Record<string, any> = {};
-      for (const [bits, id] of Object.entries(ids)) {
-        for (let i = 0; i < 50; i++) {
-          const [item] = await chrome.downloads.search({ id });
-          if (item?.state === 'complete' || item?.state === 'interrupted') {
-            res[bits] = { state: item.state, filename: item.filename, error: item.error, bytes: item.fileSize };
-            break;
-          }
-          await new Promise((r) => setTimeout(r, 100));
-        }
-      }
-      return res;
-    }, out.downloads);
+    // Download WAV (popup path): byte-exact slice of the stored buffer
+    const dl = await cc(sw, 'download', out.capture_id);
+    expect(dl.ok, JSON.stringify(dl)).toBe(true);
+    const item = await waitFor(() =>
+      sw.evaluate(async (id) => {
+        const [x] = await chrome.downloads.search({ id });
+        return x?.state === 'complete' ? x : undefined;
+      }, dl.downloadId),
+    );
+    const downloaded = readFileSync(item.filename);
+    expect(downloaded.equals(Buffer.from(sliceWav(got.audio, m.region.in_frame, m.region.out_frame)))).toBe(true);
 
-    const results: Record<string, unknown> = {
-      chromium: ctx.browser()?.version() ?? (await page.evaluate(() => navigator.userAgent)),
-      headless: HEADLESS,
-      sourceRate: SRC_RATE,
-      srcTimeAtIn,
+    const results = {
+      chromium: ctx.browser()?.version(),
       arm,
       audibleWhileCaptured: audible,
-      probe,
-      ingest: out.ingest,
-      markOut: { ...out, urls: undefined },
+      out: { ...out },
       wavMs,
       swSpanMs: out.swSpanMs,
       durationErrorMs: wavMs - out.swSpanMs,
-      downloads: dl,
-      lnaHeaders: ingested.map((x) => ({ path: x.path, origin: x.headers.origin, pna: x.headers['access-control-request-private-network'] })),
-      channels: {} as Record<string, unknown>,
+      pendingAttempts: pendingRec.attempts,
+      pendingError: pendingRec.last_error,
+      L,
+      R,
+      meta: { ...m, timeline: m.timeline.length },
     };
+    writeFileSync(join(OUT, `lossless-${MARK_SECONDS}s.json`), JSON.stringify(results, null, 2));
+    console.log(JSON.stringify({ wavMs, swSpanMs: out.swSpanMs, timing: out.timing, L: L.correlation, R: R.correlation }));
 
-    // Source time of the first captured frame (approx.): shifted when the ring clamped the start.
-    const hint = srcTimeAtIn + (out.clampedStart ? (out.swSpanMs - wavMs) / 1000 : 0);
-    const files: Record<string, Buffer> = { posted24: posted!.body };
-    for (const [bits, d] of Object.entries(dl)) if (d.state === 'complete') files[`download${bits}`] = readFileSync(d.filename);
-    for (const [name, buf] of Object.entries(files)) {
-      const wav = decodeWav(buf);
-      writeFileSync(join(OUT, `${name}.wav`), buf);
-      (results.channels as any)[name] = {
-        sampleRate: wav.sampleRate,
-        bitDepth: wav.bitDepth,
-        seconds: wav.channels[0].length / wav.sampleRate,
-        L: compare(wav.channels[0], wav.sampleRate, source[0], SRC_RATE, hint),
-        R: compare(wav.channels[1], wav.sampleRate, source[1], SRC_RATE, hint),
-      };
-    }
-    writeFileSync(join(OUT, `capture-${SRC_RATE}.json`), JSON.stringify(results, null, 2));
-    console.log(JSON.stringify(results, null, 2));
-
+    expect(audible).toBe(true);
     if (MARK_SECONDS < 180) {
       expect(Math.abs(wavMs - out.swSpanMs)).toBeLessThanOrEqual(50);
-      expect(Math.abs(wavMs - MARK_SECONDS * 1000)).toBeLessThanOrEqual(250); // sanity vs requested span
     } else {
-      // Span longer than the ring: region is clamped to the last 180 s.
       expect(out.clampedStart).toBe(true);
       expect(out.frames).toBe(180 * out.sampleRate);
     }
-    expect(out.ingest?.ok).toBe(true);
-    for (const [name, c] of Object.entries(results.channels as Record<string, any>)) {
-      expect(c.seconds * 1000, name).toBeCloseTo(wavMs, -1);
-      for (const ch of [c.L, c.R]) {
-        expect(ch.rms, `${name} not silent`).toBeGreaterThan(0.05);
-        expect(ch.correlation, `${name} correlates with source`).toBeGreaterThan(0.999);
-        expect(ch.snrDb, `${name} SNR (lossless, not Opus)`).toBeGreaterThan(35);
-      }
+    for (const c of [L, R]) {
+      expect(c.rms).toBeGreaterThan(0.05);
+      expect(c.correlation).toBeGreaterThan(0.999);
+      expect(c.snrDb).toBeGreaterThan(35);
     }
-    expect(Object.keys(files)).toEqual(expect.arrayContaining(['download16', 'download24']));
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('hotkey alone arms + marks in; 440 Hz peak ± 1 Hz; out with no in = last 30 s (#12, #13)', async () => {
+  const { ctx, sw } = await launch();
+  try {
+    const { page: p, tabId } = await open(ctx, sw, '/tone440');
+    const inR = await cc(sw, 'hotkey', tabId); // unarmed: arms this tab and marks in
+    expect(inR.phase, JSON.stringify(inR)).toBe('in');
+    await p.waitForTimeout(3000);
+    const out = await cc(sw, 'hotkey', tabId);
+    expect(out.phase).toBe('out');
+    await waitFor(async () => (received.length >= 1 ? true : undefined));
+    const { ch, sr } = regionOf(received[0]);
+    const f = peakFrequency(ch[0], sr);
+    const f2 = peakFrequency(ch[1], sr);
+
+    // Out with no in: Save last 30 s (the ring holds ~4 s here, so it takes all of it)
+    await p.waitForTimeout(500);
+    const l30 = await cc(sw, 'last30');
+    expect(l30.phase).toBe('out');
+    await waitFor(async () => (received.length >= 2 ? true : undefined));
+    const m2 = received[1].meta;
+    const res = { f, f2, regionSeconds: out.seconds, last30: { seconds: l30.seconds, marked_with: m2.region.marked_with, region: m2.region, frames: m2.audio.frames } };
+    writeFileSync(join(OUT, 'tone440.json'), JSON.stringify(res, null, 2));
+    console.log(JSON.stringify(res));
+    expect(Math.abs(f - 440)).toBeLessThanOrEqual(1);
+    expect(Math.abs(f2 - 440)).toBeLessThanOrEqual(1);
+    expect(m2.region.marked_with).toBe('last30');
+    expect(m2.region.in_frame).toBe(0);
+    expect(m2.region.out_frame).toBe(m2.audio.frames);
+    expect(l30.seconds).toBeGreaterThan(3);
+    expect(l30.seconds).toBeLessThanOrEqual(30);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('capture survives 3 SPA next-sample clicks; timeline frames line up with the audio (#14)', async () => {
+  const { ctx, sw } = await launch();
+  try {
+    const { page: p, tabId } = await open(ctx, sw, '/spa');
+    const trackMsg = (i: number) => ({
+      type: 'timeline',
+      event: { kind: 'track', youtube_id: `yt${i}`, title: `Tone ${SPA_FREQS[i]}`, artist: 'Test' },
+      samplette: {
+        page_url: `${base}/sample/${i}`,
+        title: `Tone ${SPA_FREQS[i]}`,
+        artist: 'Test',
+        year: 2026,
+        youtube_id: `yt${i}`,
+        key: null,
+        tempo: null,
+        scraper_version: 1,
+        warnings: ['test'],
+      },
+    });
+    await cc(sw, 'timeline', tabId, trackMsg(0)); // reported before arming: stamped at frame 0 on arm
+    expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
+    await p.waitForTimeout(500);
+    expect((await cc(sw, 'mark', 'hotkey')).phase).toBe('in');
+    await p.waitForTimeout(1500);
+    for (let i = 1; i <= 3; i++) {
+      await p.click('#next');
+      await cc(sw, 'timeline', tabId, trackMsg(i));
+      await p.waitForTimeout(1500);
+    }
+    expect(p.url()).toBe(`${base}/sample/3`);
+    const out = await cc(sw, 'mark', 'hotkey');
+    expect(out.phase).toBe('out');
+    await waitFor(async () => (received.length ? true : undefined));
+    const got = received[0];
+    const m = got.meta;
+    const buf = decodeWav(got.audio);
+    const sr = buf.sampleRate;
+    expect(m.timeline.map((e: any) => e.youtube_id)).toEqual(['yt0', 'yt1', 'yt2', 'yt3']);
+    expect(m.timeline[0].frame).toBe(0);
+    expect(m.samplette.youtube_id).toBe('yt3'); // the latest page metadata
+    // Each track's span (from its event + 0.4 s to the next event − 0.1 s) is that track's tone.
+    // Timeline frames are absolute since arming; the buffer starts at capture_health.buffer_start_frame.
+    const b0 = m.capture_health.buffer_start_frame;
+    const spans = m.timeline.map((e: any, i: number) => {
+      const from = Math.max(0, e.frame - b0) + Math.round((i === 0 ? 0.6 : 0.4) * sr);
+      const to = (m.timeline[i + 1] ? m.timeline[i + 1].frame - b0 : m.audio.frames) - Math.round(0.1 * sr);
+      return { i, from, to, f: peakFrequency(buf.channels[0], sr, from, to - from), rms: rms(buf.channels[0], from, to) };
+    });
+    writeFileSync(join(OUT, 'spa.json'), JSON.stringify({ timeline: m.timeline, spans, region: m.region }, null, 2));
+    console.log(JSON.stringify(spans));
+    spans.forEach((s: any) => {
+      expect(s.rms, `track ${s.i} audible`).toBeGreaterThan(0.1);
+      expect(Math.abs(s.f - SPA_FREQS[s.i]), `track ${s.i} is ${SPA_FREQS[s.i]} Hz`).toBeLessThanOrEqual(2);
+    });
+  } finally {
+    await ctx.close();
+  }
+});
+
+/** Shared R1 assertions: red locally, uploaded once WITH the silent flags (service goes red, no analysis). */
+async function expectSilent(sw: Worker, out: any, muted: boolean) {
+  await cc(sw, 'drain');
+  const badge = await sw.evaluate(() => chrome.action.getBadgeText({}));
+  const last: any = await sw.evaluate(async () => (await chrome.storage.local.get('lastCapture')).lastCapture);
+  expect(out.alert?.code, JSON.stringify(out)).toBe('SILENT_CAPTURE');
+  expect(out.tabMuted).toBe(muted);
+  expect(badge).toBe('SIL');
+  expect(last.alert.code).toBe('SILENT_CAPTURE');
+  expect(received).toHaveLength(1);
+  const h = received[0].meta.capture_health;
+  expect(h.peak === 0 || h.tab_muted === true).toBe(true);
+  expect(h.tab_muted).toBe(muted);
+  return { badge, health: h };
+}
+
+test('muted tab → SILENT_CAPTURE: red badge + alert, uploaded flagged (R1, F3-R01)', async () => {
+  const { ctx, sw } = await launch();
+  try {
+    const { page: p, tabId } = await open(ctx, sw, '/tone440');
+    expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
+    await cc(sw, 'setMuted', tabId, true);
+    await waitFor(async () => ((await sw.evaluate(() => chrome.action.getBadgeText({}))) === 'MUTE' ? true : undefined));
+    expect((await cc(sw, 'mark', 'hotkey')).phase).toBe('in');
+    await p.waitForTimeout(1500);
+    const out = await cc(sw, 'mark', 'hotkey');
+    const r = await expectSilent(sw, out, true);
+    writeFileSync(join(OUT, 'muted.json'), JSON.stringify({ out, ...r }, null, 2));
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('digital silence (peak 0, tab not muted) → SILENT_CAPTURE (R1, F3-E33)', async () => {
+  const { ctx, sw } = await launch();
+  try {
+    const { page: p, tabId } = await open(ctx, sw, '/silent');
+    expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
+    expect((await cc(sw, 'mark', 'hotkey')).phase).toBe('in');
+    await p.waitForTimeout(1500);
+    const out = await cc(sw, 'mark', 'hotkey');
+    expect(out.peak).toBe(0);
+    const r = await expectSilent(sw, out, false);
+    writeFileSync(join(OUT, 'silent.json'), JSON.stringify({ out, ...r }, null, 2));
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('browser-wide --mute-audio (S3 trap) → peak 0 → SILENT_CAPTURE (R1, F3-R02)', async () => {
+  const { ctx, sw } = await launch(true, true);
+  try {
+    const { page: p, tabId } = await open(ctx, sw, '/tone440');
+    expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
+    expect((await cc(sw, 'mark', 'hotkey')).phase).toBe('in');
+    await p.waitForTimeout(1500);
+    const out = await cc(sw, 'mark', 'hotkey');
+    expect(out.peak).toBe(0);
+    await expectSilent(sw, out, false);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('service worker killed while armed with an in mark: state survives in the offscreen doc (F3-U45)', async () => {
+  const { ctx, sw } = await launch();
+  try {
+    const { page: p, tabId } = await open(ctx, sw, '/tone440');
+    expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
+    expect((await cc(sw, 'mark', 'hotkey')).phase).toBe('in');
+    await sw.evaluate(() => ((globalThis as any).__marker = 'before-kill'));
+    const cdp = await ctx.newCDPSession(p);
+    await cdp.send('ServiceWorker.enable');
+    await cdp.send('ServiceWorker.stopAllWorkers');
+    // Wake the worker the way the popup does (a runtime message from an extension page).
+    const popup = await ctx.newPage();
+    const woke = ctx.waitForEvent('serviceworker', { timeout: 10_000 }).catch(() => undefined);
+    await popup.goto(`chrome-extension://${EXT_ID}/popup.html`);
+    const sw2 = (await woke) ?? ctx.serviceWorkers()[0];
+    const st = await waitFor(() => sw2.evaluate(() => (globalThis as any).__cc?.status()));
+    expect(await sw2.evaluate(() => (globalThis as any).__marker)).toBeUndefined(); // really a fresh worker
+    expect(st.armed).toBe(true);
+    expect(st.inMark).toBeTruthy();
+    await popup.close();
+    await p.waitForTimeout(1000);
+    const out = await cc(sw2, 'mark', 'hotkey'); // still the out of the original in mark
+    expect(out.phase).toBe('out');
+    expect(out.seconds).toBeGreaterThan(1);
+    await waitFor(async () => (received.length ? true : undefined));
+    expect(received).toHaveLength(1);
   } finally {
     await ctx.close();
   }

@@ -39,7 +39,7 @@ function at(x: Float32Array, p: number): number {
   return p1 + 0.5 * t * (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0)));
 }
 
-function fft(re: Float64Array, im: Float64Array, inverse = false) {
+export function fft(re: Float64Array, im: Float64Array, inverse = false) {
   const n = re.length;
   for (let i = 1, j = 0; i < n; i++) {
     let bit = n >> 1;
@@ -152,4 +152,32 @@ export function compare(
     snrDb: 10 * Math.log10((gain * gain * ss) / Math.max(err, 1e-30)),
     rms: Math.sqrt(cc / cap.length),
   };
+}
+
+/** Pure stereo sine (same on both channels). */
+export function makeSine(sr: number, seconds: number, freq: number, amp = 0.5): Float32Array[] {
+  const n = Math.round(sr * seconds);
+  const x = Float32Array.from({ length: n }, (_, i) => amp * Math.sin((2 * Math.PI * freq * i) / sr));
+  return [x, x.slice()];
+}
+
+/** Dominant frequency (Hz) of x[from, from+n) with a Hann window, zero-padded ×4, parabolic peak interpolation. */
+export function peakFrequency(x: Float32Array, sr: number, from = 0, len = x.length - from): number {
+  const n = Math.min(len, x.length - from);
+  const N = 1 << Math.ceil(Math.log2(n * 4));
+  const re = new Float64Array(N), im = new Float64Array(N);
+  for (let i = 0; i < n; i++) re[i] = x[from + i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (n - 1)));
+  fft(re, im);
+  const mag = (k: number) => Math.log(Math.hypot(re[k], im[k]) + 1e-12);
+  let best = 1;
+  for (let k = 2; k < N / 2; k++) if (Math.hypot(re[k], im[k]) > Math.hypot(re[best], im[best])) best = k;
+  const a = mag(best - 1), b = mag(best), c = mag(best + 1);
+  const delta = (0.5 * (a - c)) / (a - 2 * b + c || 1);
+  return ((best + delta) * sr) / N;
+}
+
+export function rms(x: Float32Array, from = 0, to = x.length): number {
+  let s = 0;
+  for (let i = from; i < to; i++) s += x[i] * x[i];
+  return Math.sqrt(s / Math.max(1, to - from));
 }

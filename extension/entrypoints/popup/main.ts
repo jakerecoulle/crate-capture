@@ -16,7 +16,8 @@ function describe(last: LastCapture) {
   const state =
     last.state === 'done' ? '<span class="ok">sent</span>' : last.state === 'dead' ? '<b>not sent</b>' : 'waiting to send';
   let html = `Last capture ${when}: ${last.seconds.toFixed(1)} s, peak ${dbfs(last.peak)}, ${state}.`;
-  if (last.error) html += `<div class="${last.error.code === 'SILENT_CAPTURE' ? 'bad' : 'row'}">${last.error.code}: ${escape(last.error.message)}</div>`;
+  if (last.alert) html += `<div class="bad">${last.alert.code}: ${escape(last.alert.message)}</div>`;
+  if (last.error) html += `<div class="row">${last.error.code}: ${escape(last.error.message)}</div>`;
   return html;
 }
 

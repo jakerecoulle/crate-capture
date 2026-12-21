@@ -2,7 +2,8 @@
 // - Arm: popup "Arm" button, or ⌥⇧S on an unarmed tab (arms and marks in).
 // - Marks: ⌥⇧S toggles in/out; the global ⌘⇧9 / Ctrl+Shift+9 toggles on the armed tab; "last-30".
 // - Upload: drains the IndexedDB outbox in order to POST /v1/captures; retries on a 1-min alarm.
-// - SILENT_CAPTURE (muted tab or peak 0): never uploaded; red badge + system notification.
+// - SILENT_CAPTURE (region peak 0 or tab muted): red badge + system notification here; uploaded with
+//   capture_health.peak / tab_muted so the service inserts it red and never analyses it.
 // All capture state lives in the offscreen document; this worker may be killed at any time.
 import { classifyResponse, claimNext, getAudio, listRecords, sweep, transition, type OutboxRecord } from '../lib/outbox';
 import { isTimelineMessage, type TimelineMessage } from '../lib/meta';
@@ -32,6 +33,7 @@ export interface LastCapture {
   marked_with: MarkedWith;
   at: number;
   error?: { code: string; message: string };
+  alert?: { code: string; message: string };
 }
 
 export default defineBackground(() => {
@@ -144,18 +146,18 @@ export default defineBackground(() => {
       peak: r.peak,
       marked_with: r.marked_with,
       at: Date.now(),
-      error: r.error,
+      alert: r.alert,
     };
     await chrome.storage.local.set({ lastCapture: last });
-    if (r.state === 'dead' && r.error?.code === 'SILENT_CAPTURE') {
-      // R1: loud, red, and never uploaded as a normal capture.
+    if (r.alert?.code === 'SILENT_CAPTURE') {
+      // R1: loud and red. The red badge stays until the next capture replaces it.
       await setBadge('SIL', RED);
-      await notify(`silent-${r.capture_id}`, 'crate-capture: SILENT CAPTURE (not sent)', r.error.message);
+      await notify(`silent-${r.capture_id}`, 'crate-capture: SILENT CAPTURE', r.alert.message);
       await log('error', 'SILENT_CAPTURE', { capture_id: r.capture_id, peak: r.peak, tabMuted: r.tabMuted });
-      return r;
+    } else {
+      await setBadge('ON', '#555555');
+      await log('info', 'captured', { capture_id: r.capture_id, seconds: r.seconds, marked_with: r.marked_with });
     }
-    await setBadge('ON', '#555555');
-    await log('info', 'captured', { capture_id: r.capture_id, seconds: r.seconds, marked_with: r.marked_with });
     void drain();
     return r;
   }

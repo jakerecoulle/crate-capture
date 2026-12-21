@@ -31,10 +31,10 @@ console.log('READY: press Alt+Shift+S in the Chromium window');
 let seen = 0;
 const until = Date.now() + seconds * 1000;
 while (Date.now() < until) {
-  const log = await sw.evaluate(async () => (await chrome.storage.local.get('s3log')).s3log ?? []);
+  const log = await sw.evaluate(async () => (await chrome.storage.local.get('log')).log ?? []);
   for (const e of log.slice(seen)) console.log(JSON.stringify(e));
   seen = log.length;
-  if (log.some((e) => e.msg === 'mark out')) break;
+  if (log.some((e) => e.msg === 'captured' || e.msg === 'SILENT_CAPTURE')) break;
   await new Promise((r) => setTimeout(r, 500));
 }
 await ctx.close();
