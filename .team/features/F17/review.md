@@ -2,7 +2,7 @@
 
 Reviewer: developer (peer). Branch `team/f17-reviews` @ fb7044f, PR #103. Date 2026-12-21.
 
-**Verdict: CHANGES REQUESTED** (see Re-review at the end: B1/B2 fixed, new B3). Two blocking findings in round 1
+**Verdict: APPROVE** (after Re-review 2 at the end; round 1 and 2 were CHANGES REQUESTED). Two blocking findings in round 1
 treated as an answer. The fixes are small and local to `reviews.py`. Everything else checked holds up.
 
 ## What I ran
@@ -151,3 +151,27 @@ S1 deferred: accepted as a follow-up; the report lists the clip. N1-N4 deferred:
   answer and the same `_shown`. Tests: `test_b3_changed_back_answer_is_stored_and_wins` (double -> correct
   -> double exports 171.4), `test_b3_correct_after_reanalysis_exports_the_new_shown_value` (120.01),
   `test_b3_correct_exports_the_value_shown_at_review_time` (85.7 after a later re-analysis).
+
+## Re-review 2 (2026-12-21, @ 68895d3)
+
+**Verdict: APPROVE.** B3 is fixed. Dedupe now compares a new review only against the latest review of
+the same capture or path, and only when the shown result is also the same (`api/reviews.py:71-90`).
+
+Checks run: pytest **1680 passed** (main merged), ruff clean, and the bench: all PASS, T72
+`[5,4,5,4,4,4,4,4,4,4]`. The probes were throwaway TestClient tests, deleted after the run.
+
+| Probe | Result |
+|---|---|
+| Answers double, then correct, then double | All 3 stored; gold **171.4** (the latest answer) |
+| Re-analysed (85.7 to 120.01), then `correct` again | Stored, not a duplicate; gold **120.01** |
+| Late retry of the first `review_id` after a newer answer | 201 `duplicate`; the newer answer still wins (85.7) |
+| Same `review_id`, different body, after the first post | 409 `REVIEW_CONFLICT`; the first answer wins (171.4) |
+| 20 concurrent posts that alternate correct and double, all with new ids | 201 for all; 17 rows and 17 events; no two adjacent rows identical. Export picks the stored latest; `needs_review` is cleared |
+| Bare Apply after a label | Does not override; gold stays 171.4 |
+
+**Nit N5:** `created_at` is read before the write lock (`api/reviews.py:42`). Under concurrency the
+insert order can differ from the `created_at` order. Export and dedupe both sort by
+`(created_at, rowid)`, so they still agree. A wall clock that steps backwards could make an earlier
+click win. Optionally take `now` inside the transaction.
+
+Still deferred, as agreed: S1 and N1-N4.
