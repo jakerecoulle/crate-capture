@@ -674,3 +674,18 @@ Device-dependent rows (R4, R5, parts of R1 and R9) reach "verified" only with a 
 - Write the WAV at `ctx.sampleRate`, which is the output device rate. The service resamples.
 - **New R1 rule (F3/F7):** a muted tab records pure digital silence with no error. If a capture's peak is 0, or the tab is muted, it raises a red alert `SILENT_CAPTURE` and is never analysed.
 - **The hotkey alone arms capture (user probe, 2026-12-20).** The first press of ⌥⇧S on an unarmed tab armed it in 26 ms and marked in; the second press marked out (5.78 s, which matches the 5.79 s wall clock). No click is needed. Mac users see Alt as ⌥ Option, so the docs and UI show ⌥⇧S.
+
+## Amendments after the quality review (leader, 2026-12-20). These override earlier sections.
+- **B1, the extension badge data path.** `GET /v1/status` gains `needs_review: {red: n, yellow: n}`. The extension service worker reads it with `chrome.alarms` every 30 s and after every upload ack. The badge shows the red count (red background); if there are no reds it shows the yellow count (amber); otherwise it is empty. If the service is unreachable it shows a grey "!". F6 adds the field and its contract test. F9 implements the badge and tests it against a mocked `/status` for all four states.
+- **B2, file ownership between F3 and F9.** F3 owns a minimal `entrypoints/background.ts` (arm on action click and on the hotkey, mark in/out, upload, outbox) and a minimal `entrypoints/popup/` (Arm, Download WAV, last-capture status). F9 (wave 2) extends both files and owns the badge, the review list and settings. In wave 2, F9 is the only feature that touches those files.
+- **M1, macOS CI cost.** To stay at $0, the macOS job runs weekly (Sunday) plus on `v*` tags, not nightly. Linux CI runs on every PR.
+- **M2, R2 proof.** F3's Playwright suite runs in a `capture-e2e` job on `ubuntu-latest` under `xvfb-run`, with headed Chromium, `--mute-audio` off and a PulseAudio null sink, on PRs that touch `extension/**`. If tab capture doesn't work on the runner, the job is marked local-only: R2 is then "tested (local)" and `docs/test-local.md` lists the command.
+- **M3/Q7, accuracy.** The downbeat F-measure claim is dropped; downbeat is reported as the `downbeat_ok` rate. Two regression gates are added to `golden.yml`: BPM accuracy (within ±2% or the octave class as labelled) and key-exact accuracy may not fall more than 2 points below `baseline.json`. `golden.yml` runs on every PR (snapshots only, under 2 min).
+- **M4, the meaning of META_RESOLVED.** If metadata agrees with one estimator (ES or a key model) but not with A, the fused value becomes the agreeing pair's value, reason `META_RESOLVED`, capped at yellow. The warp uses the beats rescaled to that value (octave factor only; a non-octave disagreement makes the result red, `ESTIMATOR_CONFLICT`). The same applies to key, with the reason `KEY_META_RESOLVED`. Add tests T18 (BPM) and T19 (key).
+- **Minor items:**
+  - m1: if `calibrated=true` and there are fewer than 30 gold greens, G3 fails.
+  - m4: `/analyze` builds its timeline from the Live clip (file path, start and end markers). With that it can reach green. A clip with no `file_path` is red: `UNSAVED_CLIP`.
+  - m5: if analysis fails, there is no warp and no rename. The track is coloured red and named `"? <original name>"`, with reason `ANALYZER_UNAVAILABLE`.
+  - m6: F2 asserts that the three alert levels get three distinct `color_index` values.
+  - m8: the public datasets in `~/Dev/crate-capture-data` feed F11 as secondary evidence; §8 Q1 and Q2 are answered.
+  - The remaining minors are deferred to `followups.md`.
