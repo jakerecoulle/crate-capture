@@ -194,16 +194,17 @@ def _commit(ctx: AppContext, upload: Upload, meta: dict) -> tuple[int, dict]:
         cdir = ctx.library.capture_dir(cid, meta["captured_at"])
         try:
             upload.sync_and_close()
-            ctx.library.place_buffer(upload, cdir)
-        except OSError:
+        except BaseException:
             upload.discard()
             raise
         try:
+            ctx.library.place_buffer(upload, cdir)
             ctx.library.write_json(cdir / "meta.json", meta, overwrite=True)
             fault("after_rename")
             with ctx.store.tx() as conn:
                 cap.insert_received(conn, capture_id=cid, sha256=sha, dir=str(cdir), meta=meta, now=ctx.now())
         except BaseException:
+            upload.discard()
             ctx.library.remove_placed(cdir)
             raise
     log.info("capture persisted", extra={"capture_id": cid, "bytes": upload.size})

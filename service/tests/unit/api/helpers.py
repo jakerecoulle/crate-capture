@@ -144,11 +144,13 @@ def config_for(home: Path, **overrides: object) -> Config:
     cfg = load_config({"HOME": str(home)})
     from dataclasses import replace
 
-    return replace(cfg, disk_min_bytes=0, **overrides)
+    return replace(cfg, **({"disk_min_bytes": 0} | overrides))
 
 
 @contextmanager
-def make_client(home: Path, *, clock=None, pipeline=None, cfg: Config | None = None, **kw) -> Iterator[TestClient]:
+def make_client(
+    home: Path, *, clock=None, pipeline=None, cfg: Config | None = None, **kw
+) -> Iterator[TestClient]:
     cfg = cfg or config_for(home)
     app = create_app(cfg, clock=clock, pipeline=pipeline, **kw)
     with TestClient(app, base_url=BASE, raise_server_exceptions=False) as c:
@@ -167,6 +169,18 @@ def wait_state(client: TestClient, capture_id: str, state: str, timeout: float =
         time.sleep(0.01)
 
 
+class IdlePipeline:
+    """A pipeline that never picks anything up: captures stay ``received``."""
+
+    name = "idle"
+
+    def start(self, ctx) -> None: ...
+    def stop(self) -> None: ...
+    def kick(self) -> None: ...
+    def checks(self) -> dict:
+        return {"models": (True, "idle"), "worker": (True, "idle")}
+
+
 class Device:
     """A fake M4L device: polls and acks like F8 will."""
 
@@ -175,7 +189,8 @@ class Device:
 
     def poll(self, after: int = 0, timeout: float = 0) -> dict:
         r = self.client.get(
-            "/v1/events", params={"role": self.role, "instance": self.instance, "after": after, "timeout": timeout}
+            "/v1/events",
+            params={"role": self.role, "instance": self.instance, "after": after, "timeout": timeout},
         )
         assert r.status_code == 200, r.text
         return r.json()
