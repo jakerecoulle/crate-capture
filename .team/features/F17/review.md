@@ -2,7 +2,7 @@
 
 Reviewer: developer (peer). Branch `team/f17-reviews` @ fb7044f, PR #103. Date 2026-12-21.
 
-**Verdict: CHANGES REQUESTED.** Two blocking findings. Both come from one root cause: a bare Apply is
+**Verdict: CHANGES REQUESTED** (see Re-review at the end: B1/B2 fixed, new B3). Two blocking findings in round 1
 treated as an answer. The fixes are small and local to `reviews.py`. Everything else checked holds up.
 
 ## What I ran
@@ -112,3 +112,36 @@ most 6).
 - **S1 deferred (follow-up).** A stale clip keeps its previous gold row. This needs an F11/F17 decision on
   dropping vs keeping labels when the stamp moves; the report already lists the clip as stale.
 - **N1-N4:** deferred to follow-ups (no R1 effect).
+
+## Re-review (2026-12-21, @ 4beaa8b)
+
+**Verdict: CHANGES REQUESTED.** B1, B2 and S3 are fixed and verified. The S2 dedupe fix created a new
+gold-poisoning path (B3).
+
+Ran: pytest **1517 passed**; ruff clean; bench run twice, 14/14 PASS, T72 `[5,4,5,4,4,4,4,4,4,4]`
+(S3 confirmed). Probes were throwaway TestClient tests, deleted afterwards.
+
+| Probe | Result |
+|---|---|
+| Bare Apply on an audit green: correct + shown values + `downbeat_ok` | `audit` stays 1, still queued, no gold, `audit.n` 0. **B1/B2 fixed** |
+| Bare Apply on a yellow with `downbeat_ok` | `needs_review` stays 1, no gold. **Fixed** |
+| Apply `double` on a green | Gold 240.02 `apply`; one red wrong-green alert; `downbeat_ok` dropped. OK |
+| 10 concurrent posts, same answer, new ids | 1 row, 1 event, 9 `duplicate`. OK |
+| Same `review_id`, different body | 409 `REVIEW_CONFLICT`. OK |
+
+**B3 (blocking). Dedupe compares against every earlier review of the capture, and ignores what was
+shown.** The code is `api/reviews.py:71-80` with `reviews.py:113-117` (`content_key` has no `_shown`
+and no ordering).
+- (a) The user changes their mind back. `double`, then `correct`, then `double` again. The third post
+  returns the first id as `duplicate` and stores nothing. Export takes the latest stored answer
+  (`correct`) and writes gold **85.7**, while the user's last answer was 171.4. The user's final label is
+  lost and the wrong value becomes gold.
+- (b) Re-analysis. The user says `correct` on shown 85.7. The capture is re-analysed to 120.01 and the
+  user says `correct` again. The second post is deduped against the old row, and export writes gold
+  **85.7**, though the user confirmed 120.01. This is the T28 case, now broken by dedupe.
+- Fix: dedupe only against the **most recent** review of that capture or path. Include `_shown` in the
+  key (at least `analyzer_version`, `bpm`, `key`, `anchor_s`), or `result_ref`. Optionally also require
+  the same `source`. Tests: A to B to A exports A; re-analysis plus the same verdict stores a new row
+  and exports the new value.
+
+S1 deferred: accepted as a follow-up; the report lists the clip. N1-N4 deferred: accepted.
