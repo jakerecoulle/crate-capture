@@ -1,0 +1,18 @@
+[
+  {
+    "file": "click_120bpm_lead0.25s.wav",
+    "bpm": 120.0,
+    "first_downbeat_s": 0.25,
+    "bars": 8,
+    "sample_rate": 44100,
+    "duration_s": 16.75
+  },
+  {
+    "file": "click_93bpm_lead0.5s.wav",
+    "bpm": 93.0,
+    "first_downbeat_s": 0.5,
+    "bars": 8,
+    "sample_rate": 44100,
+    "duration_s": 21.64517
+  }
+]
