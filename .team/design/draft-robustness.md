@@ -1,29 +1,39 @@
-# Draft: robustness lens
+# Draft: robustness lens (revised after critique)
 
 Author: architect (robustness: failure modes, operability, observability, restarts, data safety, rollback)
-Date: 2026-12-20. Round 1.
+Date: 2026-12-20. Round 3. Supersedes the round 1 draft. See §9 for what changed and what I rejected.
 
-Inputs read: `.team/charter.md`, `.team/inputs/design-doc.md`, `.team/design/spike-deps.md` (another architect's dependency spike; I agree with it and build on it).
+Inputs: `.team/charter.md` (including every decision-log line through "BPM = least-squares…"), `.team/inputs/design-doc.md`, `spike-deps.md`, `draft-pragmatist.md`, `draft-skeptic.md`, and both critiques of this draft.
 
 ---
 
-## 0. Invariants this design guarantees
+## 0. Invariants (the acceptance frame for R9 and R1)
 
-The design is built around five invariants. Every component and test below exists to keep one of them true.
-
-- **I1 No lost capture.** Once the user presses "out", the capture ends in exactly one of these states: (a) a track in Live, (b) an entry in the device Inbox, (c) a dead-letter entry in the extension with a "Download WAV" button, or (d) a service `failed` record that raised an alert. The chaos test (F21) checks this after killing each process at each step.
-- **I2 No silent wrong answer.** Every result is green, yellow or red, with machine-readable reason codes. Any failure (analysis crash, warp failure, capture dropouts, missing model) turns the result **red**, never "unknown-but-green". An all-red system would also pass a silent-error gate, so the CI gate checks the green fraction too (§3.5).
-- **I3 Idempotent delivery.** Every message can be delivered more than once without creating two tracks. The idempotency key is native to Live: the clip's `file_path` is unique per capture.
-- **I4 Write-once data.** Audio and raw metadata are written atomically (temp, fsync, rename) and never modified or moved. The SQLite DB is an index that can be rebuilt from the library folder.
-- **I5 Every failure is visible from one place.** `crate-capture doctor` and the `/v1/status` endpoint report the health of all three parts. Every log line carries `capture_id`.
+- **I1 No lost capture.** After the user's "out" mark, each capture ends in exactly one terminal state:
+  - inserted in Live;
+  - in the device Inbox;
+  - dead-lettered in the extension, with "Download WAV";
+  - service `failed`, with a red clip still inserted and an alert raised.
+- **I2 No silent wrong answer.** Any failure or doubt makes the capture yellow or red with a reason code. Green requires an explicit set of conditions to all hold (§3.4). Metadata can only ever remove green.
+- **I3 Idempotent delivery.** At-least-once delivery, made safe by a `file_path` scan in Live before any insert.
+- **I4 Write-once audio.** Files are written temp → fsync → rename and never modified or moved. The library is never inside iCloud.
+- **I5 One place to look.** `/v1/status` plus `crate-capture doctor`, and `capture_id` on every log line.
 
 ## 1. Approach
 
-- **Durable handoffs, at-least-once delivery.** Each hop has a persistent queue on the sending side. The extension keeps an IndexedDB outbox; the service has an SQLite job table and an event outbox with sequence numbers. The device replays from a cursor and acks each event after applying it. A peer that is down only delays work; it never drops it (R9).
-- **Expensive estimators are separate from pure scoring.** `estimators/` (audio → raw signals, needs torch) is split from `confidence/` + `fusion/` (raw signals + metadata → green/yellow/red; pure Python, no audio). The R1 CI gate runs the pure function on committed raw-signal snapshots of the golden set. It is fast and deterministic, and no copyrighted audio goes in the repo.
-- **Rule-based confidence with reason codes,** not a weighted score. Each yellow/red says why (e.g. `EST_OCTAVE_ONLY`, `LOW_MARGIN`). This makes it debuggable, testable in a table, and easy to calibrate threshold by threshold.
-- **Device = Node brain + dumb Live actuator.** Queueing, persistence, protocol, retries and idempotency checks live in Node for Max, which is unit-testable in CI with vitest. The Live API code (`v8`/`js`) only runs a small set of verified commands and reports what it read back. Live API quirks stay in one small file that has a self-test.
-- **Minimise reliance on quirky Live APIs.** The service writes a downbeat-aligned clip file, so the clip's sample 0 is beat 0. Warping then needs only `warping=1` plus one tempo marker pair, and the result is verified by reading `warp_markers` back. If verification fails, the clip still lands, marked red with `WARP_FAILED`.
+- **Durable handoffs.**
+  - Extension: IndexedDB outbox.
+  - Service: persists the WAV and metadata before it acks, then runs a SQLite job table and an event log.
+  - Device: HTTP long-poll with a cursor owned by the server and advanced by acks. The latest hello wins the single inserter role.
+- **One analysis worker subprocess** with an attempt counter that is incremented *before* each run. A poison file can never crash-loop the service, and model memory is isolated from the API process.
+- **Measured analysis fixes from the critiques are in:**
+  - BPM by least-squares fit;
+  - S-KEY in 20 s windows (about 1.8 GB peak), with a vote share;
+  - Essentia BPM from its ticks;
+  - a downbeat-spacing check;
+  - service-side segmentation of the whole uploaded buffer.
+- **Confidence is a green conjunction.** Green only if every listed condition holds; explicit red conditions; everything else yellow. Every non-green carries reason codes. A property test proves that no octave, relative-key, short-audio or metadata-only case can be green.
+- **v1 cuts to a minimal durability set** (the skeptic's list plus mine, §8). Everything else is a follow-up.
 
 ## 2. Components and interfaces
 
@@ -31,492 +41,464 @@ The design is built around five invariants. Every component and test below exist
 
 ```
 crate-capture/
-├── contracts/                      # NEW top-level (addition to charter layout; see Open Q1)
-│   ├── schemas/                    # JSON Schema 2020-12, source of truth
-│   │   ├── capture-meta.v1.json
-│   │   ├── capture-record.v1.json
-│   │   ├── analysis.v1.json
-│   │   ├── analyze-request.v1.json
-│   │   ├── ws-frame.v1.json        # oneOf hello|event|ack|ping|pong|error
-│   │   ├── insert-command.v1.json
-│   │   └── error.v1.json
-│   ├── examples/                   # valid + invalid example payloads, used by both test suites
-│   └── gen/                        # generated; CI checks they are up to date
-│       ├── ts/contracts.ts         # json-schema-to-typescript
-│       └── py/contracts.py         # datamodel-code-generator → pydantic v2
-├── extension/                      # WXT 0.21.x + TypeScript, Chrome MV3
-│   ├── wxt.config.ts               # manifest: key (stable ID), permissions, commands
+├── contracts/                          # accepted (decision log)
+│   ├── schemas/{capture-meta,capture-record,analysis,insert-command,event,ack,analyze-request,review,error}.v1.json
+│   └── examples/{valid,invalid}/*.json # both test suites validate these; types are hand-written (no codegen in v1)
+├── extension/                          # WXT 0.21.x + TS, MV3
+│   ├── wxt.config.ts                   # manifest key (stable ID), permissions, commands
 │   ├── entrypoints/
-│   │   ├── background.ts           # SW: commands, arm, offscreen lifecycle, outbox uploader, badge, alarms
-│   │   ├── offscreen/index.html    # unlisted page → /offscreen.html (reason USER_MEDIA)
-│   │   ├── offscreen/main.ts       # getUserMedia(streamId), AudioContext passthrough, worklet, WAV encode
-│   │   ├── samplette.content.ts    # matches https://samplette.io/*; metadata scraper
-│   │   └── popup/                  # status, outbox, needs-review, diagnostics
-│   ├── public/ring-worklet.js      # AudioWorkletProcessor that owns the ring buffer
-│   ├── src/
-│   │   ├── outbox.ts               # IndexedDB outbox (idb), states: pending|uploading|done|dead
-│   │   ├── uploader.ts             # backoff, retry classification
-│   │   ├── wav.ts                  # PCM24 WAV encoder (pure)
-│   │   ├── scrape.ts               # pure DOM → SampletteMeta (tested on saved pages)
-│   │   ├── uuidv7.ts
-│   │   └── log.ts                  # ring of last 500 log lines in chrome.storage.local
-│   └── tests/{unit,e2e,fixtures/pages/*.html}
-├── service/                        # Python 3.12, uv, FastAPI
-│   ├── pyproject.toml              # requires-python ">=3.12,<3.13"; uv.lock committed
+│   │   ├── background.ts               # arm, commands, offscreen lifecycle, outbox retry (alarms), badge
+│   │   ├── offscreen/{index.html,main.ts}  # USER_MEDIA only; passthrough; worklet; WAV; first upload attempt
+│   │   ├── samplette.content.ts        # metadata scrape + track-change (youtube id) events
+│   │   └── popup/                      # status, outbox/dead-letter, needs review, diagnostics
+│   ├── public/ring-worklet.js          # owns 180 s Float32 ring; counts dropped quanta; stamps frame index
+│   ├── src/{outbox.ts,uploader.ts,wav.ts,scrape.ts,timeline.ts,uuidv7.ts,log.ts}
+│   └── tests/{unit,e2e,fixtures/pages}
+├── service/                            # Python 3.12, uv
+│   ├── pyproject.toml / uv.lock        # requires-python ">=3.12,<3.13"; essentia==2.1b6.dev1389; torch 2.7.x;
+│   │                                   # Linux torch from the PyTorch CPU index ([tool.uv.sources] marker)
 │   ├── src/crate_capture/
-│   │   ├── app.py                  # FastAPI factory, lifespan (start worker, sync, recover)
-│   │   ├── config.py               # config.toml + env; paths
-│   │   ├── api/{captures.py,analyze.py,events_ws.py,health.py,review.py}
-│   │   ├── store/{db.py,migrations/0001_init.sql,...,library.py}   # SQLite WAL + atomic file writer
-│   │   ├── jobs/{queue.py,worker.py,recovery.py}                   # job state machine, subprocess pool
-│   │   ├── audio/{io.py,region.py}  # one decode path (soundfile/soxr; ffmpeg fallback); region cut + align
+│   │   ├── app.py  config.py  cli.py   # cli: serve | doctor | fetch-models | golden ...
+│   │   ├── api/{captures,events,analyze,review,health}.py
+│   │   ├── store/{db.py,migrations/,library.py}
+│   │   ├── jobs/{queue.py,worker.py}   # one spawn subprocess, models loaded once
+│   │   ├── audio/{io.py,segment.py,region.py}
 │   │   ├── estimators/{beat_this.py,essentia_rhythm.py,essentia_key.py,skey.py,signals.py}
-│   │   ├── confidence/{bpm.py,key.py,reasons.py,thresholds.toml}  # pure
-│   │   ├── fusion/{fuse.py,agree.py,naming.py}                     # pure
-│   │   ├── events/{outbox.py,hub.py,lease.py}
-│   │   ├── alerts/{macos.py,ntfy.py,coalesce.py}
-│   │   ├── sync/{folder_sync.py}
-│   │   ├── models/{manifest.toml,fetch.py}                         # sha256-pinned model files
-│   │   └── cli.py                  # crate-capture serve|doctor|reindex|fetch-models|golden|replay
-│   ├── tests/{unit,contract,integration,chaos,golden}
-│   └── golden/
-│       ├── labels.csv              # user-supplied labels (capture_id,bpm,key,notes)
-│       ├── snapshots/*.json        # raw estimator signals per golden clip (no audio)
-│       └── synthetic/make_synthetic.py
-├── device/                         # Max for Live (Live 12.4.16 Suite, Max 9.1.5, Node 22.18)
-│   ├── src/
-│   │   ├── crate-capture.maxpat    # editable patcher (JSON) source
-│   │   ├── node/brain.mjs          # node.script entry: WS client, queue, persistence, protocol
-│   │   ├── node/lib/{ws-client.mjs,queue.mjs,store.mjs,naming.mjs,protocol.mjs}
-│   │   └── live/actuator.js        # v8 (or js ES5 fallback) object: Live API commands only
-│   ├── tests/                      # vitest for node/lib; LiveAPI mock for actuator command logic
-│   ├── build/freeze.md             # manual freeze checklist (Max GUI step)
-│   └── release/crate-capture.amxd  # frozen build, committed via Git LFS or as a release asset (Open Q4)
-├── scripts/
-│   ├── install.sh  upgrade.sh  rollback.sh  uninstall.sh
-│   ├── com.cratecapture.service.plist.tmpl
-│   └── send_event.py               # M1 driver: push an InsertCommand to the device
-├── docs/{setup.md, operations.md, api.md, confidence.md, calibration-report.md}
-└── .github/workflows/{ci.yml, golden.yml, nightly-macos.yml, release.yml}
+│   │   ├── scoring/{agree.py,fuse.py,bpm.py,key.py,downbeat.py,naming.py,warp.py,thresholds.toml}  # pure
+│   │   ├── alerts.py  sync.py
+│   │   └── models/manifest.toml        # url (mirrored as a GitHub release asset) + sha256
+│   ├── vendor/skey/                    # S-KEY inference files + skey.pt at 80d9590; LICENSE + weights notice
+│   ├── golden/{labels.csv,snapshots/,baseline.json,synthetic/make_synthetic.py}
+│   └── tests/{unit,contract,integration,chaos}
+├── device/                             # Max 9.1.5 in Live 12.4.16, Node 22.18
+│   ├── CrateCapture.amxd               # dev: unfrozen, loads src/ ; release: frozen by hand (checklist)
+│   ├── src/node/{brain.mjs,lib/*.mjs}  # long-poll, ack, Inbox, analyze, audits; zero npm deps
+│   ├── src/live/actuator.js            # v8 (fallback js ES5 per F15): runs op list, read-backs, file_path scan
+│   └── tests/                          # node:test on Node 22 with FakeLom
+├── scripts/{install.sh,upgrade.sh,rollback.sh,uninstall.sh,send_event.py,launchd/com.cratecapture.service.plist.tmpl}
+├── docs/{setup.md,operations.md,api.md,confidence.md,calibration-report.md,live-api-notes.md,testing.md}
+└── .github/workflows/{ci.yml,golden.yml,nightly-macos.yml,release.yml}
 ```
 
-Note: `.gitignore` currently ignores `dist/` and `*.wav`. The frozen device therefore goes under `device/release/`, not `dist/`. Synthetic WAVs are generated, not committed.
+### 2.2 Runtime paths and ports
 
-### 2.2 Runtime paths (macOS)
+| What | Where |
+|---|---|
+| Service | `127.0.0.1:47823`, loopback only |
+| Library (immutable) | `~/Music/crate-capture/library/YYYY/MM/<capture_id>/`: `buffer.wav`, `clip.wav` (exactly the user's in/out region), `meta.json`, `analysis-<n>.json` (append-only). `install.sh` refuses a library path under `~/Music/library` |
+| State | `~/Library/Application Support/crate-capture/`: `config.toml`, `state.sqlite` (WAL), `models/`, `releases/<ver>/`, `current` symlink, `backups/` |
+| Logs | `~/Library/Logs/crate-capture/`: `service.jsonl` (10 MB × 5), launchd `stdout`/`stderr`, `device.jsonl` |
 
-| What | Path | Notes |
-|---|---|---|
-| Library (audio, never moved) | `~/Music/crate-capture/library/YYYY/MM/<capture_id>/` | `buffer.wav`, `region.wav`, `clip.wav` (downbeat-aligned; Live references this), `meta.json`, `analysis-<n>.json` (append-only versions) |
-| App state | `~/Library/Application Support/crate-capture/` | `config.toml`, `state.sqlite` (+`-wal`), `models/`, `releases/<version>/`, `current` → symlink, `backups/`, `device-state.json` |
-| Logs | `~/Library/Logs/crate-capture/` | `service.jsonl` (rotating 10 MB × 5), `service.stdout.log`, `service.stderr.log` (launchd), `device.jsonl` |
-| Sync target (R6) | `config.toml: sync.dir`, e.g. `~/Music/library` | Off critical path |
-| Port | `127.0.0.1:47823` | Bound to loopback only. Override in `config.toml` + extension options + device attribute |
-
-### 2.3 HTTP API (service, `/v1`)
+### 2.3 HTTP API (`/v1`)
 
 Common rules:
-- Requests must carry `X-Crate-Client: extension/<ver>` or `device/<ver>` or `cli/<ver>`. Because this is a custom header, browsers send a CORS preflight. The service answers preflight only for `chrome-extension://<pinned id>` (the stable ID comes from the manifest `key`). This blocks drive-by POSTs from web pages to localhost.
-- Errors always look like `{"error":{"code":"UPPER_SNAKE","message":"...","retryable":true|false,"details":{}}}`.
-- Every response carries `X-Crate-Version` and `X-Request-Id`.
+- Any request with an `Origin` header other than `chrome-extension://<pinned id>` gets `403 FORBIDDEN_ORIGIN`. Node for Max and the CLI send no `Origin`.
+- Errors look like `{"error":{"code","message","retryable"}}`.
 
-| Method / path | Purpose | Success | Errors |
-|---|---|---|---|
-| `POST /v1/captures` | Ingest a capture (multipart: `meta` = CaptureMeta JSON, `audio` = WAV of the whole ring buffer). Header `Idempotency-Key: <capture_id>` | `201 {capture_id, state:"received", duplicate:false}`; repeat with the same id + same sha256 → `200 {..., duplicate:true}` | `400 SCHEMA_INVALID` (no retry) · `409 ID_CONFLICT` (same id, different sha; no retry) · `413 TOO_LARGE` (>256 MB; no retry) · `422 AUDIO_SHA_MISMATCH`/`AUDIO_UNREADABLE` (retry once, then dead-letter) · `503 NOT_READY` (retry) · `507 DISK_LOW` (<2 GB free; retry) |
-| `GET /v1/captures/{id}` | CaptureRecord | 200 | 404 |
-| `GET /v1/captures?review=open&limit=50` | Needs-review list (yellow/red without a resolution) | 200 `{items:[CaptureRecord]}` | — |
-| `POST /v1/captures/{id}/review` | `{resolution:"accepted"\|"corrected"\|"dismissed", bpm?, key?, note?}`. Corrections are stored and exported as golden-set candidates | 200 | 404, 400 |
-| `POST /v1/captures/{id}/redeliver` | Put the insert command back in the outbox (e.g. after the user deleted the track) | 202 | 404 |
-| `POST /v1/analyze` | AnalyzeRequest `{request_id (uuidv7), file_path (absolute), region?:{start_s,end_s}, hints?:{bpm?,key?}}`. Analyze-in-Live (R5) | `202 {request_id, state:"queued"}`; cache hit on (realpath, size, mtime, analyzer_version) → `200 {request_id, state:"done", analysis}` | `400`, `404 FILE_NOT_FOUND`, `415 UNSUPPORTED_AUDIO` |
-| `GET /v1/analyses/{request_id}` | Poll fallback if the WS is down | 200 `{state, analysis?, error?}` | 404 |
-| `GET /v1/health` | Liveness: the process answers | 200 `{ok:true, version}` | — |
-| `GET /v1/ready` | Readiness: DB writable, library writable, models loaded + sha OK, worker alive, disk > 2 GB | 200 / 503 `{checks:{db,library,models,worker,disk}}` | — |
-| `GET /v1/status` | Ops view: queue depths per state, oldest pending age, device connection + lease, last 20 errors, sync backlog, versions | 200 | — |
+| Endpoint | Contract | Errors |
+|---|---|---|
+| `POST /v1/captures` (multipart `meta` + `audio` = whole 180 s buffer WAV) | Persist (tmp → fsync → rename → DB commit), **then** `201 {capture_id, state:"received"}`. A repeat `capture_id` gets `200 {…, duplicate:true}` | `400 SCHEMA_INVALID`, `413 TOO_LARGE` (> 256 MB), `422 AUDIO_UNREADABLE` (WAV header or frames mismatch with meta), `503 NOT_READY`, `507 DISK_LOW` (< 2 GB). Retryable: 503, 507, network errors |
+| `GET /v1/captures/{id}` | CaptureRecord | 404 |
+| `GET /v1/captures?review=open` | Open yellow/red captures plus pending audits | — |
+| `POST /v1/captures/{id}/review` | `{verdict:"confirmed"\|"corrected"\|"dismissed", bpm?, key?, source:"needs_review"\|"green_audit"}`. Written to the `labels` table | 404 |
+| `POST /v1/captures/{id}/redeliver` | Re-queues the insert event (user deleted the track, or took it from the Inbox) | 404 |
+| `GET /v1/events?after=<seq>&instance=<uuid>&timeout=25` | Long-poll (§2.4) | `400 BAD_CURSOR` |
+| `POST /v1/events/{seq}/ack` | `{instance, status:"inserted"\|"duplicate"\|"inboxed"\|"failed", track_index?, warp_verified?, error?}` | `404`, `409 NOT_INSERTER` |
+| `POST /v1/analyze` | `{path, region?}` → **synchronous** `200 analysis.v1`. Goes to the front of the worker queue. 60 s timeout; the device shows a spinner | `404 FILE_NOT_FOUND`, `415 UNSUPPORTED_AUDIO`, `504 ANALYSIS_TIMEOUT` |
+| `GET /v1/health` | Liveness: `{ok, version}` | — |
+| `GET /v1/ready` | DB, library, disk, models (sha) and worker checks → 200 or 503 with the failing check named | — |
+| `GET /v1/status` | Queue depth per state, oldest pending age, inserter instance and last-seen time, unacked events, last 10 errors, sync backlog | — |
 
-The service writes the WAV to `tmp/` while streaming it in, then checks sha256 against `meta.audio.sha256` and parses the WAV header (frames/rate/channels must match the meta). Only then does it fsync, rename into the library and insert the DB row in one transaction. Only after the commit does it return 201. A crash before the commit leaves only a tmp file, which is swept on startup; the extension retries with the same id.
+### 2.4 Event log and long-poll semantics
 
-### 2.4 Schemas (abridged; full JSON Schema in `contracts/schemas/`)
+- **Storage.** Events live in SQLite: `events(seq PK AUTOINCREMENT, kind, capture_id, payload, created_at)`. The cursor lives in `cursors(role PK, seq, instance, last_seen)`. Events are kept 30 days.
+- **Delivery.** `GET /v1/events` returns every `capture.ready` with `seq > max(after, cursors.device.seq)`. It returns at once if any exist, otherwise after `timeout` seconds with an empty list. **The server cursor is authoritative**: a lost or reset device state can never replay history.
+- **Inserter = latest instance wins** (decision: single inserter). Each poll records `instance` as the current inserter. An ack from any other instance gets `409 NOT_INSERTER`; that device shows "another CrateCapture device is active" and stops inserting. There is no ping/pong.
+- **Ack.** Sent only after the actuator has read back the result. `inserted`, `duplicate` and `inboxed` advance the cursor. `failed` also advances it, and the service marks the capture red (`INSERT_FAILED`), raises an alert, and allows `/redeliver`.
+- **Stale events go to the Inbox** (decision log). A `capture.ready` whose `created_at` is older than `stale_after_min` (config) goes to the device Inbox and is acked `inboxed`. The default value is a UX call (Open Q1). The Inbox has an "Insert all" button, so the "dig for an hour, then open Live" workflow costs one click.
 
-**CaptureMeta (`capture-meta.v1`)**
+### 2.5 Schemas (abridged)
+
+**capture-meta.v1**
+
 ```json
-{
-  "schema": "capture-meta.v1",
-  "capture_id": "01940c5e-7a3b-7c2d-9f1e-2b3c4d5e6f70",
-  "created_at": "2026-12-20T23:10:04.120Z",
-  "client": {"name": "extension", "version": "0.1.0"},
-  "audio": {"sha256": "hex", "sample_rate": 48000, "channels": 2, "sample_format": "pcm_s24le", "frames": 5760000},
-  "region": {"in_frame": 4320000, "out_frame": 5600000, "marked_with": "hotkey|popup"},
-  "source": {
-    "site": "samplette", "page_url": "https://samplette.io/", "youtube_id": "dQw4w9WgXcQ",
-    "title": "string|null", "artist": "string|null", "year": 1972,
-    "samplette_key": "D minor|null", "samplette_tempo": 85.0,
-    "scraper_version": "1", "scrape_warnings": ["METADATA_DIALOG_NOT_FOUND"]
-  },
-  "capture_health": {"dropped_quanta": 0, "context_state_changes": 0, "buffer_filled_s": 120.0}
-}
+{ "schema":"capture-meta.v1", "capture_id":"<uuidv7>", "created_at":"…",
+  "client":{"name":"extension","version":"0.1.0"},
+  "audio":{"sample_rate":48000,"channels":2,"sample_format":"pcm_s24le","frames":8640000},
+  "region":{"in_frame":7000000,"out_frame":8400000},
+  "timeline":[{"frame":0,"youtube_id":"abc"},{"frame":5100000,"youtube_id":"def"}],
+  "source":{"page_url":"…","youtube_id":"def","title":"…","artist":"…","year":1972,
+            "samplette_key":"D minor","samplette_tempo":85.0,"scraper_version":"1","scrape_warnings":[]},
+  "capture_health":{"dropped_quanta":0,"buffer_filled_s":180.0} }
 ```
 
-**AnalysisResult (`analysis.v1`)**
+`timeline` comes from content-script track-change messages, stamped by the worklet with the current frame index. Accuracy is about ±50 ms, which is fine for a segment boundary.
+
+**analysis.v1**
+
 ```json
-{
-  "schema": "analysis.v1",
-  "analyzer_version": {"service": "0.3.0", "beat_this": "1.1.0/final0", "skey": "80d9590", "essentia": "2.1b6.dev1389", "thresholds": "2026-12-20a"},
-  "audio": {"duration_s": 120.0, "active_s": 112.4, "analyzed_span": "buffer"},
-  "bpm": {
-    "value": 85.0, "source": "samplette|beat_this|essentia", "runner_up": 170.0,
-    "confidence": "green|yellow|red", "reasons": ["EST_OCTAVE_ONLY", "META_RESOLVED"],
-    "signals": {"beat_this_bpm": 84.97, "essentia_bpm_ticks": 169.9, "essentia_conf": 2.9,
-                "ibi_cv": 0.021, "n_beats": 160, "downbeat_ratio": 0.25, "meta_bpm": 85.0}
-  },
-  "key": {
-    "value": "D minor", "source": "samplette|skey|essentia", "runner_up": "F major",
-    "confidence": "yellow", "reasons": ["LOW_MARGIN"],
-    "signals": {"skey_top": [["D minor", 0.31], ["F major", 0.24]], "skey_margin": 0.07,
-                "essentia": {"edma": ["D minor", 0.71], "temperley": ["F major", 0.66]}, "meta_key": null}
-  },
-  "grid": {"downbeat_s": 0.412, "beats_s": [0.412, 1.118], "beats_per_bar": 4,
-           "clip_offset_s": 0.412, "warp_plan": "two_marker|per_beat"},
-  "overall": "yellow",
-  "display": {"track_name": "Artist - Title", "clip_name": "85 BPM · D min?", "color": "yellow"}
-}
+{ "schema":"analysis.v1",
+  "analyzer_version":{"service":"0.3.0","beat_this":"1.1.0/final0","skey":"vendored-80d9590","essentia":"2.1b6.dev1389","thresholds":"2026-12-20b"},
+  "calibration":"calibrating|verified",
+  "segment":{"start_s":106.2,"end_s":180.0,"active_s":71.5,"cut_reasons":["TRACK_CHANGE"]},
+  "bpm":{"value":174.0,"source":"samplette","candidates":[174.0,87.0],"level":"yellow",
+         "reasons":["EST_OCTAVE_ONLY"],"signals":{"bt_bpm_ls":87.01,"es_bpm_ls":173.9,"es_conf":3.6,
+         "ibi_cv":0.012,"drift":0.008,"n_beats":104,"meta_bpm":174.0}},
+  "key":{"value":"C major","source":"skey","candidates":["C major","A minor"],"level":"green","reasons":[],
+         "signals":{"skey_top":[["C major",0.41],["A minor",0.22]],"skey_margin":0.19,"skey_vote":0.83,
+         "essentia":{"edma":["C major",0.74]},"meta_key":null}},
+  "downbeat":{"anchor_s":0.412,"anchor":"downbeat|first_beat","level":"green","spacing_mode":4,"spacing_share":0.92},
+  "warp":{"markers":[{"beat_time":0.0,"sample_time":0.412},{"beat_time":64.0,"sample_time":22.48}]},
+  "level":"yellow",
+  "audit":false,
+  "display":{"track_name":"Artist - Title","clip_name":"174 BPM (87?) · C maj","color":"yellow"} }
 ```
-All times in `grid` are relative to `region.wav`.
 
-**InsertCommand (`insert-command.v1`)**, the payload of `capture.ready` events:
-```json
-{
-  "capture_id": "…", "file_path": "/Users/…/clip.wav", "track_name": "Artist - Title",
-  "clip_name": "85 BPM · D min?", "confidence": "yellow", "color_rgb": 16776960,
-  "reasons": ["LOW_MARGIN"],
-  "warp": {"enabled": true, "markers": [{"beat_time": 0.0, "sample_time": 0.0}, {"beat_time": 64.0, "sample_time": 45.176}],
-           "per_beat_markers": null},
-  "created_at": "…", "analysis_ref": "analysis-1.json"
-}
-```
-Colors: green `0x3DC300`, yellow `0xFFD300`, red `0xFF3A34`. Live snaps them to the nearest palette entry; the actuator stores the `color_index` it reads back.
+**insert-command.v1** (the `capture.ready` payload): `{capture_id, file_path, track_name, clip_name, level, color_rgb, calibration, audit, reasons, warp, created_at}`.
 
-### 2.5 WebSocket `/v1/events`
+### 2.6 Device
 
-URL: `ws://127.0.0.1:47823/v1/events?role=device&instance=<uuid>&since=<seq>&proto=1`
-
-Server → client:
-- `{"type":"hello","proto":1,"server_version":"0.3.0","lease":"inserter|observer","head_seq":1234,"cursor":1229}`
-- `{"type":"event","seq":1235,"event_id":"uuidv7","kind":"capture.ready|analysis.result|review.changed|service.status","created_at":"…","payload":{…}}`
-- `{"type":"ping","t":1734736204}`, sent every 10 s
-- `{"type":"error","code":"PROTO_UNSUPPORTED","message":"…"}`, then close
-
-Client → server:
-- `{"type":"ack","seq":1235,"result":{"status":"inserted|duplicate|inboxed|failed","track_index":7,"color_index":14,"warp_verified":true,"error":null}}`
-- `{"type":"pong","t":…}`
-- `{"type":"analyze","request":AnalyzeRequest}` (same as POST /v1/analyze, but over the socket)
-
-Semantics:
-- **Outbox.** Events live in the SQLite `events` table (`seq INTEGER PRIMARY KEY AUTOINCREMENT`). They are kept for 30 days.
-- **Replay.** On connect the server sends every `capture.ready` with `seq > max(since, server_cursor[role=device])`, then streams live events. The server-side cursor advances only on an ack, so if the device loses its local state, it does not re-insert history.
-- **Ack contract.** The device acks only after the actuator has applied the command and read it back (or deliberately inboxed it). A failed apply acks with `status:"failed"`. The server then marks the capture red with `INSERT_FAILED`, raises an alert, and keeps the event re-deliverable via `/redeliver`. No silent drops.
-- **Lease.** Only one `inserter` at a time. The first connection gets it. A new connection takes over if the holder missed 3 pings (30 s). Other instances (the device on a second track, a second set) are `observer`s: they show status and review lists but never insert.
-- **Liveness.** If the client sees no ping for 25 s, it reconnects with backoff 0.5, 1, 2, 4, 8, then 10 s cap, ±20 % jitter.
-- **Staleness.** A `capture.ready` older than 15 min at delivery time (`stale_after_s`, configurable) goes to the device **Inbox** and is acked `inboxed`. This stops twenty queued captures from piling into whatever set happens to open next. The user clicks Insert per item.
-- **Version check.** A different `proto` major gets `error PROTO_UNSUPPORTED`. The device then shows "Update required" and stays an observer.
-
-### 2.6 Device internals
-
-- `node.script brain.mjs @autostart 1`. Node 22.18 (bundled with Max 9.1.5, verified locally) has global `WebSocket` and `fetch`, so the device has **no npm dependencies** and there is no node_modules to freeze. The rightmost outlet status is watched: on `terminated` the patch restarts the script with a backoff counter (max 5 tries per 5 min), then shows "Node stopped — click to restart".
-- Brain responsibilities: WS client, local `device-state.json` (last applied seq, inbox, review cache, written atomically), a serial command queue to the actuator (one command in flight, 15 s timeout), idempotency, stale-event policy, analyze requests, and the UI model.
-- **Actuator protocol** (Max messages between `node.script` and `v8 actuator.js`, as JSON strings):
-  - `cmd {"id":n,"op":"insert","args":InsertCommand}` → `res {"id":n,"ok":true,"track_index":7,"duplicate":false,"warp_verified":true,"readback":{…}}`
-  - Other ops: `find_clip_by_path`, `apply_analysis` (rename/color/warp the selected clip), `get_selected_clip` (`live_set view detail_clip` → `file_path`, name), `self_test`.
-  - The actuator queues commands until `live.thisdevice` has banged (the Live API is not ready before that). It runs each command from a deferred (`Task`/`deferlow`) context, never inside an observer callback. That is a known Live API restriction; **verify in F16**.
-- **Idempotency (I3).** Before `insert`, the actuator scans all audio tracks, `clip_slots 0`, `clip.file_path`. If one equals `args.file_path`, it returns `duplicate:true` with that track index and changes nothing. This costs one pass over the tracks and survives every crash ordering.
-- **Insert sequence** (each step reads back its result):
+- **`brain.mjs`.** Long-poll loop with backoff 1 → 2 → 5 → 10 s on errors. Sends commands to the actuator one at a time, with a 15 s timeout. Also handles:
+  - the Inbox (kept in `device-state.json`, written atomically; display state only, since the cursor is on the server);
+  - `/analyze` calls;
+  - the review list;
+  - audit prompts.
+- **Node restarts.** The status outlet watches for `terminated` → restart with backoff (5 tries per 5 min), then shows "Node stopped — click to restart". The service log holds events meanwhile (R9).
+- **Actuator op list.** It first scans for an existing clip with the same `file_path`; if found it returns `duplicate` with no changes. Then:
   1. `create_audio_track(-1)`
   2. Set the track name.
   3. `create_audio_clip(file_path)`
   4. Set the clip name and color.
-  5. Set `warping = 1`. The setter is deferred internally (LOM docs), so the actuator waits one deferred tick and re-reads `warping == 1`.
-  6. `add_warp_marker` for each marker.
-  7. Read back `warp_markers`; check each `sample_time` within 2 ms.
-  8. On any failure after step 3, the clip stays, the name gets a `!` suffix, the color goes red, and the result reports `warp_verified:false`.
-- **Queue while Node is down (R9).** The service outbox holds events. Inside the device, the actuator → Node direction (user clicks "Analyze" while Node is restarting) is queued in the actuator (max 20) and flushed on Node `loadend`.
+  5. Set `warping = 1` and re-read it after one deferred tick.
+  6. Read `warp_markers` and `remove_warp_marker` each one. This clears Auto-Warp markers; **the LOM has no `clear_warp_markers`**.
+  7. `add_warp_marker` for each planned marker.
+  8. Read back `warp_markers` (within 2 ms).
+  9. On failure after step 3, the clip stays; it is named with a `!` and colored red, and the ack says `warp_verified:false`.
 
-### 2.7 Extension internals
+  Every op runs deferred, never inside an observer callback (verify in F15).
+- **Warp anchor.** Beat 0 sits at `anchor_s` inside the **exact user region** (`clip.wav` is not trimmed). Two open items for F15:
+  - Whether audio before beat 0 is valid in Live (negative beats) is unverified.
+  - Fallback if it isn't: set the clip `start_marker` to beat 0. If that also fails, the service writes `clip_aligned.wav` and the clip lands yellow with `WARP_FALLBACK`.
 
-- **Arm.** The user clicks the action on a Samplette tab. The SW calls `chrome.tabCapture.getMediaStreamId({targetTabId})` (needs the action-click invocation; verified in the Chrome docs). It then ensures the offscreen doc exists (`reasons:["USER_MEDIA"]`; no lifetime limit, verified) and sends it the streamId. The streamId is single-use and expires in seconds, so this is done immediately.
-- **Offscreen.** Runs `getUserMedia({audio:{mandatory:{chromeMediaSource:"tab",chromeMediaSourceId}}})` and connects `MediaStreamSource → destination` so the tab stays audible (capture mutes it; verified). It also feeds `AudioWorkletNode("ring")`. The worklet owns a preallocated `Float32Array` ring (default 120 s × 2 ch × context rate; about 46 MB at 48 kHz) and counts quanta to detect dropouts (`dropped_quanta`).
-- **Mark in / out.** Two `chrome.commands` (default `Alt+Shift+I` / `Alt+Shift+O`; a single-key toggle is an option). "Out" snapshots the ring (the worklet transfers a copy), encodes PCM 24-bit WAV, computes sha256 (WebCrypto), writes a **pending** outbox record to IndexedDB, then asks the SW to upload. "In" alone without "out" within 5 min auto-expires with a badge hint. "Out" without "in" uses `out − 30 s`.
-- **Outbox.** Uses IndexedDB in the extension origin with `unlimitedStorage`, so Chrome does not evict it. States: `pending → uploading → done` (blob deleted after `done` + 24 h) or `dead` (keeps the blob; popup offers "Download WAV" + "Retry").
-  - Uploads come from the SW. Triggers: immediately after capture, a `chrome.alarms` alarm every 1 min, and popup open.
-  - Backoff: 2 s × 2^n, capped at 5 min.
-  - Retryable: network error, 503, 507, 5xx. Non-retryable 4xx goes to `dead`.
-  - Records stuck in `uploading` > 2 min (the SW was killed) reset to `pending`.
-- **Disarm detection.** `tabCapture.onStatusChanged` reports `stopped` (tab closed, or Chrome stopped capture). The badge shows a gray "OFF" and a notification says "capture disarmed". A track change inside the same tab (SPA navigation) does not disarm (Chrome docs: capture survives navigation; **verify on samplette.io**).
-- **Badge.** A red count = open red reviews. A yellow count = open yellow reviews. A gray number = pending outbox. A `!` on gray = service unreachable for > 2 min. The SW keeps this current with `chrome.alarms` (1 min) polling `GET /v1/captures?review=open` and `/v1/health`. No persistent WS in the SW, because MV3 SWs die.
+  Trimming is a fallback only, never the default (skeptic critique).
 
-## 3. Confidence model and fusion
+### 2.7 Extension
 
-### 3.1 Raw signals (from `estimators/`, saved in `analysis.signals` and golden snapshots)
+- **Arm.** The user clicks the action. Then `getMediaStreamId` → offscreen (`USER_MEDIA` only) → passthrough to `destination` → `AudioWorkletNode`.
+- **Ring buffer.** 180 s × 2 ch at the context rate (about 69 MB). The worklet counts dropped quanta and stamps timeline frames.
+- **Alt+Shift+S toggles in/out** (decision). "Out" snapshots the ring and encodes PCM24 WAV. It then **writes the outbox record to IndexedDB before** the first upload attempt, which comes straight from the offscreen document.
+- **Outbox.** Uses `unlimitedStorage`. The SW owns retries: a `chrome.alarms` alarm every 1 min, plus the popup opening, with backoff capped at 5 min.
+  - Records stuck in `uploading` for more than 2 min are reset to pending.
+  - Non-retryable 4xx moves a record to `dead`; the popup offers "Download WAV" and "Retry".
+  - The blob is deleted 24 h after `done`.
+- **Badge.** It shows:
+  - the count of open red/yellow reviews (red or yellow background);
+  - a gray number for pending uploads;
+  - `OFF` when disarmed;
+  - `!` when the service has been unreachable for more than 2 min.
 
-All audio is decoded once (soundfile + soxr; ffmpeg fallback). Models receive arrays, per spike-deps.md.
+  It is updated by the 1-min alarm polling `/captures?review=open` and `/health`.
+
+## 3. Analysis, fusion and confidence
+
+### 3.1 Segmentation (service, decision: whole buffer uploaded)
+
+Cut points:
+- `timeline` track changes;
+- silence gaps of 1.5 s or more (frame RMS below −50 dBFS), which catch pauses;
+- the buffer edges.
+
+The **analysis segment** is the contiguous piece that contains `[in, out]`, capped at the last 120 s before `out`.
+
+If `[in, out]` spans a cut, the segment is the piece holding the larger share, and the reason `REGION_SPANS_TRACKS` caps the level at yellow.
+
+Seeks within the same video are not cut in v1. A seek shows up as `drift`/`ibi_cv`, which pushes the level to yellow or red. Seek events from a YouTube-frame content script are a follow-up.
+
+### 3.2 Signals
 
 | Signal | Definition |
 |---|---|
-| `active_s` | Seconds where 50 ms frame RMS > −50 dBFS |
-| `beat_this_bpm` | `60 / median(diff(beats))` over Beat This `final0` beats; null if < 8 beats |
-| `ibi_cv` | `1.4826 · MAD(diff(beats)) / median(diff(beats))` (robust tempo spread) |
-| `downbeat_ratio` | `n_downbeats / n_beats` (expect about 1/4 for 4/4; > 0.5 means downbeats are unreliable; spike saw every beat marked as a downbeat on static harmony) |
-| `essentia_bpm_ticks` | `60 / median(diff(ticks))` from `RhythmExtractor2013(method="multifeature")`. Its `bpm` output is histogram-quantized (spike), so we use the ticks |
-| `essentia_conf` | RhythmExtractor2013 confidence (0–5.32) |
-| `skey_probs[24]` | `mean(chromanet(...), dim=0)`. Verified: the output already sums to 1. `skey_top = top-2`, `skey_margin = p1 − p2` |
-| `essentia_key[profile]` | `KeyExtractor(profileType=p)` → (key, scale, strength) for `edma`, `temperley`, `bgate` |
-| `meta_bpm`, `meta_key` | From Samplette, normalised (enharmonics → sharps; "D min" ≡ "D minor") |
-| `capture_dropouts` | `capture_health.dropped_quanta > 0` |
+| `active_s` | Segment seconds with 50 ms RMS above −50 dBFS |
+| `bt_bpm_ls` | `60 / slope` of the least-squares fit of Beat This `final0` beat times against beat index (decision). Null if there are fewer than 16 beats |
+| `es_bpm_ls` | The same fit applied to Essentia `RhythmExtractor2013(multifeature)` ticks. `es_conf` is its confidence, 0–5.32 |
+| `ibi_cv` | `1.4826 · MAD(diff(beats)) / median(diff(beats))` |
+| `drift` | CV of the least-squares BPM over consecutive 8-beat windows |
+| `skey_probs` | S-KEY run on 20 s windows with a 10 s hop (decision). `p` = mean of the window probabilities; `skey_margin = p1 − p2`; `skey_vote` = share of windows whose argmax is top-1 |
+| `edma` | Essentia `KeyExtractor(profileType="edma")`: key and strength |
+| `downbeat` | Spacing in beats between consecutive Beat This downbeats. `spacing_mode` and `spacing_share` |
+| `health` | `dropped_quanta`, `REGION_SPANS_TRACKS` |
 
-### 3.2 Agreement functions (`fusion/agree.py`)
-
-- `bpm_rel(a, b)`:
-  - `"same"` if `|a − b| / b ≤ 0.02`
-  - else `"octave"` if `|a − 2b| / 2b ≤ 0.02` or `|a − b/2| / (b/2) ≤ 0.02`
-  - else `"triplet"` if the same test passes at ratio 3/2 or 2/3
-  - else `"different"`
-- Charter fusion "agree" = `same | octave`.
-- `key_rel(a, b)`:
-  - `"same"` if identical after normalisation
-  - `"relative"` if relative major/minor (same pitch-class set)
-  - `"fifth"` if the tonic is ±7 semitones with the same mode
-  - `"parallel"` if same tonic, other mode
-  - else `"different"`
-- Charter fusion "agree" = `same | relative`.
-
-### 3.3 Fusion rule (exactly the charter rule, per dimension)
+### 3.3 Fusion (charter rule plus the decision-log refinements)
 
 ```
-A = primary estimate (bpm: beat_this_bpm, fallback essentia_bpm_ticks; key: skey top-1, fallback essentia edma)
-M = metadata value (may be null)
-if M is null:                 value = A,  runner_up = secondary estimator if it disagrees, else skey top-2
-elif agree(A, M):             value = M,  source = samplette     (octave: label uses M; grid uses beats)
-else:                         value = A,  runner_up = M, reasons += META_DISAGREE (forces ≥ yellow, "?")
+BPM: A = bt_bpm_ls (fallback es_bpm_ls), M = samplette_tempo
+     if M and rel(A,M) ∈ {same, octave}: value = M, candidates = [M, A] if octave else [M]
+     else: value = A, candidates = [A] + [M] if M + [es_bpm_ls] if rel(A,es) ≠ same
+Key: A = skey top-1 (fallback edma), M = samplette_key
+     if M and keyrel(A,M) ∈ {same, relative}: value = M, candidates = [M, A] if relative else [M]
+     else: value = A, candidates = [A, edma or skey top-2, M]
+Warp: tempo = value; anchor = downbeat if downbeat.level = green else first beat
 ```
 
-Open Q2 proposes one extension: if `M` disagrees with `A` but agrees with the secondary estimator, two of three sources agree, so use `M` (still yellow). Not adopted until the leader decides, because it changes the charter rule.
+The octave-with-metadata case takes the metadata value, caps at yellow and shows both values (decision). The warp follows the **displayed value**, so the name and the audible grid always agree. When the metadata octave is wrong, the user sees "174 BPM (87?)" and the device's ×2/÷2 button fixes it.
 
-### 3.4 Scoring rules (`confidence/bpm.py`, `confidence/key.py`) — initial thresholds in `thresholds.toml`
+### 3.4 Levels: green conjunction, explicit red, else yellow
 
-Each dimension starts green. Each rule that fires adds a reason code and raises the level to at least the stated level. Overall = worst of bpm, key and system.
+**BPM is green only if all of these hold:**
 
-**BPM**
+- `B-G1` `active_s ≥ 30`
+- `B-G2` `n_beats ≥ 16`
+- `B-G3` `rel(bt_bpm_ls, es_bpm_ls) = same` (≤ 2 %). Octave or triplet relations fail this, **whatever the metadata says**.
+- `B-G4` `es_conf ≥ 1.5`
+- `B-G5` `drift ≤ 0.02` and `ibi_cv ≤ 0.04`
+- `B-G6` metadata is absent, or `rel(value, M) = same`
+- `B-G7` `downbeat.level = green`
+- `B-G8` `dropped_quanta = 0`, and no `REGION_SPANS_TRACKS`
 
-| Reason | Fires when | Level |
-|---|---|---|
-| `NO_BEATS` | `beat_this_bpm` null and `essentia_bpm_ticks` null | red |
-| `AUDIO_TOO_SHORT` | `active_s < 10` | red |
-| `AUDIO_SHORT` | `10 ≤ active_s < 30` | yellow |
-| `EST_DISAGREE` | `bpm_rel(bt, es) ∈ {triplet, different}`, no meta or meta agrees with neither | red |
-| `EST_DISAGREE_META_RESOLVED` | as above, but meta agrees with one estimator | yellow |
-| `EST_OCTAVE_ONLY` | `bpm_rel(bt, es) == octave` and no meta | yellow |
-| `LOW_BEAT_CONF` | `essentia_conf < 1.5` | yellow |
-| `TEMPO_DRIFT` | `0.04 < ibi_cv ≤ 0.08` | yellow |
-| `TEMPO_DRIFT_SEVERE` | `ibi_cv > 0.08` | red, and the warp plan switches to `per_beat` |
-| `DOWNBEAT_UNRELIABLE` | `downbeat_ratio > 0.5` or `< 0.1` | yellow (the grid anchor may be off by a beat) |
-| `META_DISAGREE` | meta present and `!agree(A, M)` | yellow |
+**Key is green only if all of these hold:**
 
-**Key**
+- `K-G1` `active_s ≥ 30`
+- `K-G2` `keyrel(skey_top1, edma) = same`. Relative, parallel, fifth or different fail this, **whatever the metadata says or the margin is**.
+- `K-G3` `skey_margin ≥ 0.08`
+- `K-G4` `skey_vote ≥ 0.6`
+- `K-G5` metadata is absent, or `keyrel(value, M) = same`
+- `K-G6` the same health checks as `B-G8`
 
-| Reason | Fires when | Level |
-|---|---|---|
-| `KEY_FAILED` | S-KEY raised an error or `active_s < 10` | red |
-| `AUDIO_SHORT` | `10 ≤ active_s < 30` | yellow |
-| `EST_DISAGREE` | `key_rel(skey1, edma) ∈ {fifth, parallel, different}`, no meta or meta agrees with neither | red |
-| `EST_DISAGREE_META_RESOLVED` | as above, but meta agrees with one | yellow |
-| `VERY_LOW_MARGIN` | `skey_margin < 0.03` | red |
-| `LOW_MARGIN` | `0.03 ≤ skey_margin < 0.08` | yellow |
-| `EST_RELATIVE_ONLY` | `key_rel == relative` and `skey_margin < 0.08` | yellow (mode ambiguous) |
-| `LOW_STRENGTH` | `edma strength < 0.6` | yellow |
-| `META_DISAGREE` | meta present and `!agree(A, M)` | yellow |
+**Downbeat is green only if** `spacing_mode ∈ {3, 4}` and `spacing_share ≥ 0.8`. Otherwise it is yellow (`DOWNBEAT_UNRELIABLE`), and the BPM level is capped at yellow (decision).
 
-**System** (applies to overall)
+**Red if any of these hold:**
 
-| Reason | Fires when | Level |
-|---|---|---|
-| `ANALYSIS_FAILED` | Job failed 3 attempts | red; a clip is still inserted, named `?? BPM · ?? key !` |
-| `CAPTURE_DROPOUTS` | `capture_dropouts` | yellow |
-| `SILENT_INPUT` | `active_s < 1` | red |
-| `WARP_FAILED` / `INSERT_FAILED` | Reported back by the device | red |
-| `MODEL_FALLBACK` | Primary estimator unavailable | yellow |
+| Dimension | Red conditions |
+|---|---|
+| BPM | `NO_BEATS` (fewer than 16 beats from both estimators); `active_s < 10`; `rel(bt, es) ∈ {triplet, different}` and M is not `same` as either estimator; `drift > 0.05` or `ibi_cv > 0.08` (the warp plan switches to one marker per beat) |
+| Key | `KEY_FAILED`; `active_s < 10`; `keyrel(skey_top1, edma) = different` and M equals neither; `skey_margin < 0.03` and edma strength `< 0.5` |
+| System | `ANALYSIS_FAILED` (3 attempts); `SILENT_INPUT`; `INSERT_FAILED` / `WARP_FAILED` (reported by the device) |
 
-Thresholds are **placeholders until calibration** (S-KEY probabilities are diffuse on real music: 0.27 vs 0.18 on the spike's real piano; neural scores are overconfident on wrong answers). `thresholds.toml` carries a `version` that is stamped into every result.
+**Otherwise the level is yellow.** Every failed green condition contributes its reason code (`AUDIO_SHORT`, `EST_OCTAVE_ONLY`, `EST_RELATIVE_ONLY`, `LOW_MARGIN`, `LOW_VOTE`, `LOW_BEAT_CONF`, `TEMPO_DRIFT`, `META_DISAGREE`, `DOWNBEAT_UNRELIABLE`, `CAPTURE_DROPOUTS`, `REGION_SPANS_TRACKS`, …). The capture level is the worst of BPM, key and system. A failed analysis still inserts a red clip named `?? BPM · ?? key !`.
 
-Naming:
-- green: `85 BPM · D min`
-- yellow: a `?` after the flagged dimension, e.g. `85 BPM · D min?`
-- red: both candidates, e.g. `85/170 BPM? · D min/F maj?`
-- system red: a trailing `!`
-- The track name is `Artist - Title`, falling back to `YouTube <id>`, then `Capture <HH:MM>`.
+**Mandatory property tests** (F5 acceptance). Generated over the signal space; each asserts the result is never green when:
 
-### 3.5 Calibration gate (R1, R8)
+- (a) any pair of BPM sources is octave-related;
+- (b) skey vs edma is `relative`, `parallel` or `fifth`;
+- (c) `active_s < 30`;
+- (d) removing the metadata would leave the result non-green (metadata never raises the level);
+- (e) the downbeat is not green;
+- (f) dropouts are present.
 
-- **Wrong BPM:** `|v − label| / label > 0.02`. Octave errors count as wrong.
-- **Wrong key:** not `same` (relative counts as wrong for the silent-error metric). mir_eval weighted score is reported separately.
-- `silent_error_rate = #(overall green ∧ (bpm wrong ∨ key wrong)) / #(overall green)`, also reported per dimension.
-- **Gates** in `golden.yml`:
-  - `silent_error_rate ≤ 0.02`, or ≤ 1 clip while green count < 50
-  - `green_fraction ≥ 0.20`. This is an anti-degenerate gate: all-red would pass the silent-error gate while defeating R1 through alarm fatigue.
-  - `false_alarm_rate` (correct-but-flagged ÷ flagged) reported, warn > 0.6
-  - Every snapshot's `analyzer_version` must equal the pinned versions, otherwise fail with "regenerate snapshots" (`crate-capture golden snapshot`, run locally, needs the audio).
-- **Until the user labels the set:** synthetic fixtures, generated deterministically in CI (spike-deps F1–F3 plus adversarial ones: tempo ramp → expect ≥ yellow, 8 s clip → red, silence → red, noise → key red, a 3/4 waltz → `DOWNBEAT_UNRELIABLE` or correct).
-- **Corrections loop.** Every `POST /review` with `corrected` adds a row to `golden/candidates.csv`, so the user's review work grows the golden set.
+Concrete regression cases from the critiques:
 
-## 4. Feature breakdown
+| Beat This | Essentia | Samplette | S-KEY (margin) | edma | Expected |
+|---|---|---|---|---|---|
+| 85 | 170 | 85 | — | — | BPM yellow, value 85, candidates [85, 170] |
+| — | — | — | F major (0.12) | D minor | Key yellow (`EST_RELATIVE_ONLY`) |
+| 87 | 174 | 174 | — | — | value 174, yellow, display `174 BPM (87?)` |
 
-Sizing: each feature is one developer, one sitting, with its own unit tests and bench test. "Deps" means a hard dependency on merged code. Contracts let most features start against mocks.
+**Calibrating (user decision).** Until the golden gate passes on user labels, `calibration = "calibrating"`:
 
-| # | Feature | Scope | Deps | Acceptance criteria |
-|---|---|---|---|---|
-| **F0** | Repo skeleton + base CI | Dirs per §2.1; `service/pyproject.toml` with the verified pins (torch CPU index on Linux, see F20); `extension/` WXT init; `device/` vitest; `ci.yml` with path-filtered jobs (lint + empty tests) | — | `ci.yml` green on PR; `uv sync --frozen` works on macOS arm64 + ubuntu; `npm ci && npx wxt build` works |
-| **F1** | Contracts | All JSON Schemas in §2.4/2.5, examples (valid + invalid), TS + pydantic generation, `contract` CI job checks generated files are up to date | F0 | Every example validates (invalid ones fail) in both Python and TS; drift check fails if a schema changes without regeneration |
-| **F2** | Service core + ingest | FastAPI app, config, SQLite (WAL, `synchronous=FULL`, `PRAGMA user_version` migrations + pre-migration backup), atomic library writer, `POST /v1/captures`, `GET captures`, health/ready, structured JSON logging | F1 | Duplicate POST → 200 duplicate; same id + different sha → 409; kill -9 during upload leaves no DB row and the tmp file is swept on restart; disk < 2 GB → 507; `/ready` 503 when the library is not writable |
-| **F3** | Event outbox + WS | `events` table, hub, `/v1/events` with hello/replay/ack/ping, cursor, lease, stale flag | F2 | Python test client: 5 events while disconnected → all 5 replayed in order on reconnect; ack advances cursor; a second client is an observer; missed pings → lease handover; restart service → replay intact |
-| **F4** | Estimators | Wrappers for Beat This `final0`, Essentia rhythm/key, S-KEY probs; single decode path; models from a local path with sha256 manifest; `fetch-models`; outputs `signals.v1` | F0 | Synthetic fixtures F1–F3 produce expected raw signals (F3 octave case documented); no network access at analysis time (test with network blocked); missing model → `/ready` 503 with a named model |
-| **F5** | Confidence + fusion (pure) | `agree.py`, `fuse.py`, `bpm.py`, `key.py`, `naming.py`, `thresholds.toml` | F1 | Table-driven tests: ≥ 1 case per reason code + every fusion branch; property test: adding any red-level reason never lowers the level; naming matches §3.4 exactly |
-| **F6** | Analysis pipeline | Job state machine `received → analyzing → analyzed → delivered \| failed`; subprocess worker (spawn, models loaded once, 120 s timeout, `nice 10`, `torch.set_num_threads(2)`); startup recovery (`analyzing` → `received`, attempts + 1; 3 → failed + red insert); region cut + downbeat-aligned `clip.wav`; emits `capture.ready` | F2, F3, F4, F5 | Kill the worker mid-job → job retried, one result; poison file → failed after 3, red event emitted; p95 end-to-end (ingest → event) < 10 s for a 120 s buffer on M-series; `clip.wav` sample 0 = downbeat ± 1 ms on fixtures |
-| **F7** | Alerts | macOS notification via `osascript display notification` from the LaunchAgent (**verify it shows under launchd**), optional ntfy, coalescing (≤ 1 per 10 s, batch "3 captures need review") | F6 | Yellow/red → exactly one notification (coalesced); green → none; ntfy failure doesn't affect the pipeline |
-| **F8** | Analyze-in-Live endpoint | `POST /v1/analyze` + WS `analyze`, path-based, cache, `analysis.result` event, `GET /v1/analyses/{id}` | F6 | Analyze an AIFF, MP3 and WAV; cache hit < 100 ms; missing file → 404; same scoring as captures (shared code path) |
-| **F9** | Sync-folder copy (R6) | Background task: copy library files to `sync.dir/<YYYY/MM>/<capture_id>/` (tmp + rename + sha verify); `sync` table; retry every 5 min; folder missing = offline | F2 | 20 captures with the folder absent → 0 copied, 0 errors in the pipeline; folder appears → all 20 copied, checksums match; ingest latency unchanged (sync never blocks) |
-| **F10** | Golden harness + gate | `crate-capture golden snapshot` (audio → snapshots), `golden evaluate` (snapshots + labels → metrics + `docs/calibration-report.md`), `golden.yml` gates in §3.5, synthetic generator | F4, F5 | Gate fails when a deliberately loosened threshold creates a wrong-but-green; fails on all-red; fails on a version mismatch; report lists every silent error with its signals |
-| **F11** | Install, upgrade, rollback, doctor | `install.sh` (uv sync into `releases/<ver>`, `current` symlink, plist from template, `launchctl bootstrap gui/$UID`, fetch models, write config), `upgrade.sh <tag>`, `rollback.sh`, `uninstall.sh` (keeps the library), `crate-capture doctor` | F2 | Fresh HOME install works end to end; `upgrade` then `rollback` returns to the previous version with the DB intact; `doctor` reports ≥ 10 named checks with fix hints; `plutil -lint` passes |
-| **F12** | Extension capture core | Manifest (stable `key`, `tabCapture`, `offscreen`, `storage`, `unlimitedStorage`, `alarms`, `notifications`, host `http://127.0.0.1/*`), arm flow, offscreen doc, passthrough, ring worklet with dropout counter | F0 | Test-tone page: the tab stays audible while armed; the ring holds the last 120 s; tab close → disarm notification; Playwright with `--allowlisted-extension-id` captures a 440 Hz tone, FFT peak within 1 Hz |
-| **F13** | Mark + WAV + outbox + upload | Commands, snapshot, WAV encoder, sha256, IndexedDB outbox, uploader with retry classification, dead-letter + Download | F12, F1 | WAV length = out − in ± 50 ms (R2/M2 test); service down for 10 min → captures upload on recovery in order; 400 → dead, WAV downloadable; SW killed mid-upload → no duplicate (same Idempotency-Key) |
-| **F14** | Samplette scraper | `scrape.ts` pure function, content script, metadata dialog handling, `scrape_warnings` | F1 | 5 saved Samplette pages (fixtures) → exact expected meta; page without metadata dialog → nulls + warning, never throws; selector change → warning, not crash |
-| **F15** | Extension status UX | Badge logic, popup (service health, outbox list, needs-review, Copy diagnostics), alarms polling | F13, F3 | Badge states in §2.7 reproduced in unit tests with a mocked fetch; "Copy diagnostics" includes the last 500 log lines + versions |
-| **F16** | **M1 spike: actuator** (first, highest risk) | `actuator.js` in `v8` (fallback `js`): insert sequence with readbacks, idempotency scan, apply_analysis, self-test button (inserts a bundled 120 BPM click WAV and verifies) | — | Verified in Live 12.4.16: track + clip + name + color + `warp_markers` readback within 2 ms; click WAV in sync over 8 bars vs the metronome; second insert of the same path → duplicate, no new track; records which LOM quirks were real in `docs/live-api-notes.md` |
-| **F17** | Device brain | `brain.mjs` + libs: WS client, reconnect, cursor + `device-state.json`, command queue, stale → Inbox, lease/observer, analyze requests, Node restart handling | F1, F16 (protocol); F3 may be mocked | vitest: replay/ack ordering, at-least-once + duplicate → single track (mocked actuator), stale → inbox, restart mid-insert → no duplicate; manual: kill Node in Live → restarts, pending events delivered |
-| **F18** | Device UI + Analyze-in-Live | Panel: connection, Node state, Needs review list (from `/captures?review=open`), Inbox, selected-clip analysis via `detail_clip` observer, `live.drop` for files, Apply, Mark OK → `/review` | F17, F8 | Select an audio clip → key/BPM/confidence within 5 s for a 3 min file; Apply renames, colors and warps; dropping a Finder file analyzes it; Mark OK clears it from the device and extension lists |
-| **F19** | Device freeze + install | Freeze checklist, `install.sh` copies the `.amxd` into the User Library, version shown in the device, `send_event.py` | F16–F18 | A frozen device in a fresh set works with no external files; version mismatch with the service → "Update required" |
-| **F20** | CI/CD workflows | `ci.yml` (full), `golden.yml`, `nightly-macos.yml`, `release.yml`, branch protection, caches (uv, npm, torch hub) | F0, F10 | PR to main blocked on red; the release on tag `v*` produces a GitHub Release with the extension zip, `.amxd`, lock files and checksums; nightly macOS job installs into a temp HOME and runs estimator smoke |
-| **F21** | E2E + chaos harness | Python fake-extension + fake-device; scenarios: kill service during ingest / analysis / before ack; kill device before ack; disk full; service down 10 min; asserts I1–I3 | F6, F3, F13 (fake ok) | All scenarios pass in CI (Linux, with real estimators on synthetic audio); each capture ends in exactly one terminal state; zero duplicate inserts |
+- Greens are shown green, with a "calibrating" badge in the device panel and the popup.
+- **1 in 5 greens is audited.** The rule is deterministic: `int(capture_id[-4:], 16) % 5 == 0`. An audited capture gets `audit: true`, and the device asks "Confirm / Fix" (×2, ÷2, pick a candidate, type a key) through `POST /review` with `source: "green_audit"`.
+- Audit results feed the golden candidates, and the wrong-green rate observed in audits is reported in `/v1/status`.
 
-**Parallel waves (3–5 at a time)**
+The `calibration` value flips to `verified` only through a config change that the golden gate pipeline writes.
 
-| Wave | Features | Notes |
-|---|---|---|
-| W0 | F0 | One sitting, unblocks everything |
-| W1 | F1, F4, F5, F12, F16 | F16 starts first; F14 can join if a 6th developer is free |
-| W2 | F2, F3, F13, F14, F17 | |
-| W3 | F6, F10, F11, F15, F9 | |
-| W4 | F7, F8, F18, F20, F21 | Then F19 to finish |
+**Initial thresholds** live in `thresholds.toml` and are versioned in every result: 2 %, 1.5, 0.02 / 0.05, 0.04 / 0.08, 0.08 / 0.03, 0.6, 0.8. They are placeholders until calibration. S-KEY is diffuse on real music: a correct real track gave 0.27 vs 0.18.
+
+### 3.5 Golden gate (R1, R8)
+
+The gate runs on ubuntu from committed `snapshots/*.json` (raw signals) plus `labels.csv`. No audio goes in git or on runners.
+
+**Wrong** follows the charter definitions:
+- BPM: more than 2 % off, including octave errors.
+- Key: not exactly equal (relative counts as wrong).
+
+**Gates:**
+
+1. Silent-error rate ≤ 5 % with at least 30 green clips (charter). The Clopper–Pearson 95 % upper bound is reported, not gated.
+2. Per-clip regression against `baseline.json`: fail if any clip becomes wrong-and-green.
+3. Green fraction ≥ 0.3.
+4. Every snapshot's `analyzer_version` must equal the pinned estimator versions.
+5. Before user labels exist: synthetic fixtures with 0 wrong-but-green, and the report says "tested, not verified".
+
+Snapshots are regenerated locally with `crate-capture golden snapshot`, which needs the audio. Labels can be added by the user with `crate-capture golden label` (loop playback, tap tempo, pick a key), which ships in **wave 2**, and from review and audit verdicts.
+
+**Discogs labels (the user asked about this).** Samplette's Discogs/AcousticBrainz values can be a **secondary, non-gating** set. They can measure gross disagreement and enlarge the regression baseline. They **cannot be the gate's labels**, for two reasons:
+
+- AcousticBrainz values are themselves Essentia estimates, and Discogs tempos are often missing or rough. Gating on them would measure agreement with a correlated algorithm, not correctness (skeptic A3).
+- The decision log says metadata never raises confidence, so it can't define truth either.
+
+The cheap path to real labels: about 30 green audits plus the review verdicts from normal use (Open Q2).
+
+## 4. Feature breakdown (v1, 20 features)
+
+| # | Feature | Deps | Acceptance (testable) |
+|---|---|---|---|
+| **F0** | Skeleton + base CI: layout, pyproject with verified pins + CPU torch index on Linux, WXT init, device `node:test`, path-filtered `ci.yml` | — | CI green on a PR; `uv sync --frozen` works on macOS arm64 and ubuntu; `wxt build` works |
+| **F1** | Contracts: schemas + valid/invalid examples; hand-written pydantic + TS types | F0 | Both suites validate all valid examples and reject all invalid ones; a schema change without an updated example fails CI |
+| **F2** | Service core + ingest: config, SQLite WAL + `user_version` migrations (DB `.backup` before any migration), library writer, `POST/GET /captures`, health/ready/status, JSON logs, Origin check | F1 | Duplicate POST → 200 duplicate; `kill -9` mid-upload → no row, tmp swept at start; disk low → 507; library unwritable → `/ready` 503; foreign Origin → 403 |
+| **F3** | Event log + long-poll + ack + server cursor + latest-instance inserter + stale flag | F2 | 5 events while disconnected → replayed in order; `after=0` from a fresh device after acks → nothing replayed; ack from an old instance → 409; long-poll returns < 100 ms after insert |
+| **F4** | Estimators: own I/O (soundfile/soxr, ffmpeg fallback), Beat This (local checkpoint), least-squares BPM, Essentia ticks + key, vendored windowed S-KEY + vote, downbeat spacing, model manifest + fetch | F0 | Synthetic 70/85/92/140/171.43/174 BPM within 0.1 % (LS); peak RSS < 2.5 GB on a 180 s segment; warm total < 10 s; analysis works with the network blocked |
+| **F5** | Scoring (pure): agree, fuse, levels, downbeat, naming, warp math, thresholds | F1 | A table case per reason code and per fusion branch; the §3.4 property tests (a)–(f); the three critique cases; warp beat `4N` lands within 1 ms |
+| **F6** | Pipeline: one worker subprocess (spawn, `nice 10`, 2 torch threads, 120 s timeout), attempts incremented before run (3 → failed + red insert), segmentation, region cut, events, sync `/analyze` at the front of the queue, calibrating + audit flags | F2, F3, F4, F5 | Kill the worker mid-job → one result; a poison file → red after 3 attempts and the service stays up; two-track buffer → segment excludes the old track; ingest → event p95 < 10 s for 180 s; no audible dropouts in Live during 3 analyses (manual, recorded) |
+| **F7** | Alerts: osascript notification (spike: does it show from launchd; else terminal-notifier), coalescing to ≤ 1 per 10 s, errors stored on the capture | F6 | Yellow/red → one notification; green → none; notifier failure is logged and recorded, and the pipeline is unaffected |
+| **F8** | Golden harness: snapshot, evaluate, report, label CLI, `golden.yml` gates 1–5 | F4, F5 | Gate fails on an injected wrong-green, on all-red, and on a version mismatch; passes the baseline; the report lists each silent error with its signals |
+| **F9** | Sync-folder copy (R6): tmp + rename + sha verify, retry every 5 min, folder missing = offline | F2 | 20 captures with the folder absent → none copied, pipeline unaffected; folder appears → all copied, checksums match |
+| **F10** | Install/ops: `install.sh` (git archive → `releases/<ver>`, `uv sync --frozen`, fetch models, `current` symlink, plist, `launchctl bootstrap`, wait for `/ready`, copy `.amxd`), `upgrade.sh`, `rollback.sh` (manual), `uninstall.sh` (keeps the library), `doctor` (5 checks: launchd loaded, `/ready`, models sha, disk, oldest pending/unacked age) | F2 | Fresh-HOME install works; upgrade then rollback leaves the DB intact; `kill -9` → back within 10 s; `plutil -lint` passes |
+| **F11** | Extension capture core: manifest (key, permissions), arm, offscreen `USER_MEDIA`, passthrough, 180 s worklet ring, dropout counter, timeline stamping | F0 | Playwright `--allowlisted-extension-id`: 440 Hz tone captured, peak within 1 Hz; tab audible while armed; tab close → `OFF` badge + notification |
+| **F12** | Mark + WAV + outbox + upload: Alt+Shift+S toggle, PCM24 encode, IndexedDB outbox, offscreen first attempt, SW alarm retries, dead-letter + Download | F11, F1 | WAV region = in/out ± 50 ms; service down 10 min → all captures arrive in order once; Chrome restart with pending captures → they arrive; 400 → dead letter, WAV downloadable |
+| **F13** | Samplette scraper + track-change events | F1 | 5 saved pages → exact meta; missing dialog → nulls + warning; youtube-id change → timeline event |
+| **F14** | Extension status UX: badge, popup (outbox, dead letters, reviews, calibrating badge, Copy diagnostics) | F12, F3 | Badge state machine unit tests; diagnostics include the last 500 log lines + versions |
+| **F15** | **M1 actuator spike** (start first): op list, read-backs, `file_path` scan, warp-marker clearing, anchor inside the exact region (negative beats) with fallbacks, v8 vs js, self-test button | — | In Live 12.4.16: insert verified by readback; click WAV stays in sync over 8 bars at project tempo 80 and 120; a second insert of the same path → duplicate; findings in `docs/live-api-notes.md` |
+| **F16** | Device brain: long-poll, ack, backoff, Node restart handling, Inbox (+ "Insert all"), not-inserter state | F1, F15; F3 can be mocked | `node:test`: replay order, duplicate → one track (FakeLom), stale → inbox, 409 → observer UI; manual: kill Node → pending events delivered once |
+| **F17** | Device UI: needs-review list, audit prompt (Confirm/Fix, ×2/÷2), analyze selected clip (`detail_clip`), `live.drop`, Apply, calibrating badge; freeze checklist | F16, F6 | Select a clip → result within 60 s for a 4-min file; Apply renames, colors and warps; an audit verdict appears in `labels`; the frozen device works in a fresh set |
+| **F18** | CI/CD: `golden.yml`, `nightly-macos.yml` (macos-15: real wheel install into a temp HOME + estimator smoke), `release.yml` (tag → extension zip, `.amxd`, model mirror asset, checksums), branch protection | F0, F8 | A red check blocks the PR; a tag produces a release with all assets; the nightly run is green |
+| **F19** | E2E + chaos (3 scenarios: kill service mid-analysis, kill device before ack, service down at upload), Python fake extension and fake device | F6, F3, F12 (fakes ok) | Every capture ends in exactly one terminal state (I1); zero duplicate inserts (I3) |
+
+### Waves (3–5 in parallel)
+
+| Wave | Features |
+|---|---|
+| W0 | F0 |
+| W1 | **F15**, F1, F4, F5, F11 |
+| W2 | F2, F3, F12, F13, **F8** (the label CLI ships early so the calibrating period is short) |
+| W3 | F6, F16, F10, F14, F9 |
+| W4 | F7, F17, F18, F19 |
 
 ## 5. Delivery and rollout
 
-### 5.1 Build order and milestones
+### 5.1 Ship order
 
-| Milestone | Features | User-visible result |
-|---|---|---|
-| M1 | F16 (+ F0) | A hard-coded insert works and is verified in Live; the API quirks are known before anything depends on them |
-| M2 | F12, F13, F14 against a mock `/v1/captures` (FastAPI stub in F2's test kit or the F21 fake) | Captures are saved and survive service outages |
-| M3 | F2–F8, F10, F11, F17, F18 | The full loop with confidence |
-| M4 | F9 | Sync folder |
-| Always on | F20, F21 | Added from W3; F21 gates release |
+1. **M1** (F15 + F16 with `send_event.py`): a hard-coded WAV lands verified in Live.
+2. **M2** (F11–F14 against a stub service): captures persist through outages.
+3. **M3** (F2–F8, F17): the full loop. Greens are shown with the "calibrating" badge and 1 in 5 is audited.
+4. **M4** (F9): sync folder.
+5. **Verified**: when the golden gate passes on at least 30 user-confirmed greens, `calibration` flips to `verified` and audits drop to an optional rate.
 
-### 5.2 Local install (R7)
+### 5.2 Install
 
-- `scripts/install.sh`:
-  - Checks: macOS arm64, uv, ffmpeg, Live path, free disk.
-  - `git archive` the tagged release into `~/Library/Application Support/crate-capture/releases/<ver>/`, then `uv sync --frozen --python 3.12` there.
-  - `crate-capture fetch-models` (sha-verified; the Beat This checkpoint is mirrored as a release asset because the JKU host is a single point of failure, per the spike).
-  - Points `current` at the release.
-  - Renders the plist into `~/Library/LaunchAgents/com.cratecapture.service.plist`.
-  - Runs `launchctl bootstrap gui/$(id -u) <plist>` and waits for `/v1/ready`.
-  - Builds the extension into `…/crate-capture/extension/current/`. The user does "Load unpacked" **once**; the path is stable across upgrades.
-  - Copies the `.amxd` to `~/Music/Ableton/User Library/Presets/Audio Effects/Max Audio Effect/crate-capture.amxd` and keeps the previous one as `crate-capture.prev.amxd`.
-- Plist keys:
-  - `ProgramArguments = [<current>/.venv/bin/crate-capture, serve]`
-  - `KeepAlive = {SuccessfulExit = false}`, `RunAtLoad = true`, `ThrottleInterval = 10`
-  - `Nice = 5`, `ProcessType = Interactive`. This protects Live's audio thread: analysis runs at nice 10 in a subprocess with 2 torch threads.
-  - `StandardOutPath` / `StandardErrorPath` under `~/Library/Logs/crate-capture/`
-  - `EnvironmentVariables = {TORCH_HOME, CRATE_CAPTURE_CONFIG}`
+`install.sh` works from a release tag, never from the working tree. Agents' worktrees and branches can't alter the running service.
 
-### 5.3 Upgrades and rollback
+- `git archive` the release into `releases/<ver>`, then `uv sync --frozen`.
+- Fetch the models (mirrored release asset, sha256-checked).
+- Point `current` at the release.
+- Render the plist with absolute paths. Settings: `ProgramArguments = [current/.venv/bin/crate-capture, serve]`, `KeepAlive = {SuccessfulExit: false}`, `RunAtLoad`, `ThrottleInterval = 10`, `Nice = 5`, logs to `~/Library/Logs/crate-capture/`.
+- Bootstrap with `launchctl bootstrap gui/$UID` and wait for `/v1/ready`.
+- Build the extension into a stable path `…/crate-capture/extension/current`. The user loads it unpacked **once**; the manifest `key` keeps the ID stable across upgrades.
+- Copy the `.amxd` into the User Library and keep the previous one as `.prev`.
 
-- One version for the whole repo (`vX.Y.Z` tag). Each part reports it; `/v1/status` shows the device and extension versions last seen.
-- **Service.** `upgrade.sh vX.Y.Z` installs the new release next to the old one, backs up `state.sqlite` (`sqlite3 .backup`) to `backups/`, flips `current`, and runs `launchctl kickstart -k`.
-  - If `/v1/ready` is not 200 within 60 s, it **automatically rolls back** (flips the symlink back, restores the DB backup if a migration ran, kickstarts again) and exits non-zero.
-  - Migrations are additive only (new tables or nullable columns). An older release can then run against a newer DB, which makes `rollback.sh` safe without a DB restore in the normal case.
-  - Keep 3 releases.
-- **Extension.** The new build is copied into `extension/current/`. The user clicks reload in the popup ("Reload extension" button → `chrome.runtime.reload()`). The stable `key` keeps the ID, so IndexedDB outbox, settings and the CORS allowlist survive. Rollback = copy `extension/prev/` back.
-- **Device.** The `.amxd` is overwritten in place; sets that reference it pick it up on next load. Rollback = restore `crate-capture.prev.amxd`.
-- **Protocol compatibility.** `/v1` and WS `proto=1` stay backward compatible within a major version. New fields are optional, and readers ignore unknown fields (enforced: schemas use `additionalProperties: true` for responses, `false` for requests).
-- **Data.** Never deleted by upgrade, rollback or uninstall. `crate-capture reindex` rebuilds the DB from the library folder (`meta.json` + latest `analysis-*.json`).
+### 5.3 Upgrade and rollback
 
-### 5.4 Logs and observability
+- `upgrade.sh <tag>` installs next to the current release, runs `sqlite3 .backup`, flips the symlink and runs `launchctl kickstart -k`. It prints a `/ready` result.
+- `rollback.sh` flips back to the previous release.
+- Migrations are additive only, so older code still runs on a newer DB. The DB backup exists for the non-additive exception.
+- Extension: copy the previous build back and click reload. Device: restore `.prev`.
+- `/v1` contracts are additive within v1: readers ignore unknown response fields, and the service accepts requests from schema vN and vN−1.
+- Data is never touched by upgrade, rollback or uninstall.
 
-- `service.jsonl` has one JSON object per line: `ts, level, event, capture_id, request_id, state_from, state_to, duration_ms, error_code`. The minimum events are `capture.received`, `job.started`, `job.finished`, `event.emitted`, `event.acked`, `alert.sent`, `sync.copied`, `error`.
-- `device.jsonl` is written by Node (also echoed to the Max console at warn+).
-- The extension keeps a 500-line ring in `chrome.storage.local`, exposed through "Copy diagnostics".
-- `crate-capture doctor` checks:
-  - launchd loaded, port listening, `/ready`
-  - model sha, ffmpeg, disk, DB `integrity_check`
-  - oldest pending job age, unacked events, device last seen, extension last seen
-  - sync backlog, last 10 errors
-- `crate-capture replay <capture_id>` re-runs analysis into `analysis-<n+1>.json` (append-only) for debugging threshold changes.
+### 5.4 Observability
 
-## 6. Risks and containment
+- `service.jsonl` has one line per state transition: `ts, level, event, capture_id, state_from, state_to, duration_ms, error_code`.
+- `/v1/status` and `doctor` cover the ops view.
+- The extension's "Copy diagnostics" and the device's `device.jsonl` cover the other two parts.
+
+## 6. Risks
 
 | Risk | Containment |
 |---|---|
-| **Live API quirks** (`add_warp_marker` args, deferred `warping`, calls from observer context, `create_audio_clip` on a frozen track) | F16 spike first; downbeat-aligned `clip.wav` so only 2 markers are needed; readback verification; on failure the clip still lands red with `WARP_FAILED` (I1 and I2 hold) |
-| **Miscalibrated thresholds → silent errors** (R1) | Rule-based reasons; snapshot gate with green-fraction floor; corrections loop grows the golden set; thresholds versioned and stamped in results |
-| **Neural scores overconfident** (spike: Beat This 0.995 at half tempo) | Confidence comes from cross-estimator disagreement + margin, never from raw model scores alone |
-| **Duplicate tracks** after crash/replay | `file_path` scan idempotency in the actuator + server cursor + one inserter lease |
-| **Event flood into the wrong set** after a long outage | Stale → Inbox policy |
-| **Analysis causes audio dropouts in Live** | Subprocess at nice 10, 2 threads, `ProcessType` Interactive (not Background, which would make it too slow); measure CPU in the F6 bench while Live plays |
-| **Model host disappears / offline first run** | Models mirrored as release assets, sha-pinned, local paths only at runtime |
-| **Dependency drift** (S-KEY over-pins, torchaudio 2.9 I/O removal, Essentia cp312 wheels exist only up to dev1389) | `uv.lock` committed; own I/O; pin `essentia==2.1b6.dev1389` (verified: latest dev1438 ships cp314 only); nightly macOS job catches wheel breakage |
-| **MV3 SW killed mid-upload; Chrome restart** | IndexedDB outbox + alarms; idempotent POST; `unlimitedStorage` |
-| **Samplette DOM changes** | `scrape_warnings`; nulls never block capture; metadata is a prior only |
-| **Node for Max crash loop** | Patch restarts with backoff and shows the state; the service outbox holds events (R9) |
-| **SQLite corruption** | WAL + `synchronous=FULL` on state changes; DB rebuildable from the library (I4); backup before migrations |
-| **Localhost CSRF from web pages** | Custom header forces preflight; CORS allows only the pinned extension ID; loopback bind |
-| **Licenses** | Essentia AGPL-3.0, S-KEY weights non-commercial research only, Beat This MIT (code + weights). Fine for personal local use; must be revisited before any distribution or the v2 cloud worker |
+| Live API quirks (dict args, deferred `warping`, Auto-Warp markers, negative beats) | F15 first; read-backs; marker clearing; fallbacks; a failed warp is still inserted as a red clip |
+| Silent errors from correlated estimators, or a small n | Green conjunction + property tests; per-clip regression; calibrating badge + 1-in-5 audits measure wrong-greens in normal use |
+| Alarm fatigue | Green floor in the gate; thresholds calibrated against real margins; coalesced notifications |
+| Ring buffer mixes songs | Track-change + silence segmentation; `REGION_SPANS_TRACKS`; drift catches seeks |
+| Memory/CPU next to Live | Windowed S-KEY (~1.8 GB); one subprocess at nice 10 with 2 threads; dropout check recorded in F6 |
+| Poison input crash loop | Attempts incremented before run; subprocess isolation |
+| Duplicates / floods | Server cursor, latest-instance inserter, `file_path` scan, stale → Inbox |
+| Dependency rot (py3.12 / essentia dev1389 / torch 2.7) | Lock file; vendored S-KEY; nightly macOS install; Essentia isolated in 2 modules (AGPL boundary) |
+| Model host outage | Mirrored release asset + sha; no runtime download |
+| Licenses | Essentia is AGPL-3.0; S-KEY weights are non-commercial research only; Beat This is MIT. Fine for personal use; revisit before any distribution or v2 cloud |
 
 ## 7. Verification log
 
-**Verified 2026-12-20**
+Verified this session (details in round 1 and `spike-deps.md`):
 
-| Fact | How verified |
+- PyPI `skey` is an unrelated package. S-KEY probabilities are reachable through its internals.
+- Essentia cp312 wheels for arm64 exist only for `dev1389`.
+- The stack resolves for macOS and Linux (Linux needs the CPU torch index to avoid CUDA wheels).
+- Beat This loads a local checkpoint file.
+- Max 9.1.5 ships Node 22.18 with global `WebSocket` and `fetch`, and has `v8` (ES6+) and `js` (ES5).
+- `tabCapture`: needs invocation, the stream id is single-use, capture mutes the tab, and `--allowlisted-extension-id` works for tests.
+- Offscreen documents have no lifetime limit except `AUDIO_PLAYBACK`.
+- LOM: `create_audio_clip`, `add_warp_marker {beat_time, sample_time}`, `remove_warp_marker(beat_time)`, deferred `warping`. There is no `clear_warp_markers`.
+
+Unverified, with the feature that settles it:
+
+| Item | Feature |
 |---|---|
-| `beat-this` 1.1.0 on PyPI is py3-none-any (MIT); `File2Beats(checkpoint_path='final0', device='cpu', float16=False, dbn=False)` | Installed |
-| Beat This `checkpoint_path` accepts a local file and only downloads if the file is not found | Read `inference.py` |
-| PyPI `skey` is an **unrelated package** ("SecureKey test"). S-KEY must come from `git+https://github.com/deezer/skey@80d9590` or be vendored | PyPI metadata |
-| S-KEY `detect_key` returns labels only and reloads the checkpoint per call. Using `load_checkpoint` + `load_model_components` directly gives 24-way probabilities summing to 1 | Ran it; returns "error" on short audio |
-| S-KEY code is MIT; weights are non-commercial research only | Repo README |
-| Essentia cp312 macOS arm64 wheels exist for `2.1b6.dev1389` (macosx_15_0) and Linux x86_64; latest `dev1438` is cp314 only | PyPI |
-| `RhythmExtractor2013` and `KeyExtractor` exist; `TempoCNN` is not in the plain `essentia` wheel | Ran it |
-| Full stack resolves with uv for py3.12 on aarch64-apple-darwin (needs macOS 15 target) and Linux. Linux pulls CUDA nvidia wheels unless the torch CPU index is used | `uv pip compile` |
-| Smoke test on a 40 s synthetic A-major + 120 BPM click: Beat This 120 BPM (2.4 s incl. model load), Essentia 119.98 conf 3.78, KeyExtractor A major ×3, S-KEY A major p=0.286 vs E minor 0.196 | Ran it |
-| Max 9.1.5 inside Live 12.4.16; Node for Max ships Node **v22.18.0**; `typeof WebSocket === "function"`, `typeof fetch === "function"` | Ran the bundled binary |
-| Max 9 has `v8` (ES6+, "Modern Engine") and `js` (ES5, "Legacy Engine"); `live.drop` present | Bundled refpages |
-| `node.script` status outlet emits start/`loadend`/`terminated`; it auto-restarts up to 5 times on early crash; `@autostart` | Cycling '74 docs via search results |
-| `tabCapture.getMediaStreamId` needs extension invocation (action click); the streamId is single-use and expires in seconds; usable in an offscreen doc since Chrome 116; capture mutes the tab; capture persists across navigations; `--allowlisted-extension-id` bypasses invocation for tests | Chrome docs |
-| Offscreen: only `AUDIO_PLAYBACK` has a lifetime limit (30 s silence); one offscreen doc per extension; only the `runtime` API is available | Chrome docs |
-| LOM `ClipSlot.create_audio_clip(path)` errors on non-audio or frozen tracks | Cycling '74 LOM docs |
-| `Clip.add_warp_marker` takes a dict `{beat_time, sample_time?}`, warped clips only; `sample_time` must lie between neighbouring markers; segment BPM 5–999 | Cycling '74 LOM docs |
-| `warping` setter is deferred internally; `warp_markers` get since Live 11 | Cycling '74 LOM docs |
-| npm: `wxt` 0.21.5, `vitest` 5.1.2, `@playwright/test` 1.66.1 | npm registry |
+| LiveAPI inside `v8` | F15 |
+| `sample_time` unit and negative-beat anchors | F15 |
+| Effect of Auto-Warp Long Samples on `create_audio_clip` | F15 |
+| WXT offscreen entrypoint path | F11 |
+| Capture survives Samplette's SPA navigation | F11 |
+| `osascript` notifications from a LaunchAgent | F7 |
+| Top-frame youtube-id change timing vs actual audio switch | F13 |
 
-**Unverified (owner feature in brackets)**
+## 8. v1 minimal durability set, and what's deferred
 
-- `LiveAPI` availability inside the `v8` object [F16; fallback `js`].
-- Whether `add_warp_marker`'s `sample_time` is in seconds (the readback format says seconds; the doc's bound mentions `sample_length` in samples) [F16].
-- `create_audio_clip` minimum Live version (the design doc says 12.0.5) [F16; irrelevant on 12.4.16].
-- WXT unlisted page `entrypoints/offscreen/index.html` → `/offscreen.html` [F12].
-- `osascript display notification` visibility from a LaunchAgent [F7].
-- That capture survives Samplette's SPA track changes [F12].
-- That Node for Max doesn't start while the Live audio engine is off (claim from the design doc) [F17; handled either way by the outbox].
+**In v1:**
 
-## 8. Open questions for the leader
+- Service: `/health` + `/ready` + `/status`; persist before ack; idempotent POST by `capture_id`; WAV header validation.
+- Delivery: event log + server cursor + latest-instance inserter + `file_path` dedupe; stale → Inbox.
+- Analysis: one worker subprocess with attempts-before-run; failure → red clip.
+- Extension: IndexedDB outbox with SW retries and dead-letter download.
+- Ops: release dir + symlink; manual `rollback.sh` + DB backup before migration; 5-check `doctor`; 3 chaos scenarios.
 
-1. **Top-level `contracts/`.** It is not in the charter's layout list. I recommend it as the single source of truth for 3 languages. Alternative: `docs/api/schemas/`.
-2. **Fusion "2 of 3" extension (§3.3).** When metadata disagrees with the primary estimator but agrees with the secondary one, use metadata (still yellow)? It changes the charter rule, so it is the leader's call.
-3. **Torch pin.** S-KEY's tested pins (torch 2.7.1, numpy 2.2) or spike-deps' latest + `override-dependencies` (torch 2.16)? Robustness preference: the **pinned** combination the model authors tested, with our own I/O. Upgrade later behind the golden gate.
-4. **Frozen `.amxd` in git.** Git LFS, plain binary commit (a few MB), or GitHub Release asset only? I recommend a plain commit under `device/release/` plus the release asset.
-5. **Stale threshold** for auto-insert (15 min proposed) and ring-buffer length (120 s proposed, about 46 MB RAM, about 35 MB WAV per capture at 24-bit/48 kHz stereo). Both are UX/taste calls, possibly for the user.
-6. **Region alignment.** `clip.wav` starts at the first downbeat at or after the in-point (with `region.wav` keeping the exact user region). If the user prefers the clip to start exactly at their in-point, we need a negative-beat warp marker or start-marker handling, which is less robust.
-7. **macOS runner budget.** Private repos bill macOS minutes at 10×, so I propose macOS CI as nightly + on release tags only.
+**Deferred to `followups.md`:**
+
+- WebCrypto sha256 + `409 ID_CONFLICT`
+- `X-Request-Id`
+- `reindex`, `replay`
+- Auto-rollback on a failed `/ready`
+- Schema codegen
+- YouTube-frame seek/pause events
+- ntfy
+- Extra `doctor` checks
+- An async `/analyze` with a result channel
+- A WS transport
+
+## 9. Changed after critique
+
+### Changed (accepted)
+
+| What | Why / source |
+|---|---|
+| **Rule table rewritten as a green conjunction + explicit red + else yellow.** It fixes both R1 holes the critiques found: 85/170/85 is no longer green (`B-G3` needs the estimators to be `same`), and F major vs D minor at margin 0.12 is no longer green (`K-G2` needs `same`). Property tests (a)–(f) and the critique cases are F5 acceptance criteria | Skeptic and pragmatist |
+| Octave with metadata → metadata value, capped at yellow, both shown. Warp tempo = displayed value, so the name and the grid agree | Decision log; skeptic's label/grid point |
+| BPM by least-squares fit for both estimators; Essentia from ticks | Skeptic E5 + decision (median bias up to 2.9 %) |
+| S-KEY in 20 s windows + vote share; RSS budget in F4 | Skeptic E3 + decision |
+| Whole buffer uploaded; track-change + silence segmentation in the service; `REGION_SPANS_TRACKS` | Skeptic A1, pragmatist, decision |
+| Downbeat check by spacing mode/share; downbeat doubt caps at yellow | Skeptic + decision |
+| WebSocket replaced by long-poll with a server-owned cursor; ping/pong and observer handover replaced by "latest instance wins" + 409 | Decision log; skeptic "latest hello wins" |
+| `clip.wav` = the exact user region; downbeat trimming only as a fallback | Skeptic: trimming destroys user audio exactly when the downbeat is unreliable |
+| Gate aligned to the charter (≤ 5 % with ≥ 30 greens) + per-clip regression + Clopper–Pearson reported + green floor 0.3 | Charter, skeptic |
+| Calibrating badge + deterministic 1-in-5 green audit; label CLI moved to wave 2 | User decision, pragmatist |
+| 180 s buffer, Alt+Shift+S toggle | Decision log |
+| Vendored S-KEY; torch 2.7.x pinned; weights licence noted | Skeptic; consensus |
+| Origin check replaces the custom-header preflight trick | Pragmatist |
+| Sync `/analyze`, front of the queue | Pragmatist (one code path) |
+| Cut to the minimal durability set; deferred items listed in §8; features 22 → 20; chaos 7 → 3 scenarios; doctor down to 5 checks; codegen dropped | Skeptic + pragmatist "overbuilt" |
+| Clearing Auto-Warp markers emulated with `remove_warp_marker` (no `clear_warp_markers` in the LOM) | My own critique of the pragmatist, applied here |
+
+### Rejected
+
+| What | Why |
+|---|---|
+| **Pragmatist: install from the repo working tree, rollback with `git checkout`** | Agent worktrees and `uv sync` in the repo would swap the venv under the running service. Release dirs cost about 10 lines of `install.sh`. Kept, without auto-rollback |
+| **Pragmatist: drop the inserter role entirely, rely on `file_path` dedupe** | Dedupe only sees the current set. Two sets/devices polling one log would split events between sets. The decision log also keeps the single inserter. Kept in its cheapest form (latest instance wins, 409) |
+| **Skeptic: stale → Inbox default off** | The Inbox is in the decision log. "Insert all" makes the batch workflow one click. The default threshold goes to the user as a UX call (Open Q1) |
+| **Skeptic: subprocess pool cut to zero / in-thread** | Not proposed by the skeptic (they kept one subprocess), but the pragmatist's thread model was the crash-loop blocker. One subprocess is the agreed middle |
+| **Using Discogs/Samplette metadata as gate labels** (user's question) | It is correlated with the estimators, and the decision says metadata never raises confidence. Allowed as a secondary, non-gating report set |
+
+## 10. Open questions for the leader
+
+1. **Stale → Inbox threshold** (UX, ask the user): 15 min, 2 h, or "only events created while Live was closed"?
+2. **Golden labels:** reply to the user that Discogs values can't be the truth set (§3.5). The fastest real path is the audit prompts plus a 1-hour label session with the CLI when convenient.
+3. **`clip.wav` anchor:** confirm "exact region with beat 0 at the downbeat" as the default, pending F15's negative-beat finding.
+4. **Frozen `.amxd`:** plain binary commit in `device/` per release plus a release asset (recommended), or a release asset only.
