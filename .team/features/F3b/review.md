@@ -85,3 +85,41 @@ The failure on the first run was at `tests/e2e/capture.spec.ts:627`: `expect(pop
 Leader/user additions in the same push: popup status line (Recording / Armed / Not armed with elapsed time), red `REC` badge while marking (errors still win), stale SILENT_CAPTURE shown as grey history once audio is coming in again (no SIL badge), mark shortcut `MacCtrl+Shift+S` (⌃⇧S) on Mac / `Ctrl+Shift+S` elsewhere, messages use the user's actual shortcut (`chrome.commands.getAll`), checklist updated.
 
 Leader item (CI badge "?" after CAPTURE_STREAM_ENDED): race found. `raise()` stored the condition, then awaited the desktop notification, and only then rendered the badge; until the notification resolved, the badge kept the previous lower state ("?" with the test stub service). Fixed: render before notifying. e2e (muted, no sound) with a 3 s notification hook: before the fix ERR after 2992 ms (fails `< 1000`), after the fix immediate, and it stays ERR over 20 forced re-renders.
+
+## Re-review (round 2) @ d904f3a
+
+Ran: vitest 368 passed / 2 skipped; tsc clean; `wxt build` ok. Audio e2e was **not** run locally, because it plays sound on the user's Mac. CI run 50875277358 at d904f3a: capture-e2e passed 30, skipped 4. All 5 F3b e2e tests passed, including EMPTY_INPUT → recover → cleared, and "⌃⇧S on an uncapturable tab keeps the armed tab".
+
+| Round-1 item | Check |
+|---|---|
+| B1 tab identity | Fixed. `statusHtml` shows `Armed: "<title>" (host)`, plus `(not this tab)` when relevant (`popup/view.ts:357-370`). |
+| B2 latch | Fixed. EMPTY_INPUT is now judged on the current run only (`input-guard.ts:58`). At ingest (`captures.py:585`), CAPTURE_NO_INPUT needs peak 0 and `no_input`. |
+| S1 | Fixed. `getUserMedia` runs before `stop()` (`offscreen/main.ts:111-116`), and `previous` tells the user whether the old tab is still armed or was disarmed. |
+| S2–S4, nits | Fixed and tested. |
+
+### Attack 1: can a red be hidden or overwritten?
+- The badge: ERR/SIL (level 1) still wins over REC (level 3) (`badge.ts:63-77`). The badge is now rendered before the notification is awaited (`background.ts:200-205`), so the old "?" race is gone. OK.
+- `markSilentStale` (`background.ts:~428`) only greys out the SIL in `lastCapture`, and only after a report of real non-zero input. The alert set is untouched. OK.
+- **Should fix (R2-S1):** the big red `● Recording: … 0:42` banner (`view.ts:366-368`) ignores input health.
+  - Failure scenario: CAPTURE_NO_INPUT is active while an in mark is set. The most prominent line in the popup says "Recording" with a running timer, and the red alert sits below it.
+  - A non-engineer reads "Recording" and trusts it. Nothing is hidden (ERR badge, notification, alert row), but the top line contradicts them.
+  - Fix: pass `st.input?.no_input` / the active alert into `statusHtml` and render `● Recording — NO AUDIO (see below)`.
+
+### Attack 2: can quiet music false-trigger EMPTY_INPUT?
+- No. EMPTY_INPUT needs ≥ 3 s of current run with zero input channels. Any non-zero sample, even 1e-5, resets the run (unit test at `input-guard.test.ts:74`).
+- A digital-zero intro has channels, so it is SILENT. That is red only if Chrome reports a tab as audible, and with the S4 rule, "another tab" only counts if the armed tab has never sounded.
+- Residual risk: it is unverified whether real Chrome gives zero channels for an idle captured tab. If it does, a paused sample right after arming goes red under EMPTY_INPUT whatever is playing. CI Chromium shows channels ("nothing playing anywhere → no alert" passes). Worth one look in the user's checklist run.
+
+### Attack 3: is the popup clear to a non-engineer?
+- The three states (Not armed / Armed: tab / ● Recording + timer) read well. "press X again to save" is good.
+- **Should fix (R2-S2):** the popup falls back to showing `⌃⇧S` when no shortcut is bound (`popup/main.ts:289-296`, `if (k)` keeps the default).
+  - `suggested_key` only applies on a fresh install. The user's existing install keeps their old or empty binding (they could not set ⌥ before).
+  - So the popup tells them to press a key that does nothing, which is the exact complaint "the hot keys seem to not be working".
+  - Fix: when `shortcut` is empty, show "No shortcut set: set one at chrome://extensions/shortcuts" in the status line. The background `hotkey()` already avoids the false key.
+- **Nit:** REC uses the same red as ERR, so red no longer only means "problem". The text differs, but consider an orange or dark-red REC.
+- **Nit:** the `Input:` diagnostics line still says "empty blocks / track live", which is engineer vocabulary. Collapse it into a `<details>` once healthy.
+- **Nit:** the new `tabs` permission adds Chrome's "Read your browsing history" warning. That is fine for an unpacked extension, but mention it in the checklist so it does not alarm the user.
+
+### Verdict (round 2)
+
+**APPROVE.** All round-1 blockers are fixed and covered by CI e2e. R2-S1 and R2-S2 are user-facing clarity issues that bear directly on the user's two complaints. Land them in this PR if cheap, otherwise as an immediate follow-up.
