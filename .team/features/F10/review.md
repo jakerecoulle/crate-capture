@@ -59,3 +59,28 @@ F10 only produces labels. Nothing here feeds a confidence level directly, and th
 - **S3: fixed** in plan.md. The cold-SW lag is recorded as a gap.
 - **S4: partly fixed.** There is a console warning. The user-facing warning needs F3/F9 (follow-up).
 - **Nits:** jsdom was signed off by the leader. The window flag is still unit-tested only. The year nulling under R02 is documented in the code.
+
+## Re-review at e71d85c (reviewer, 2026-12-21)
+
+**Verdict: APPROVE.** The leader must resolve one merge conflict with F9 (see below).
+
+Checks: `npx vitest run` gives 259 passed and 2 skipped; `npx tsc --noEmit` exits 0. I reran probes P1 to P5 against e71d85c.
+
+| Finding | Status | Evidence |
+|---|---|---|
+| B1 same id, new title | fixed | P3: the second event is `{youtube_id: null, title: B}` and the block has `META_INCOMPLETE`. That is a new boundary, and A's id is not reused. When the real id arrives later, it upgrades the track without a second boundary (`scrape.ts` `classify`, `upgradeId`). |
+| B2 doc-wide id | fixed | P1: `youtube_id` is null with source `none`. The id comes only from the player's iframe `src`; `href` is no longer read. |
+| B3 heading as track | fixed | P2: `/search` gives all nulls, `playerPresent: false` and `layout_changed`, and no track. The new fixture p9 covers it. |
+| B4 reorder | fixed | `timeline-send.ts` gives each message a monotonic `seq`, and a retry keeps its seq. `background.ts` runs one chain per tab and drops any `seq <= last`. Messages without `seq` (the F3 test hook, older senders) are still applied. |
+| S1 | fixed | P4 caps at 500 code points with the emoji kept whole, and P4b strips U+202E. |
+| S2, S3, S5 | fixed | The dialog must look like the Metadata dialog. The comments now say "leading edge". `MAX_URL` is 2048. |
+| S4 | partly fixed | The script now logs a warning; the user-facing warning is a follow-up. Accepted. |
+
+### F3 and F9 files (`background.ts`, `meta.ts`)
+- F3 capture does not break. `seq?` is optional, `isTimelineMessage` is unchanged, the offscreen stamping is untouched, and the F3 tests pass. Each message now does a `storage.session.get` before it is forwarded. That adds about 1 ms before the frame stamp, and a slow `toOffscreen` delays the next message for the same tab. Both are acceptable.
+- **F9 collision: a real conflict, but trivial.** `git merge-tree team/f10-scraper team/f9-uploader` gives one conflict in `background.ts`, in the top-level constants block. F10 adds `const timelineChains = new Map…`, and F9 rewrote the same lines (`ALARM`, `STATUS_ALARM`, …). Resolution: keep F9's block and add F10's `timelineChains` line. The timeline handler and the `isNewer` import merge cleanly. `meta.ts` does not conflict. Whichever of F9 and F10 merges second must resolve the conflict and rerun the extension tests.
+
+### Minor, no need to block
+- `seq` is wall-clock based (`performance.timeOrigin`). If the clock steps backwards between two page loads in one tab, messages are dropped until the new clock passes the stored seq. A fix would be to reset the per-tab last seq when `sender.documentId` changes. This is a follow-up.
+- `timelineChains` is never cleared when a tab closes. A service-worker restart frees it, so the leak is negligible.
+- The leader's B1 ruling makes a cosmetic title edit under the same id (for example "(Remastered)") a new boundary. That is R1-safe, because it gives a red/yellow split rather than a wrong label.
