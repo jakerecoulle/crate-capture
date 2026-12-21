@@ -25,6 +25,22 @@
 - (minor, F5/F11) Assurance C7: the octave-risk band covers 70-95 only; 60-69 BPM (double 120-138) and very slow tempi can be green. Spec-conformant; revisit with user labels in F11. (F5 assurance)
 - (minor, F5/F7) Assurance C8: nothing checks clip_len_s against active_s. The warp now needs the anchor at least 10 ms before the clip end; a sanity check (clip shorter than one beat) belongs in F7 when it builds the context. (F5 assurance)
 - (minor, F3→F9) Add a test for 422 lastAlert. Quota failure is only tested by injection; do a real-quota manual check in F20. Popup calls persist() every second; cut that to once. Run manual checks F3-M01..M11 (user, 5-minute checklist).
+- (minor, F7 review m3) Scraper timeline latency beyond the +/-250 ms guard is not modelled (a track entry stamped 1-2 s late puts song B's start into A's run with A's metadata). F10 should measure poll latency; consider a wider guard. (F7 review, quality)
+- (minor, F7 review m4/T05) A one-entry Samplette timeline over an unscraped track change gives no reason at all, and T05 (no timeline, crossfade) gives only yellow. F7 has no audio-novelty detector; assurance X02 must show neither reaches green. (F7 review, quality)
+- (minor, F7 review m5) Region edge silence is measured on the region's 50 ms grid and the partial last frame is dropped, so edge silence of 1.0-1.1 s can be missed by `REGION_HAS_GAP`. Count a silent partial tail frame, as `silence_runs` does, or log beside the grid-bound silence note. (F7 re-review, quality)
+- (minor, F7 review m6) F5 reason texts and docs/confidence.md are stale: `CLIP_TOO_SHORT` also fires on under 1.0 s of active audio in the region; `REGION_HAS_GAP` also fires on edge silence over 1.0 s or under 50% active. Update when F12 wires F7 in. (F7 re-review, quality)
 
 ## F8 (re-review, 2026-12-21)
 - **minor**: after a Node restart, inserts pause 60–90 s until the old lease expires. This is accepted under ruling A11. Fix later: add a lease release on clean shutdown (needs an F6 endpoint). Owner: F6/F8.
+
+## F7 assurance (2026-12-21)
+- **minor C2:** failure_result drops SILENT_INPUT. The level is already red, but the reason is lost. Owner: F5.
+- **minor C3:** a track that starts after silence gives a red spans-tracks result. Over-alerting is the R1-safe direction; tune it with real captures. Owner: F7.
+- **minor C5:** PEAK_MISMATCH is only a plan note and never reaches the result. Owner: F12.
+- C1 and C4 are already fixed on main (BUFFER_UNREADABLE is registered, and the CLIP_TOO_SHORT text is updated).
+
+## F6 assurance (2026-12-21)
+- **minor m1:** a BUFFER_UNREADABLE event's clip_path points at the broken file. F8 then fails the insert, and the capture stays red. Use clip_path null for analysis failures. Owner: F6/F12.
+- **minor m2:** alerts are a stub until F12/F9.
+- **minor m3:** a request with no Host header gets a plain-text 400; it should be JSON error.v1.
+- **minor m4:** F6 plan IDs aren't traceable to test names.

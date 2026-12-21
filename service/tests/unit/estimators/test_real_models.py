@@ -25,8 +25,12 @@ def _have_checkpoint() -> bool:
         return False
 
 
-if not _have_checkpoint():  # pragma: no cover
-    pytest.skip("final0 not fetched (run python -m crate_capture.estimators.fetch)", allow_module_level=True)
+@pytest.fixture(autouse=True)
+def _need_checkpoint():
+    # A fixture, not a module-level skip: a module skip fires at collection even when ``-m "not slow"``
+    # deselects every test here, and CI's skip ceiling (PYTEST_MAX_SKIPS=0) then fails the job.
+    if not _have_checkpoint():  # pragma: no cover
+        pytest.skip("final0 not fetched (run python -m crate_capture.estimators.fetch)")
 
 
 @pytest.fixture(scope="module")
