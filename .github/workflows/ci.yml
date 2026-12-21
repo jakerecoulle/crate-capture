@@ -84,17 +84,20 @@ jobs:
           all=false
           if [[ "$EVENT" != "pull_request" || "$F_CI" == "true" ]]; then all=true; fi
           want() { [[ "$all" == "true" || "$1" == "true" ]] && echo true || echo false; }
-          # A component that is not on this branch yet is skipped with a visible notice.
-          has_ext=false; has_e2e=false; has_dev=false
-          if [[ -f extension/package.json ]]; then has_ext=true; else echo "::notice::extension/ not on this branch: extension job skipped"; fi
-          if [[ -f extension/playwright.config.ts ]]; then has_e2e=true; else echo "::notice::extension e2e not on this branch: capture-e2e skipped"; fi
-          if [[ -d device/test ]]; then has_dev=true; else echo "::notice::device/test not on this branch: device job skipped"; fi
+          # Guard on the component DIRECTORY only. If the directory exists, the job runs whenever its
+          # paths changed, and a missing package.json / config / tests fails inside the job. ci-ok turns
+          # red if a job marked here as needed reports "skipped" (review major 2).
+          for d in service contracts extension device; do
+            [[ -d "$d" ]] || echo "::notice::$d/ not on this branch: its jobs are not needed"
+          done
+          has() { [[ -d "$1" ]] && echo true || echo false; }
+          has_svc=$(has service); has_con=$(has contracts); has_ext=$(has extension); has_dev=$(has device)
           and() { [[ "$1" == "true" && "$2" == "true" ]] && echo true || echo false; }
           {
-            echo "service=$(want "$F_SERVICE")"
-            echo "contracts=$(want "$F_CONTRACTS")"
+            echo "service=$(and "$(want "$F_SERVICE")" "$has_svc")"
+            echo "contracts=$(and "$(want "$F_CONTRACTS")" "$has_con")"
             echo "extension=$(and "$(want "$F_EXTENSION")" "$has_ext")"
-            echo "e2e=$(and "$(want "$F_E2E")" "$has_e2e")"
+            echo "e2e=$(and "$(want "$F_E2E")" "$has_ext")"
             echo "device=$(and "$(want "$F_DEVICE")" "$has_dev")"
             echo "plist=$(want "$F_PLIST")"
           } | tee -a "$GITHUB_OUTPUT"
@@ -249,9 +252,13 @@ jobs:
           pactl set-default-sink ci_null
           pactl info | grep -i "default sink"
       - name: e2e (headed, xvfb)
+        # CI_AUDIO_EXACT stays unset: F3's exact-lossless assertions only run locally (runner audio
+        # path resamples). Tests tagged @local-only are excluded as a backstop (review major 1).
         env:
           HEADED: "1"
-        run: xvfb-run -a --server-args="-screen 0 1280x800x24" npm run e2e
+        run: |
+          if [[ -n "${CI_AUDIO_EXACT:-}" ]]; then echo "::error::CI_AUDIO_EXACT must not be set on CI"; exit 1; fi
+          xvfb-run -a --server-args="-screen 0 1280x800x24" npm run e2e -- --grep-invert @local-only
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -318,7 +325,10 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
+      - name: Aggregate self-test (a needed job that skipped must fail)
+        run: python3 scripts/ci/test_ci_ok.py
       - name: Aggregate
         env:
           NEEDS: ${{ toJSON(needs) }}
+          EXPECTED: ${{ toJSON(needs.changes.outputs) }}
         run: python3 scripts/ci/ci_ok.py

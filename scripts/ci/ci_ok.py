@@ -1,32 +1,54 @@
-"""Aggregate CI verdict: the only required check (F1, test plan B04/B05).
+"""Aggregate CI verdict: the only required check (F1, test plan B04/B05, review major 2).
 
-Reads the JSON of `needs` from $NEEDS. Pass when the `changes` job succeeded and every other
-job is `success` or `skipped` (path-filtered out). `failure` and `cancelled` fail.
+$NEEDS is `toJSON(needs)`; $EXPECTED is `toJSON(needs.changes.outputs)` (which jobs must run).
+Pass when `changes` succeeded and every job is `success`, or `skipped` while not expected.
+`failure`, `cancelled`, and `skipped` for an expected job fail.
 """
 
 import json
 import os
 import sys
 
-OK = {"success", "skipped"}
+# job name -> key in the `changes` outputs
+EXPECT_KEY = {
+    "service": "service",
+    "contracts": "contracts",
+    "extension": "extension",
+    "capture-e2e": "e2e",
+    "device": "device",
+    "plist-lint": "plist",
+}
 
 
-def verdict(needs: dict) -> list[str]:
+def verdict(needs: dict, expected: dict) -> list[str]:
     problems = []
-    if needs.get("changes", {}).get("result") != "success":
-        problems.append(f"changes: {needs.get('changes', {}).get('result', 'missing')} (must be success)")
+    changes = needs.get("changes", {}).get("result", "missing")
+    if changes != "success":
+        problems.append(f"changes: {changes} (must be success)")
     for job, info in sorted(needs.items()):
+        if job == "changes":
+            continue
         result = info.get("result")
-        if job != "changes" and result not in OK:
-            problems.append(f"{job}: {result}")
+        must_run = expected.get(EXPECT_KEY.get(job, job)) == "true"
+        if result == "success":
+            continue
+        if result == "skipped" and not must_run:
+            continue
+        reason = "skipped but its component changed (must run)" if result == "skipped" else result
+        problems.append(f"{job}: {reason}")
+    for job in EXPECT_KEY:
+        if job not in needs:
+            problems.append(f"{job}: missing from ci-ok needs")
     return problems
 
 
 def main() -> int:
     needs = json.loads(os.environ["NEEDS"])
+    expected = json.loads(os.environ.get("EXPECTED") or "{}")
     for job, info in sorted(needs.items()):
-        print(f"{job:12} {info.get('result')}")
-    problems = verdict(needs)
+        key = EXPECT_KEY.get(job)
+        print(f"{job:12} {info.get('result'):10} expected={expected.get(key, '-') if key else '-'}")
+    problems = verdict(needs, expected)
     for p in problems:
         print(f"::error::{p}")
     return 1 if problems else 0
