@@ -72,3 +72,6 @@
 
 ## F10b real Samplette pages (leader finding, 2026-12-21) — MAJOR
 - None of the F10 selectors match live samplette.io, so the scraper would return nothing. Real fixtures were captured, and the F10b developer is fixing it. Samplette's key/tempo come from AcousticBrainz, which is an algorithm, so treat them as hints only.
+
+## F6 e04 CI flake (again, 2026-12-21)
+- test_e04_ten_parked_waiters_all_wake failed once on PR #101 CI; a rerun passed. It's a timing test on a shared runner. Severity: minor (CI noise; adds about 8 min per hit). Owner: F6 author. Use an event-based wait, not wall-clock.
