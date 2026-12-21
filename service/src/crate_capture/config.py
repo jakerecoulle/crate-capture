@@ -1,0 +1,159 @@
+"""Service configuration (spec §2 runtime paths, §3.3 stale/lease constants).
+
+Sources, in order: built-in defaults, then ``<state>/config.toml`` (optional), then a few env vars
+(``CRATE_CAPTURE_HOME``, ``CRATE_CAPTURE_LIBRARY``, ``CRATE_CAPTURE_LOG_DIR``, ``CRATE_CAPTURE_PORT``).
+An unreadable or invalid config file is a :class:`ConfigError`: the service never starts on defaults
+that silently point at another library.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import tomllib
+from collections.abc import Mapping
+from dataclasses import dataclass, fields, replace
+from pathlib import Path
+
+EXTENSION_ID = "kgbhjcpfldnmldjocipmbjbfhdpebhef"
+"""Pinned by the manifest key in ``extension/wxt.config.ts`` (spec §2)."""
+
+HOST = "127.0.0.1"
+DEFAULT_PORT = 47823
+
+
+class ConfigError(ValueError):
+    """The configuration cannot be used; the message says why."""
+
+
+@dataclass(frozen=True)
+class Config:
+    state_dir: Path
+    library_dir: Path
+    log_dir: Path
+    port: int = DEFAULT_PORT
+    stale_after_s: float = 7200.0
+    offline_window_s: float = 60.0
+    lease_timeout_s: float = 60.0
+    poll_default_timeout_s: float = 25.0
+    poll_max_timeout_s: float = 30.0  # < lease_timeout_s: a parked holder never looks silent
+    poll_batch: int = 20
+    max_audio_bytes: int = 256 * 1024 * 1024
+    max_meta_bytes: int = 1024 * 1024
+    max_readback_bytes: int = 64 * 1024
+    disk_min_bytes: int = 2_000_000_000
+    events_retention_days: float = 30.0
+    tmp_sweep_min_age_s: float = 0.0
+    """Tmp files younger than this survive the startup sweep (0 = sweep all; one service per state dir)."""
+    extension_id: str = EXTENSION_ID
+    sync_dir: Path | None = None
+
+    @property
+    def host(self) -> str:
+        return HOST
+
+    @property
+    def db_path(self) -> Path:
+        return self.state_dir / "state.sqlite"
+
+    @property
+    def allowed_origins(self) -> frozenset[str]:
+        return frozenset({f"chrome-extension://{self.extension_id}"})
+
+    @property
+    def allowed_hosts(self) -> frozenset[str]:
+        return frozenset({f"127.0.0.1:{self.port}", f"localhost:{self.port}"})
+
+
+_TUNABLE = {
+    f.name
+    for f in fields(Config)
+    if f.name not in ("state_dir", "library_dir", "log_dir", "sync_dir", "extension_id")
+}
+
+
+def _home(env: Mapping[str, str]) -> Path:
+    return Path(env.get("HOME") or Path.home())
+
+
+def icloud_root(env: Mapping[str, str] = os.environ) -> Path:
+    return _home(env) / "Library" / "Mobile Documents"
+
+
+def _is_within(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def check_library_path(library: Path, env: Mapping[str, str] = os.environ) -> None:
+    """Charter: the service never writes inside iCloud (``~/Music/library``)."""
+    if _is_within(library, icloud_root(env)):
+        raise ConfigError(f"library_dir {library} is inside iCloud (~/Music/library); refusing")
+
+
+def _path(value: object, key: str, home: Path) -> Path:
+    if not isinstance(value, str) or not value:
+        raise ConfigError(f"config.toml: {key} must be a non-empty string")
+    p = home / value[2:] if value.startswith("~/") else Path(value)
+    if not p.is_absolute():
+        raise ConfigError(f"config.toml: {key} must be an absolute path, got {value!r}")
+    return p
+
+
+def load_config(env: Mapping[str, str] = os.environ) -> Config:
+    home = _home(env)
+    state = (
+        Path(env["CRATE_CAPTURE_HOME"])
+        if env.get("CRATE_CAPTURE_HOME")
+        else (home / "Library" / "Application Support" / "crate-capture")
+    )
+    cfg = Config(
+        state_dir=state,
+        library_dir=home / "Music" / "crate-capture" / "library",
+        log_dir=home / "Library" / "Logs" / "crate-capture",
+    )
+    path = state / "config.toml"
+    if path.exists():
+        try:
+            data = tomllib.loads(path.read_text())
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+            raise ConfigError(f"{path}: cannot read config: {e}") from e
+        changes: dict[str, object] = {}
+        for key, value in data.items():
+            if key in ("library_dir", "log_dir", "sync_dir"):
+                changes[key] = _path(value, key, home)
+            elif key in _TUNABLE:
+                default = getattr(cfg, key)
+                if isinstance(value, bool) or not isinstance(value, int | float):
+                    raise ConfigError(f"{path}: {key} must be a number")
+                if isinstance(default, int) and not isinstance(value, int):
+                    raise ConfigError(f"{path}: {key} must be an integer")
+                if value < 0:
+                    raise ConfigError(f"{path}: {key} must be >= 0")
+                changes[key] = type(default)(value)
+            else:
+                raise ConfigError(f"{path}: unknown key {key!r}")
+        cfg = replace(cfg, **changes)  # type: ignore[arg-type]
+    if env.get("CRATE_CAPTURE_LIBRARY"):
+        cfg = replace(cfg, library_dir=Path(env["CRATE_CAPTURE_LIBRARY"]))
+    if env.get("CRATE_CAPTURE_LOG_DIR"):
+        cfg = replace(cfg, log_dir=Path(env["CRATE_CAPTURE_LOG_DIR"]))
+    if env.get("CRATE_CAPTURE_PORT"):
+        try:
+            cfg = replace(cfg, port=int(env["CRATE_CAPTURE_PORT"]))
+        except ValueError as e:
+            raise ConfigError(f"CRATE_CAPTURE_PORT must be an integer: {e}") from e
+    if not 0 <= cfg.port < 65536:
+        raise ConfigError(f"port {cfg.port} out of range")
+    check_library_path(cfg.library_dir, env)
+    return cfg
+
+
+def fault(point: str) -> None:
+    """Chaos hook for integration tests and the bench: ``CRATE_FAULT=<point>`` kills this process with
+    SIGKILL at that point. A no-op unless the variable names this exact point."""
+    if os.environ.get("CRATE_FAULT") == point:
+        os.kill(os.getpid(), signal.SIGKILL)
