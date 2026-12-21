@@ -65,3 +65,4 @@ R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
 - 2026-12-21 Leader: F9 S3 ruling (deferred build): poison head record -> after 10 failed attempts move to dead letters (red, Retry), queue continues. Order broken only for that record; exactly-once kept.
 - 2026-12-22 Leader: golden-signoff on PR #99 (key margin_min 0.08 -> 0.5); baseline change is thresholds-version stamp only, counts unchanged.
 - 2026-12-21: The board drifted (68 open issues while F0–F11 were merged) because merges never closed issues. Rule: every merge commit says "Closes #N", and the PM syncs the board after each wave. (The user noticed.)
+- 2026-12-21: F6b merges ahead of F14. Its remaining Major (the device ignores `redelivery`, so a crash in the ack window can still double-insert) was already possible before F6b, and #104 (F14) closes it. F14 is the next device merge.
