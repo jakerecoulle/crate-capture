@@ -1,6 +1,8 @@
-// Minimal popup (F3): Arm, Save last 30 s, Download WAV, last-capture status. F9 extends it.
-import type { LastCapture } from '../background';
+// Popup (F3 core, extended by F9): Arm, Save last 30 s, Download WAV, last capture, outbox with dead letters
+// (Download WAV / Retry / Dismiss), service state (review counts, calibrating, stub warning), review list, settings.
+// It reads state from the service worker only; the worker is the one that talks to the service.
 import { checkDurability, durabilityWarning } from '../../lib/storage';
+import { alertHtml, esc, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from './view';
 
 const $ = (id: string) => document.getElementById(id)!;
 
@@ -8,45 +10,54 @@ function send<T = any>(msg: Record<string, unknown>): Promise<T> {
   return chrome.runtime.sendMessage({ target: 'background', ...msg });
 }
 
-function dbfs(peak: number) {
-  return peak > 0 ? `${(20 * Math.log10(peak)).toFixed(1)} dBFS` : 'silence';
+/** Set innerHTML only when it changed, so buttons under the cursor are not replaced every second. */
+function put(id: string, html: string) {
+  const el = $(id);
+  if (el.dataset.html !== html) {
+    el.innerHTML = html;
+    el.dataset.html = html;
+  }
 }
 
-function describe(last: LastCapture) {
-  const when = new Date(last.at).toLocaleTimeString();
-  const state =
-    last.state === 'done' ? '<span class="ok">sent</span>' : last.state === 'dead' ? '<b>not sent</b>' : 'waiting to send';
-  let html = `Last capture ${when}: ${last.seconds.toFixed(1)} s, peak ${dbfs(last.peak)}, ${state}.`;
-  if (last.alert) html += `<div class="bad">${last.alert.code}: ${escape(last.alert.message)}</div>`;
-  if (last.error) html += `<div class="row">${last.error.code}: ${escape(last.error.message)}</div>`;
-  return html;
-}
-
-function escape(s: string) {
-  return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-}
+let settingsLoaded = false;
+let base = '';
+let askPersist = true; // F3 follow-up: request persist() once per popup open, estimate() per refresh
 
 async function refresh() {
   const r = await send({ type: 'status' });
   if (!r?.ok) return;
   const st = r.status;
-  $('alert').innerHTML = r.lastAlert ? `<div class="bad">${r.lastAlert.code}: ${escape(r.lastAlert.message)}</div>` : '';
-  // M2: checked live here (the popup is a window, so persist() can be requested too).
-  const warn = durabilityWarning(await checkDurability(navigator.storage, true));
-  $('persist').innerHTML = warn ? `<div class="bad">${escape(warn)}</div>` : '';
+  base = r.settings?.serviceBase ?? base;
+  put('alert', alertHtml(r.lastAlert));
+  const warn = durabilityWarning(await checkDurability(navigator.storage, askPersist));
+  askPersist = false;
+  put('persist', warn ? `<div class="bad">${esc(warn)}</div>` : '');
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  $('armed').innerHTML = st.armed
-    ? `Armed${st.tabId === tab?.id ? ' (this tab)' : ' (another tab)'}${st.inMark ? ', <b>in mark set</b>' : ''}${st.tabMuted ? ' (tab muted: still recorded)' : ''}`
-    : 'Not armed.';
+  put(
+    'armed',
+    st.armed
+      ? `Armed${st.tabId === tab?.id ? ' (this tab)' : ' (another tab)'}${st.inMark ? ', <b>in mark set</b>' : ''}${st.tabMuted ? ' (tab muted: still recorded)' : ''}`
+      : 'Not armed.',
+  );
   ($('arm') as HTMLButtonElement).textContent = st.armed && st.tabId === tab?.id ? 'Re-arm this tab' : 'Arm this tab';
   ($('last30') as HTMLButtonElement).disabled = !st.armed;
-  if (r.lastCapture) $('last').innerHTML = describe(r.lastCapture);
+  put('last', lastCaptureHtml(r.lastCapture));
   ($('download') as HTMLButtonElement).disabled = !r.lastCapture;
-  $('outbox').textContent = r.outbox.pending || r.outbox.dead ? `Outbox: ${r.outbox.pending} waiting, ${r.outbox.dead} failed.` : '';
+  put('outbox', outboxHtml(r.outbox));
+  put('service', serviceHtml(r.service));
+  if (!settingsLoaded && r.settings) {
+    ($('set-base') as HTMLInputElement).value = r.settings.serviceBase;
+    ($('set-offset') as HTMLInputElement).value = String(r.settings.mark_offset_ms);
+    settingsLoaded = true;
+  }
+}
+
+async function refreshReviews() {
+  put('reviews', reviewsHtml(await send({ type: 'reviews' }), base));
 }
 
 function show(r: any) {
-  $('msg').innerHTML = r?.ok === false ? `<span class="bad">${escape(String(r.error ?? 'failed'))}</span>` : '';
+  $('msg').innerHTML = r?.ok === false ? `<span class="bad">${esc(r.error ?? 'failed')}</span>` : '';
 }
 
 $('arm').addEventListener('click', async () => {
@@ -60,6 +71,38 @@ $('last30').addEventListener('click', async () => {
   await refresh();
 });
 $('download').addEventListener('click', async () => show(await send({ type: 'download' })));
+$('save').addEventListener('click', async () => {
+  const r = await send({
+    type: 'settings',
+    set: { serviceBase: ($('set-base') as HTMLInputElement).value, mark_offset_ms: Number(($('set-offset') as HTMLInputElement).value) },
+  });
+  show(r);
+  if (r?.ok) $('msg').innerHTML = '<span class="ok">Saved.</span>';
+});
 
-void refresh();
-setInterval(refresh, 1000);
+// Delegated buttons inside rendered lists (dead letters, alert, retry now).
+document.body.addEventListener('click', async (ev) => {
+  const b = (ev.target as HTMLElement).closest('button[data-act]') as HTMLButtonElement | null;
+  if (!b) return;
+  const act = b.dataset.act!;
+  const id = b.dataset.id;
+  b.disabled = true;
+  try {
+    if (act === 'download') show(await send({ type: 'download', capture_id: id, whole: false }));
+    else if (act === 'retry') show(await send({ type: 'retry', capture_id: id }));
+    else if (act === 'acknowledge') show(await send({ type: 'acknowledge', capture_id: id }));
+    else if (act === 'dismissAlert') show(await send({ type: 'dismissAlert' }));
+    else if (act === 'retryNow') show(await send({ type: 'retryNow' }));
+  } finally {
+    b.disabled = false;
+    await refresh();
+  }
+});
+
+void refresh().then(refreshReviews);
+const timer = setInterval(refresh, 1000);
+const reviewTimer = setInterval(refreshReviews, 30_000);
+addEventListener('unload', () => {
+  clearInterval(timer);
+  clearInterval(reviewTimer);
+});

@@ -1,20 +1,30 @@
-// Service worker (F3 minimal; F9 extends it with the badge from /status, review list and settings).
+// Service worker (F3 capture core; F9: uploader with dead letters, badge from /status, review list, settings).
 // - Arm: popup "Arm" button, or ⌥⇧S on an unarmed tab (arms and marks in).
 // - Marks: ⌥⇧S toggles in/out; the global ⌘⇧9 / Ctrl+Shift+9 toggles on the armed tab; "last-30".
-// - Upload: drains the IndexedDB outbox in order to POST /v1/captures; retries on a 1-min alarm.
+// - Upload (F9, lib/uploader): drains the IndexedDB outbox in order to POST /v1/captures; retries on a
+//   1-min alarm and as soon as the 30 s /v1/status poll answers. Dead letters: Download WAV / Retry.
+// - Badge (F9, lib/badge): one renderer computed from state; precedence per wave2-rulings F9.
 // - SILENT_CAPTURE (region peak exactly 0): red badge + system notification here; uploaded with
 //   capture_health.peak so the service inserts it red and never analyses it. tab_muted is only recorded:
 //   muting a tab does not silence tab capture (F3 bench).
 // All capture state lives in the offscreen document; this worker may be killed at any time.
-import { classifyResponse, claimNext, getAudio, listRecords, sweep, transition, type OutboxRecord } from '../lib/outbox';
+import { listRecords, putCapture, type OutboxRecord } from '../lib/outbox';
 import { isTimelineMessage, type TimelineMessage } from '../lib/meta';
 import type { MarkedWith } from '../lib/mark';
 import { log } from '../lib/log';
-import { HEALTHY, nextUploadHealth, SERVICE_UNREACHABLE, UNREACHABLE_AFTER, type UploadHealth } from '../lib/upload-health';
+import { SERVICE_UNREACHABLE } from '../lib/upload-health';
+import { DEFAULT_SERVICE, listReviews, pollAlertAction, pollService, validServiceBase, type ServiceStatus } from '../lib/api';
+import { badgeFor, type Badge } from '../lib/badge';
+import { createUploader, type KV, type Outcome } from '../lib/uploader';
+import { encodeWav } from '../lib/wav';
+import { uuidv7 } from '../lib/uuidv7';
+import type { CaptureMeta } from '../lib/meta';
 
-const DEFAULT_SERVICE = 'http://127.0.0.1:47823';
-const ALARM = 'outbox';
-const RED = '#FF3636';
+const ALARM = 'outbox'; // upload retry, 1 min
+const STATUS_ALARM = 'status'; // B1: /v1/status every 30 s (Chrome's minimum alarm period)
+const POLL_MIN_GAP_MS = 10_000; // a worker wake-up polls at most this often
+/** Alerts that only a good answer from the service clears (not a re-arm or a new capture). */
+const STICKY_ALERTS = new Set([SERVICE_UNREACHABLE]);
 
 type ArmVia = 'popup' | 'hotkey' | 'action' | 'test';
 
@@ -46,7 +56,10 @@ export interface LastCapture {
 }
 
 export default defineBackground(() => {
-  let draining: Promise<void> | undefined;
+  const kv: KV = {
+    get: async <T,>(key: string) => (await chrome.storage.local.get(key))[key] as T | undefined,
+    set: (key: string, value: unknown) => chrome.storage.local.set({ [key]: value }),
+  };
 
   async function serviceBase(): Promise<string> {
     const v = (await chrome.storage.local.get('serviceBase')).serviceBase as string | undefined;
@@ -91,9 +104,55 @@ export default defineBackground(() => {
     return toOffscreen<Status>({ type: 'ping' });
   }
 
-  async function setBadge(text: string, color?: string) {
-    await chrome.action.setBadgeText({ text });
-    if (color) await chrome.action.setBadgeBackgroundColor({ color });
+  // ---- badge: the only writer (test-plan R15). Renders are serialized so the last state wins. ----
+  let badgeChain: Promise<unknown> = Promise.resolve();
+  let lastBadge: Badge | undefined;
+
+  async function badgeState() {
+    const st = await status().catch(() => ({ ok: false, armed: false }) as Status);
+    const got = await chrome.storage.local.get(['lastAlert', 'lastCapture', 'serviceStatus']);
+    const ss = got.serviceStatus as ServiceStatus | undefined;
+    const sum = await uploader.summary();
+    return badgeFor({
+      armed: st.armed,
+      inMark: !!st.inMark,
+      pending: sum.pending,
+      dead: sum.deadUnacked,
+      alert: got.lastAlert as LastAlert | undefined,
+      silent: (got.lastCapture as LastCapture | undefined)?.alert?.code === 'SILENT_CAPTURE',
+      review: ss?.needs_review,
+      statusOk: !!ss?.ok,
+      calibrating: ss?.calibrating,
+    });
+  }
+
+  function renderBadge(): Promise<Badge | undefined> {
+    const run = badgeChain.then(async () => {
+      try {
+        const b = await badgeState();
+        await chrome.action.setBadgeText({ text: b.text });
+        await chrome.action.setBadgeBackgroundColor({ color: b.color });
+        await chrome.action.setTitle({ title: b.title });
+        lastBadge = b;
+        return b;
+      } catch (e) {
+        await log('error', 'badge render failed', { error: String((e as Error)?.message ?? e) });
+        return undefined;
+      }
+    });
+    badgeChain = run;
+    return run;
+  }
+
+  /** A re-arm or a good capture resolves capture-path alerts, never SERVICE_UNREACHABLE (test-plan R02). */
+  async function clearCaptureAlert() {
+    const la = (await chrome.storage.local.get('lastAlert')).lastAlert as LastAlert | undefined;
+    if (la && !STICKY_ALERTS.has(la.code)) await chrome.storage.local.remove('lastAlert');
+  }
+
+  async function clearAlert(code: string) {
+    const la = (await chrome.storage.local.get('lastAlert')).lastAlert as LastAlert | undefined;
+    if (la?.code === code) await chrome.storage.local.remove('lastAlert');
   }
 
   async function notify(id: string, title: string, message: string) {
@@ -126,8 +185,8 @@ export default defineBackground(() => {
       // measured by the offscreen doc at arm. unlimitedStorage in the manifest is defence in depth only.
       await chrome.storage.local.set({ durability: info.durability ?? null });
       if (info.durability && !info.durability.durable) await log('warn', 'outbox storage is not durable', info.durability);
-      await chrome.storage.local.remove('lastAlert');
-      await setBadge('ON', '#555555');
+      await clearCaptureAlert();
+      await renderBadge();
       await log('info', `armed via ${via}`, { tabId, ms: Date.now() - t0, sampleRate: info.sampleRate, muted: !!tab.mutedInfo?.muted });
       return { ok: true, ...info, ms: Date.now() - t0 };
     } catch (e) {
@@ -139,7 +198,7 @@ export default defineBackground(() => {
 
   async function disarm(reason: string) {
     if (await hasOffscreen()) await toOffscreen({ type: 'stop' });
-    await setBadge('');
+    await renderBadge();
     await log('info', 'disarmed', { reason });
   }
 
@@ -147,27 +206,9 @@ export default defineBackground(() => {
   async function raiseAlert(code: string, message: string) {
     const alert: LastAlert = { code, message, at: Date.now() };
     await chrome.storage.local.set({ lastAlert: alert });
-    await setBadge('ERR', RED);
+    await renderBadge();
     await notify(`alert-${code}-${alert.at}`, `crate-capture: ${code}`, message);
     await log('error', code, { message });
-  }
-
-  /** SERVICE_UNREACHABLE after UNREACHABLE_AFTER consecutive retryable failures; cleared on the next answer. */
-  async function trackServiceHealth(outcome: 'done' | 'pending' | 'dead') {
-    const cur = ((await chrome.storage.local.get('uploadHealth')).uploadHealth as UploadHealth | undefined) ?? HEALTHY;
-    const { health, action } = nextUploadHealth(cur, outcome);
-    await chrome.storage.local.set({ uploadHealth: health });
-    if (action === 'alert') {
-      await raiseAlert(
-        SERVICE_UNREACHABLE,
-        `The crate-capture service did not accept uploads ${UNREACHABLE_AFTER} times in a row. Captures are kept and retried every minute. Is the service running?`,
-      );
-    } else if (action === 'clear') {
-      const la = (await chrome.storage.local.get('lastAlert')).lastAlert as LastAlert | undefined;
-      if (la?.code === SERVICE_UNREACHABLE) await chrome.storage.local.remove('lastAlert');
-      if (outcome === 'done') await setBadge('ON', '#555555');
-      await log('info', 'service reachable again', {});
-    }
   }
 
   async function markOffsetMs(): Promise<number> {
@@ -185,7 +226,7 @@ export default defineBackground(() => {
     }
     if (r?.phase === 'ignored') await log('info', 'mark ignored', { reason: r.reason });
     if (!r?.ok || r.phase !== 'out') return r;
-    await chrome.storage.local.remove('lastAlert');
+    await clearCaptureAlert();
     const last: LastCapture = {
       capture_id: r.capture_id,
       state: r.state,
@@ -198,21 +239,21 @@ export default defineBackground(() => {
     await chrome.storage.local.set({ lastCapture: last });
     if (r.alert?.code === 'SILENT_CAPTURE') {
       // R1: loud and red. The red badge stays until the next capture replaces it.
-      await setBadge('SIL', RED);
+      await renderBadge();
       await notify(`silent-${r.capture_id}`, 'crate-capture: SILENT CAPTURE', r.alert.message);
       await log('error', 'SILENT_CAPTURE', { capture_id: r.capture_id, peak: r.peak, tabMuted: r.tabMuted });
     } else {
-      await setBadge('ON', '#555555');
+      await renderBadge();
       await log('info', 'captured', { capture_id: r.capture_id, seconds: r.seconds, marked_with: r.marked_with });
     }
-    void drain();
+    void uploader.drain();
     return r;
   }
 
   async function mark(via: MarkedWith) {
     const r = await toOffscreen({ type: 'mark', via, swTime: Date.now(), offsetMs: await markOffsetMs() });
     if (r.phase === 'in') {
-      await setBadge('IN', '#3DC300');
+      await renderBadge();
       await log('info', 'mark in', { via, frame: r.frame });
       return r;
     }
@@ -241,61 +282,108 @@ export default defineBackground(() => {
     return false;
   }
 
-  async function upload(rec: OutboxRecord) {
-    const wav = await getAudio(rec.capture_id);
-    if (!wav) {
-      await transition(rec.capture_id, 'uploading', 'dead', { last_error: { code: 'AUDIO_MISSING', message: 'audio not in IndexedDB' } });
-      return;
-    }
-    const form = new FormData();
-    form.append('meta', JSON.stringify(rec.meta));
-    form.append('audio', new Blob([wav], { type: 'audio/wav' }), 'buffer.wav');
-    let outcome: ReturnType<typeof classifyResponse>;
-    try {
-      const res = await fetch(`${await serviceBase()}/v1/captures`, { method: 'POST', body: form });
-      let body: unknown;
-      try {
-        body = await res.json();
-      } catch {
-        body = undefined;
-      }
-      outcome = classifyResponse(res.status, body);
-    } catch (e) {
-      outcome = classifyResponse('network', String(e));
-    }
-    const next = await transition(rec.capture_id, 'uploading', outcome.state, outcome.error ? { last_error: outcome.error } : {});
-    await log(outcome.state === 'dead' ? 'error' : 'info', `upload → ${outcome.state}`, {
-      capture_id: rec.capture_id,
-      attempts: rec.attempts,
-      error: outcome.error,
-    });
+  // ---- uploader (lib/uploader) ----
+  async function changed(rec: OutboxRecord, outcome: Outcome) {
     const last = (await chrome.storage.local.get('lastCapture')).lastCapture as LastCapture | undefined;
-    if (next && last?.capture_id === rec.capture_id) {
-      await chrome.storage.local.set({ lastCapture: { ...last, state: next.state, error: next.last_error } });
+    if (last?.capture_id === rec.capture_id) {
+      await chrome.storage.local.set({ lastCapture: { ...last, state: rec.state, error: rec.last_error } });
     }
-    if (outcome.state === 'dead') {
-      // Final (incl. 422): red badge, notification AND lastAlert, so the popup shows it.
-      await raiseAlert(outcome.error?.code ?? 'UPLOAD_REJECTED', `Capture rejected by the service: ${outcome.error?.message}. The WAV stays available (Download WAV).`);
-    }
-    await trackServiceHealth(outcome.state);
-    return outcome.state;
+    // B1: refresh the review count after every upload ack.
+    if (outcome === 'done') await poll(true);
+    await renderBadge();
   }
 
-  /** Upload every pending record, oldest first. Stops at the first retryable failure (keeps order). */
-  function drain(): Promise<void> {
-    draining ??= (async () => {
+  const uploader = createUploader({
+    kv,
+    base: serviceBase,
+    raiseAlert,
+    clearAlert,
+    changed,
+    log: async (level, msg, data) => void (await log(level, msg, data as Record<string, unknown>)),
+  });
+  const drain = () => uploader.drain();
+
+  // ---- /v1/status poll (B1) ----
+  let polling: Promise<ServiceStatus> | undefined;
+  function poll(force = false): Promise<ServiceStatus> {
+    polling ??= (async () => {
       try {
-        await sweep();
-        for (;;) {
-          const rec = await claimNext();
-          if (!rec) break;
-          if ((await upload(rec)) === 'pending') break;
+        const prev = (await chrome.storage.local.get('serviceStatus')).serviceStatus as ServiceStatus | undefined;
+        if (!force && prev && Date.now() - prev.at < POLL_MIN_GAP_MS) return prev;
+        const next = await pollService(await serviceBase(), prev);
+        const alerted = !!(await kv.get<boolean>('pollAlerted'));
+        const { action, alerted: nextAlerted } = pollAlertAction(next, alerted);
+        await chrome.storage.local.set({ serviceStatus: next, pollAlerted: nextAlerted });
+        if (action === 'alert') {
+          await raiseAlert(
+            SERVICE_UNREACHABLE,
+            `The crate-capture service has not answered for ${Math.round((next.at - (next.failingSince ?? next.at)) / 60_000)} min (${next.error}). Review counts are unknown. Is the service running?`,
+          );
+        } else if (action === 'clear') {
+          // Only clear what the poll raised; an upload-side alert waits for a good upload.
+          const uh = await kv.get<{ alerted?: boolean }>('uploadHealth');
+          if (!uh?.alerted) await clearAlert(SERVICE_UNREACHABLE);
         }
+        // D2: the service answers again → deliver what is waiting now, not at the next 1-min alarm.
+        if (next.ok && !uploader.isDraining() && (await uploader.summary()).pending > 0) void uploader.drain();
+        await renderBadge();
+        return next;
       } finally {
-        draining = undefined;
+        polling = undefined;
       }
     })();
-    return draining;
+    return polling;
+  }
+
+  async function ensureAlarms() {
+    // Idempotent at every worker start: onInstalled/onStartup alone can miss (test-plan R09).
+    if (!(await chrome.alarms.get(ALARM))) await chrome.alarms.create(ALARM, { periodInMinutes: 1 });
+    if (!(await chrome.alarms.get(STATUS_ALARM))) await chrome.alarms.create(STATUS_ALARM, { periodInMinutes: 0.5 });
+  }
+
+  async function getSettings() {
+    const g = await chrome.storage.local.get(['serviceBase', 'mark_offset_ms']);
+    return { serviceBase: (g.serviceBase as string | undefined) || DEFAULT_SERVICE, mark_offset_ms: Number(g.mark_offset_ms ?? 0) };
+  }
+
+  async function setSettings(v: { serviceBase?: string; mark_offset_ms?: number }) {
+    const patch: Record<string, unknown> = {};
+    if (v.serviceBase !== undefined) {
+      const ok = validServiceBase(v.serviceBase);
+      if (!ok) return { ok: false, error: 'The service URL must be http://127.0.0.1:<port> or http://localhost:<port>.' };
+      patch.serviceBase = ok;
+    }
+    if (v.mark_offset_ms !== undefined) {
+      const n = Number(v.mark_offset_ms);
+      if (!Number.isInteger(n) || n < -500 || n > 500) return { ok: false, error: 'Mark offset must be a whole number of ms between -500 and 500.' };
+      patch.mark_offset_ms = n;
+    }
+    await chrome.storage.local.set(patch);
+    await log('info', 'settings changed', patch);
+    if (patch.serviceBase) void poll(true);
+    return { ok: true, settings: await getSettings() };
+  }
+
+  /** Test hook: put a synthetic capture in the outbox (no tab audio needed; e2e runs on CI). */
+  async function injectCapture(opts: { seconds?: number; created_at?: number } = {}) {
+    const sr = 8000;
+    const seconds = opts.seconds ?? 1;
+    const ch = new Float32Array(sr * seconds).map((_, i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / sr));
+    const wav = encodeWav([ch, ch], sr, 24);
+    const id = uuidv7();
+    const at = opts.created_at ?? Date.now();
+    const meta = {
+      schema: 'capture-meta/1',
+      capture_id: id,
+      captured_at: new Date(at).toISOString(),
+      client: { name: 'extension', version: 'test' },
+      audio: { sha256: 'test', sample_rate: sr, channels: 2, format: 'pcm_s24le', frames: ch.length },
+      region: { in_frame: 0, out_frame: ch.length, marked_with: 'hotkey' },
+      timeline: [],
+      capture_health: { dropped_quanta: 0, buffer_filled_s: seconds, playback_rate: 1, peak: 0.5, tab_muted: false, clamped_start: false, buffer_start_frame: 0, mark_latency_ms: 0 },
+    } as unknown as CaptureMeta;
+    await putCapture({ capture_id: id, state: 'pending', created_at: at, updated_at: at, attempts: 0, meta, peak: 0.5, tab_muted: false, bytes: wav.byteLength }, wav);
+    return id;
   }
 
   async function download(captureId?: string, whole = false) {
@@ -312,21 +400,17 @@ export default defineBackground(() => {
     return { ok: true, downloadId, bytes: r.bytes };
   }
 
-  async function outboxSummary() {
-    const recs = await listRecords();
-    const count = (s: string) => recs.filter((r) => r.state === s).length;
-    return { pending: count('pending') + count('uploading'), dead: count('dead'), done: count('done') };
-  }
-
   // ---- events ----
-  chrome.runtime.onInstalled.addListener(() => void chrome.alarms.create(ALARM, { periodInMinutes: 1 }));
-  chrome.runtime.onStartup.addListener(() => {
-    void chrome.alarms.create(ALARM, { periodInMinutes: 1 });
-    void drain();
-  });
+  chrome.runtime.onInstalled.addListener(() => void ensureAlarms());
+  chrome.runtime.onStartup.addListener(() => void ensureAlarms());
   chrome.alarms.onAlarm.addListener((a) => {
     if (a.name === ALARM) void drain();
+    else if (a.name === STATUS_ALARM) void poll(true);
   });
+  // Every worker start (browser start, alarm, message, after a kill): alarms, pending uploads, badge.
+  void ensureAlarms();
+  void drain();
+  void poll();
 
   chrome.commands.onCommand.addListener(async (command, tab) => {
     try {
@@ -391,15 +475,42 @@ export default defineBackground(() => {
           return { ok: true };
         case 'download':
           return download(msg.capture_id, !!msg.whole);
-        case 'status':
+        case 'status': {
+          const g = await chrome.storage.local.get(['lastCapture', 'lastAlert', 'durability', 'serviceStatus']);
           return {
             ok: true,
             status: await status(),
-            lastCapture: (await chrome.storage.local.get('lastCapture')).lastCapture,
-            lastAlert: (await chrome.storage.local.get('lastAlert')).lastAlert,
-            durability: (await chrome.storage.local.get('durability')).durability,
-            outbox: await outboxSummary(),
+            lastCapture: g.lastCapture,
+            lastAlert: g.lastAlert,
+            durability: g.durability,
+            service: g.serviceStatus,
+            outbox: await uploader.summary(),
+            badge: lastBadge,
+            settings: await getSettings(),
           };
+        }
+        case 'retry':
+          return uploader.retry(String(msg.capture_id));
+        case 'acknowledge':
+          await uploader.acknowledge(String(msg.capture_id));
+          await renderBadge();
+          return { ok: true };
+        case 'dismissAlert':
+          await chrome.storage.local.remove('lastAlert');
+          await renderBadge();
+          return { ok: true };
+        case 'retryNow':
+          await drain();
+          await poll(true);
+          return { ok: true };
+        case 'reviews':
+          try {
+            return { ok: true, items: await listReviews(await serviceBase()) };
+          } catch (e) {
+            return { ok: false, error: String((e as Error)?.message ?? e) };
+          }
+        case 'settings':
+          return msg.set ? setSettings(msg.set) : { ok: true, settings: await getSettings() };
         default:
           return { ok: false, error: `unknown ${msg.type}` };
       }
@@ -424,6 +535,13 @@ export default defineBackground(() => {
       toOffscreen,
       outbox: () => listRecords(),
       setService: (url: string) => chrome.storage.local.set({ serviceBase: url }),
+      // F9 hooks
+      injectCapture,
+      poll,
+      retry: (id: string) => uploader.retry(id),
+      acknowledge: (id: string) => uploader.acknowledge(id).then(renderBadge),
+      summary: () => uploader.summary(),
+      renderBadge,
       // Simulates a content script's timeline message for the armed tab.
       timeline: async (tabId: number, message: TimelineMessage) => {
         await chrome.storage.session.set({ [`track:${tabId}`]: message });

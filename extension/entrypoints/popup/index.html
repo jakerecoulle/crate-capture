@@ -4,14 +4,26 @@
     <meta charset="utf-8" />
     <title>crate-capture</title>
     <style>
-      body { font: 13px/1.4 -apple-system, system-ui, sans-serif; margin: 0; padding: 12px; width: 280px; color: #222; }
+      body { font: 13px/1.4 -apple-system, system-ui, sans-serif; margin: 0; padding: 12px; width: 320px; color: #222; }
       h1 { font-size: 14px; margin: 0 0 8px; }
+      h2 { font-size: 12px; margin: 10px 0 4px; text-transform: uppercase; color: #777; letter-spacing: .04em; }
       button { display: block; width: 100%; margin: 6px 0; padding: 7px; font: inherit; cursor: pointer; }
       button.primary { background: #222; color: #fff; border: 0; border-radius: 4px; }
+      button.link { display: inline; width: auto; margin: 0 0 0 6px; padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; }
+      .dead button:not(.link) { display: inline-block; width: auto; margin: 4px 4px 0 0; padding: 4px 8px; }
+      .dead { border-left: 3px solid #ff3636; padding: 4px 8px; margin: 6px 0; }
+      .dead.acked { border-left-color: #bbb; }
       .row { margin: 4px 0; }
       .muted { color: #777; }
       .bad { background: #ff3636; color: #fff; padding: 6px; border-radius: 4px; font-weight: 600; }
+      .warn { background: #fff4d6; padding: 6px; border-radius: 4px; }
       .ok { color: #2a8a00; }
+      .red { color: #d00; } .amber { color: #b97800; }
+      .calib { color: #555; }
+      .review { margin: 3px 0; }
+      details { margin-top: 8px; }
+      label { display: block; margin: 4px 0; }
+      input { width: 100%; box-sizing: border-box; font: inherit; }
       kbd { font: 11px ui-monospace, monospace; border: 1px solid #bbb; border-radius: 3px; padding: 0 3px; }
     </style>
   </head>
@@ -26,7 +38,17 @@
     <hr />
     <div id="last" class="row muted">No capture yet.</div>
     <button id="download" disabled>Download WAV</button>
-    <div id="outbox" class="row muted"></div>
+    <div id="outbox" class="row"></div>
+    <h2>Service</h2>
+    <div id="service" class="row"></div>
+    <h2>Needs review</h2>
+    <div id="reviews" class="row"></div>
+    <details id="settings-box">
+      <summary>Settings</summary>
+      <label>Service URL <input id="set-base" placeholder="http://127.0.0.1:47823" /></label>
+      <label>Mark offset (ms, earlier is positive) <input id="set-offset" type="number" step="1" min="-500" max="500" /></label>
+      <button id="save">Save settings</button>
+    </details>
     <div id="msg" class="row"></div>
     <script type="module" src="./main.ts"></script>
   </body>
