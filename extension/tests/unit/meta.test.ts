@@ -88,6 +88,7 @@ describe('buildCaptureMeta', () => {
         tab_muted: false,
         clamped_start: false,
         buffer_start_frame: 1000,
+        mark_latency_ms: 0,
       },
       samplette,
     });

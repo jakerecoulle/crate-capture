@@ -40,7 +40,8 @@ export interface TimelineEvent extends TimelineEventInput {
 }
 
 /**
- * Content script → background message (F10 sends this; the generic handler accepts any v1 kind).
+ * Content script → background message (F10 sends this). v1 accepts `track` only; seek/pause/play/rate
+ * are reserved for F21 and rejected by isTimelineMessage until then.
  * `samplette` is the page's current metadata, attached to the capture at mark out.
  */
 export interface TimelineMessage {
@@ -67,6 +68,8 @@ export interface CaptureMeta {
     tab_muted: boolean;
     clamped_start: boolean;
     buffer_start_frame: number;
+    /** ms the in and out marks were shifted earlier (output latency + user mark_offset_ms) */
+    mark_latency_ms: number;
   };
   samplette?: SampletteMeta;
 }
@@ -127,6 +130,7 @@ export interface BuildMetaInput {
   droppedQuanta: number;
   peak: number;
   tabMuted: boolean;
+  markLatencyMs?: number;
   samplette?: SampletteMeta;
 }
 
@@ -153,6 +157,7 @@ export function buildCaptureMeta(i: BuildMetaInput): CaptureMeta {
       tab_muted: i.tabMuted,
       clamped_start: i.region.clamped,
       buffer_start_frame: i.bufferStart,
+      mark_latency_ms: Math.round((i.markLatencyMs ?? 0) * 10) / 10,
     },
   };
   if (i.samplette) meta.samplette = i.samplette;

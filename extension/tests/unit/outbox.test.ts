@@ -90,8 +90,8 @@ describe('outbox', () => {
 
 describe('classifyResponse (spec §3.1)', () => {
   it.each([200, 202])('%i → done', (s) => expect(classifyResponse(s).state).toBe('done'));
-  it.each([400, 409, 413, 415])('%i → dead', (s) => expect(classifyResponse(s).state).toBe('dead'));
-  it.each([422, 503, 507, 500, 404])('%i → pending (retry)', (s) => expect(classifyResponse(s).state).toBe('pending'));
+  it.each([400, 409, 413, 415, 422])('%i → dead (422: same bytes can only fail again)', (s) => expect(classifyResponse(s).state).toBe('dead'));
+  it.each([503, 507, 500, 404])('%i → pending (retry)', (s) => expect(classifyResponse(s).state).toBe('pending'));
   it('network error → pending', () => expect(classifyResponse('network', 'TypeError: Failed to fetch')).toMatchObject({ state: 'pending', error: { code: 'NETWORK' } }));
   it('the body retryable flag wins over the status', () => {
     expect(classifyResponse(422, { error: { code: 'AUDIO_MISMATCH', message: 'm', retryable: false } }).state).toBe('dead');

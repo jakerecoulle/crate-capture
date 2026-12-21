@@ -12,7 +12,8 @@ export default defineConfig({
     name: 'crate-capture',
     description: 'Capture the playing sample (lossless) and send it to the local crate-capture service.',
     key: 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxOV23ok582xemdVQa/C3W+BRqDOR93OwCuzHNb5nb+yF8VI/c083Z7EKkr8yiNbywRMGjt7LPAq/6+QaDSu7hZ/Rfk4xDG/8OPr5T/AbOjdKQL6eNaVa+yM+eWZJ6FZME5wzZWsEahkW+8UUbCr9itr+F7oTrDCxJWeYDwxMEcv1u0Yx3TP1xbllq9mdOYhi3YwTjAkCt8RIzW3X2+AVZo0LWoqu/CVjt8n2MULwxnPQHXSaBr5N1kdSjaY42fVfa8nPUOUPwm9YVpmDvxprvjm23tvsFMiWzh1SRJQOQ1ng0gWhasZNepoAZp1iBgoi0zFTR5W7OKsKP8Dl/XoWLQIDAQAB',
-    permissions: ['tabCapture', 'offscreen', 'downloads', 'storage', 'alarms', 'notifications'],
+    // unlimitedStorage: the outbox holds up to ~50 MB per capture and must never be evicted (R9).
+    permissions: ['tabCapture', 'offscreen', 'downloads', 'storage', 'unlimitedStorage', 'alarms', 'notifications'],
     // Required (S3): without it the POST to the local service fails as CORS.
     host_permissions: noHost ? [] : ['http://127.0.0.1/*'],
     icons: { 128: '/icon-128.png' },

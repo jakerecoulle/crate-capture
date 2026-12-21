@@ -26,6 +26,13 @@ interface Status {
   tabMuted?: boolean;
 }
 
+/** The latest capture-path failure (red in the popup until the next good capture). */
+export interface LastAlert {
+  code: string; // CAPTURE_SAVE_FAILED | STORAGE_QUOTA | CAPTURE_STREAM_ENDED | CAPTURE_FAILED
+  message: string;
+  at: number;
+}
+
 export interface LastCapture {
   capture_id: string;
   state: OutboxRecord['state'];
@@ -112,6 +119,10 @@ export default defineBackground(() => {
       const lastTrack = (await chrome.storage.session.get(`track:${tabId}`))[`track:${tabId}`] as TimelineMessage | undefined;
       const info = await toOffscreen({ type: 'start', streamId, tabId, muted: !!tab.mutedInfo?.muted, lastTrack });
       if (!info.ok) throw new Error(info.error);
+      // M2: the outbox must not be evicted. Recorded; the popup warns when persistence was denied.
+      await chrome.storage.local.set({ storagePersisted: info.persisted ?? null });
+      await chrome.storage.local.remove('lastAlert');
+      if (info.persisted === false) await log('warn', 'persistent storage denied', {});
       await setBadge('ON', '#555555');
       await log('info', `armed via ${via}`, { tabId, ms: Date.now() - t0, sampleRate: info.sampleRate, muted: !!tab.mutedInfo?.muted });
       return { ok: true, ...info, ms: Date.now() - t0 };
@@ -128,8 +139,31 @@ export default defineBackground(() => {
     await log('info', 'disarmed', { reason });
   }
 
+  /** R1: every capture-path failure is red, named by a code, and notified. */
+  async function raiseAlert(code: string, message: string) {
+    const alert: LastAlert = { code, message, at: Date.now() };
+    await chrome.storage.local.set({ lastAlert: alert });
+    await setBadge('ERR', RED);
+    await notify(`alert-${code}-${alert.at}`, `crate-capture: ${code}`, message);
+    await log('error', code, { message });
+  }
+
+  async function markOffsetMs(): Promise<number> {
+    const v = Number((await chrome.storage.local.get('mark_offset_ms')).mark_offset_ms ?? 0);
+    return Number.isFinite(v) ? v : 0;
+  }
+
   async function afterOut(r: any) {
+    if (r?.phase === 'failed') {
+      await raiseAlert(
+        r.code ?? 'CAPTURE_SAVE_FAILED',
+        `Capture NOT saved (${r.error}). Your in mark is kept: press ⌥⇧S again to retry while the audio is still in the last 3 minutes.`,
+      );
+      return r;
+    }
+    if (r?.phase === 'ignored') await log('info', 'mark ignored', { reason: r.reason });
     if (!r?.ok || r.phase !== 'out') return r;
+    await chrome.storage.local.remove('lastAlert');
     const last: LastCapture = {
       capture_id: r.capture_id,
       state: r.state,
@@ -154,7 +188,7 @@ export default defineBackground(() => {
   }
 
   async function mark(via: MarkedWith) {
-    const r = await toOffscreen({ type: 'mark', via, swTime: Date.now() });
+    const r = await toOffscreen({ type: 'mark', via, swTime: Date.now(), offsetMs: await markOffsetMs() });
     if (r.phase === 'in') {
       await setBadge('IN', '#3DC300');
       await log('info', 'mark in', { via, frame: r.frame });
@@ -164,7 +198,7 @@ export default defineBackground(() => {
   }
 
   async function last30() {
-    return afterOut(await toOffscreen({ type: 'last30', swTime: Date.now() }));
+    return afterOut(await toOffscreen({ type: 'last30', swTime: Date.now(), offsetMs: await markOffsetMs() }));
   }
 
   /** ⌥⇧S on the focused tab. */
@@ -280,7 +314,7 @@ export default defineBackground(() => {
         if (await needArmed('Save last 30 s')) await last30();
       }
     } catch (e) {
-      await log('error', 'command failed', { command, error: String(e) });
+      await raiseAlert('CAPTURE_FAILED', `${command}: ${String((e as Error)?.message ?? e)}`);
     }
   });
 
@@ -315,6 +349,10 @@ export default defineBackground(() => {
     if (msg?.target !== 'background') return false;
     (async () => {
       switch (msg.type) {
+        case 'stream-ended':
+          // M4: the offscreen doc already stopped the capture; tell the user loudly.
+          await raiseAlert('CAPTURE_STREAM_ENDED', `Tab capture stopped (${msg.reason}). Re-arm with ⌥⇧S.`);
+          return { ok: true };
         case 'arm':
           return arm(msg.tabId, 'popup');
         case 'mark': {
@@ -335,6 +373,8 @@ export default defineBackground(() => {
             ok: true,
             status: await status(),
             lastCapture: (await chrome.storage.local.get('lastCapture')).lastCapture,
+            lastAlert: (await chrome.storage.local.get('lastAlert')).lastAlert,
+            storagePersisted: (await chrome.storage.local.get('storagePersisted')).storagePersisted,
             outbox: await outboxSummary(),
           };
         default:
@@ -351,6 +391,9 @@ export default defineBackground(() => {
       hotkey: (tabId: number) => chrome.tabs.get(tabId).then(onHotkey),
       mark,
       last30,
+      setMarkOffset: (ms: number) => chrome.storage.local.set({ mark_offset_ms: ms }),
+      failNextPut: () => toOffscreen({ type: 'test-fail-next-put' }),
+      endTrack: () => toOffscreen({ type: 'test-end-track' }),
       status,
       drain,
       download,

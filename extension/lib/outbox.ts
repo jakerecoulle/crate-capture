@@ -154,12 +154,14 @@ export async function sweep(now = Date.now()): Promise<{ reset: number; deleted:
   return { reset, deleted };
 }
 
-const NON_RETRYABLE = new Set([400, 409, 413, 415]);
+// 422 AUDIO_MISMATCH is "retryable" in the service contract, but the stored bytes never change, so a
+// re-POST can only fail again: the outbox treats it as final (review minor 6).
+const NON_RETRYABLE = new Set([400, 409, 413, 415, 422]);
 
 /**
  * Map an upload outcome to the next outbox state (spec §3.1).
- * 2xx → done. A body with error.retryable=false, or 400/409/413/415 → dead. Anything else
- * (422, 503, 507, 5xx, network errors) → pending, to be retried.
+ * 2xx → done. 400/409/413/415/422, or a body with error.retryable=false → dead. Anything else
+ * (503, 507, 5xx, network errors) → pending, to be retried.
  */
 export function classifyResponse(
   status: number | 'network',
@@ -169,6 +171,6 @@ export function classifyResponse(
   if (status >= 200 && status < 300) return { state: 'done' };
   const e = (body as { error?: { code?: string; message?: string; retryable?: boolean } } | undefined)?.error;
   const error: OutboxError = { code: e?.code ?? `HTTP_${status}`, message: e?.message ?? `HTTP ${status}`, status };
-  if (e?.retryable === false || (e?.retryable === undefined && NON_RETRYABLE.has(status))) return { state: 'dead', error };
+  if (status === 422 || e?.retryable === false || (e?.retryable === undefined && NON_RETRYABLE.has(status))) return { state: 'dead', error };
   return { state: 'pending', error };
 }
