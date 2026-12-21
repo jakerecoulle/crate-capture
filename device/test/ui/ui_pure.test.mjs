@@ -349,3 +349,16 @@ test("T100 analyze-request bodies the panel builds validate (region optional)", 
   assert.deepEqual(validate("analyze-request", { request_id: id, path: "/a b/c.wav" }), []);
   assert.deepEqual(validate("analyze-request", { request_id: id, path: "/a.wav", region: { start_s: 0.25, end_s: 8.25 } }), []);
 });
+
+test("legend: shared file has the five entries; the (i) toggle shows and hides it", async () => {
+  const { LEGEND, legendText } = await import("../../src/node/ui.mjs");
+  const fs = await import("node:fs");
+  const shared = JSON.parse(fs.readFileSync(new URL("../../../contracts/ui/legend.v1.json", import.meta.url), "utf8"));
+  assert.deepEqual(LEGEND, shared, "the panel reads the shared file, not its fallback");
+  assert.deepEqual(shared.items.map((i) => i.id), ["green", "yellow", "red", "service_down", "bundling"]);
+  const txt = legendText();
+  for (const s of ["confident: no banner", "check this: banner, no sound", "immediate banner, plus a sound if enabled",
+    "about 3 min", "within 10 s", "a red always gets its own banner"]) assert.ok(txt.includes(s), s);
+  assert.equal(render(baseState()).find((m) => m[0] === "legend")[1], "");
+  assert.equal(render(baseState({ legendOpen: true })).find((m) => m[0] === "legend")[1], txt);
+});

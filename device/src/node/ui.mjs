@@ -13,6 +13,7 @@
 // and sends "panel <widget> <args...>" to the patcher. See device/tools/f14_patcher.py.
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
+import fsSync from "node:fs";
 import { LEVELS, LEVEL_RGB, COLOR_INDEX, sanitizeName, checkPath, validateRequest } from "./plan.mjs";
 
 export const UI_VERSION = "f14-1";
@@ -34,6 +35,28 @@ export const KEY_TONICS = Object.freeze(["C", "Db", "D", "Eb", "E", "F", "F#", "
 export const KEY_NAMES = Object.freeze(KEY_TONICS.flatMap((t) => [`${t} major`, `${t} minor`]));
 export const AUDIO_EXT = Object.freeze(["wav", "wave", "aif", "aiff", "flac", "mp3", "m4a", "aac", "ogg", "caf"]);
 export const FAILED_TRACK_NAME = "? capture failed";
+// "What the colors mean" (the panel's (i) toggle). The text lives in contracts/ui/legend.v1.json so the
+// Chrome popup can reuse it; the copy below is only a fallback if that file is missing next to the device.
+const LEGEND_FALLBACK = { title: "What the colors mean", items: [
+  { icon: "🟢", label: "green", text: "confident: no banner." },
+  { icon: "🟡", label: "yellow", text: "check this: banner, no sound." },
+  { icon: "🔴", label: "red", text: "don't trust: immediate banner, plus a sound if enabled." },
+  { icon: "⚠️", label: "service down", text: "service down for about 3 min: banner." },
+  { icon: "🔔", label: "bundling", text: "captures within 10 s are bundled into one summary banner; a red always gets its own banner." },
+] };
+export function loadLegend(url = new URL("../../../contracts/ui/legend.v1.json", import.meta.url)) {
+  try {
+    const j = JSON.parse(fsSync.readFileSync(url, "utf8"));
+    if (j && Array.isArray(j.items) && j.items.every((i) => typeof i.text === "string")) return j;
+  } catch { /* fallback */ }
+  return LEGEND_FALLBACK;
+}
+export const LEGEND = loadLegend();
+// Plain-text form: the icon plus the word, so it still reads if the Max font has no emoji.
+export function legendText(legend = LEGEND) {
+  return [legend.title, ...legend.items.map((i) =>
+    `${i.icon ?? ""} ${i.text.toLowerCase().startsWith(String(i.label).toLowerCase()) ? "" : i.label + ": "}${i.text}`.replace(/\s+/g, " ").trim())].join("\n");
+}
 const ANALYSIS_FAILED_CODES = ["ANALYZER_UNAVAILABLE", "ANALYSIS_FAILED"];
 const SEP = " · ";
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -490,6 +513,7 @@ export function render(s) {
   out.push(["analysis", al.join("\n")]);
   out.push(["button", "apply", off(!!a.applyEnabled)]);
   out.push(["prompt", a.prompt ? a.prompt.text : ""]);
+  out.push(["legend", s.legendOpen ? legendText(s.legend ?? LEGEND) : ""]);
   return out;
 }
 
@@ -945,6 +969,7 @@ export function createUi({ brain, client, out = () => {}, config = {}, now = () 
       else if (l[i]) s.selected[tab] = l[i].capture_id;
       paint();
     },
+    toggleLegend(open) { s.legendOpen = open === undefined ? !s.legendOpen : !!open; paint(); return s.legendOpen; },
     ackBanner() { s.wrongGreen.acked = s.wrongGreen.count; s.lastError = null; paint(); },
     promptAnswer(yes) { const p = s.analysis.prompt; s.analysis.prompt = null; if (p && yes) return apply({ confirmed: true }); paint(); return Promise.resolve({ ok: false, error: "no" }); },
     setSupervisor(text) { s.supState = text; paint(); },
@@ -977,6 +1002,7 @@ export function attachToMax({ Max, brain, post = () => {} }) {
   guard("ui_apply", () => ui.apply());
   guard("ui_prompt", (yes) => ui.promptAnswer(String(yes) === "yes" || Number(yes) === 1));
   guard("ui_ack_banner", () => ui.ackBanner());
+  guard("ui_legend", (v) => ui.toggleLegend(v === undefined ? undefined : Number(v) === 1));
   guard("ui_refresh", () => ui.refresh());
   guard("sup_state", (...a) => ui.setSupervisor(a.join(" ")));
   ui.start().catch((e) => post("ERROR", `ui start: ${e?.stack ?? e}`));

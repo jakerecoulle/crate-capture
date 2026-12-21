@@ -1,0 +1,12 @@
+{
+  "schema": "legend/1",
+  "title": "What the colors mean",
+  "note": "Shared text for the device panel (F14) and the Chrome popup. Edit here only; both read this file.",
+  "items": [
+    {"id": "green", "icon": "🟢", "label": "green", "text": "confident: no banner."},
+    {"id": "yellow", "icon": "🟡", "label": "yellow", "text": "check this: banner, no sound."},
+    {"id": "red", "icon": "🔴", "label": "red", "text": "don't trust: immediate banner, plus a sound if enabled."},
+    {"id": "service_down", "icon": "⚠️", "label": "service down", "text": "service down for about 3 min: banner."},
+    {"id": "bundling", "icon": "🔔", "label": "bundling", "text": "captures within 10 s are bundled into one summary banner; a red always gets its own banner."}
+  ]
+}
