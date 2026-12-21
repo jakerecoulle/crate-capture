@@ -21,12 +21,17 @@ Change anything here and I'll adjust. Newest first.
 | 13 | Key 🟢 bar test on real songs (held-out half): wrong 🟢 keys fall **6.7% → 1.8%**, but songs with a 🟢 key fall **64% → 46%** (more 🟡). I'll apply it after F11 merges; you can loosen it later once your 100 labelled songs exist | R1 first | Medium: more 🟡 keys |
 | 14 | The "golden-signoff" GitHub label is how a change to your labelled songs gets approved. Right now only you and I can add it, so it isn't a fully independent check (no second reviewer on a free private repo). I added it once, to introduce the first baseline | Honest limit | Low |
 | 15 | If one upload keeps failing on the service side, it would block the uploads behind it (you'd see 🔴 within ~3 min, nothing lost). My call: after ~10 failed tries it moves to "failed uploads" (🔴, with a Retry button) and the rest continue. Builds in a later wave | Loud but stuck vs. loud and moving | Low |
+| 16 | **Key 🟢 bar raised** (margin 0.08 → 0.5): wrong 🟢 keys 6.7% → ~2–3%, fewer 🟢 keys (~46% of songs) | Item 13, applied | Medium |
+| 17 | Wave 2 fully merged (F6–F11). Wave 3 (F12–F17) building: real analysis, alerts, Live UI, installer, cloud copy, labelling page | — | — |
+| 18 | Installer never writes into your Ableton folders; it puts the device in Application Support and tells you to drag it into Live | Your project-safety worry | Low |
 
 ## Small decisions
 - Contract: the device now receives the clip length (`clip_len_s`) so it can check the last warp marker.
 - Explainer doc written: "How Crate Capture works", incl. a Max for Live primer.
 
 ## Needs you (nothing urgent)
+- Did a "Crate Capture test" macOS notification pop up overnight? The test said it was sent, but macOS can hide banners silently. If not: System Settings › Notifications › Script Editor → allow.
+- Should 🔴 alerts play a sound? (Default: no sound.)
 - Save 5 Samplette pages (File › Save Page As) so the Samplette reader is tested on real pages; until then it uses look-alike pages.
 - Run the 11 manual Chrome checks for F3 (I'll make a 5-minute checklist).
 - Tempo-97 listening rows in the device self-test (needs you to set Live's tempo).
