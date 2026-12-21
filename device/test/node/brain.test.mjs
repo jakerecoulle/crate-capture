@@ -303,29 +303,45 @@ test("R05 events queued while Node was down are all delivered once on start", as
 });
 
 // ------------------------------------------------------------------ T15 and replay
+// Node is killed after Live inserted but before any ack reached the service. Deterministic: every ack from
+// boot 1 is lost on the wire (matched by a header only boot 1 sends), so no ack of boot 1 can ever land.
 async function crashBeforeAck(n) {
-  const svc = await new FakeService().listen();
-  const instance = crypto.randomUUID();
-  const r1 = await rig({ svc, instance });
-  const evs = Array.from({ length: n }, () => r1.addCapture());
-  svc.fault((e) => e.path.endsWith("/ack"), "drop", 1000);
-  r1.brain.start();
-  await waitFor(() => r1.lom.sent.length === n || (r1.lom.sent.length >= 1 && ackReqs(svc).length >= 1), 5000);
-  await r1.brain.stop();                 // "kill -9" of Node: the pending ack is lost
-  svc.faults = [];
-  // Node restarts: a fresh brain and bridge, same Live set (same FakeLive), same instance (device-id file)
-  const lom2 = fakeLomBridge(r1.fake);
-  const brain2 = createBrain({ client: createClient({ baseUrl: svc.baseUrl }), lom: lom2, instance, config: FAST, log: () => {} });
+  const svc = await new FakeService({ holderSilenceS: 0.2 }).listen();
+  const dir = tmpLib();
+  const fake = new FakeLive({ files: {} });
+  const evs = Array.from({ length: n }, (_, i) => {
+    const p = path.join(dir, `c${i}`, "clip.wav");
+    fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, "x");
+    fake.files[p] = { lengthSec: 16.75 };
+    return svc.append("capture.insert", crypto.randomUUID(), insertPayload({ clip_path: p }));
+  });
+  svc.fault((e) => e.headers.brain === "1" && e.path.endsWith("/ack"), "drop", 1e9);
+  const boot1Fetch = (url, init) => fetch(url, { ...init, headers: { ...(init.headers ?? {}), "x-test-brain": "1" } });
+  const lom1 = fakeLomBridge(fake);
+  const brain1 = createBrain({ client: createClient({ baseUrl: svc.baseUrl, fetch: boot1Fetch }), lom: lom1,
+    instance: crypto.randomUUID(), config: FAST, log: () => {} });
+  brain1.start();
+  await waitFor(() => lom1.sent.length >= 1 && ackReqs(svc).some((a) => a.status === "drop"), 5000, "a lost ack");
+  await brain1.stop();                   // "kill -9" of Node
+  assert.equal(evs.filter((e) => svc.ackOf(e.seq)).length, 0, "boot 1 delivered no ack");
+  // Node restarts (B2: new per-boot instance; the old lease expires), same Live set, a fresh lom.js bridge
+  const lom2 = fakeLomBridge(fake);
+  const brain2 = createBrain({ client: createClient({ baseUrl: svc.baseUrl }), lom: lom2, instance: crypto.randomUUID(),
+    config: { ...FAST, holderSilenceS: 0.2 }, log: () => {} });
   brain2.start();
   await waitFor(() => evs.every((e) => svc.ackOf(e.seq)), 8000, "acks after restart");
   await brain2.stop(); await svc.close();
-  return { evs, svc, fake: r1.fake, sent1: r1.lom.sent.length };
+  return { evs, svc, fake, sent1: lom1.sent.length, sent2: lom2.sent };
 }
 
 test("D01/A06/T15 device crash after insert, before ack: redelivery acks duplicate; one track", async () => {
-  const { evs, svc, fake } = await crashBeforeAck(1);
+  const { evs, svc, fake, sent2 } = await crashBeforeAck(1);
   assert.equal(svc.ackOf(evs[0].seq).status, "duplicate");
   assert.equal(newTracks(fake).length, 1);
+  // the duplicate was found by reading Live back (find_clip_by_path on the capture's own clip path), not by timing
+  assert.equal(sent2[0].ops[0][0], "find_clip_by_path");
+  assert.ok(sent2[0].ops[0][1].includes(evs[0].payload.clip_path.split("/").at(-2)));
+  assert.equal(svc.ackOf(evs[0].seq).readback.file_path, evs[0].payload.clip_path);
 });
 
 test("D05 replay after a crash: every capture ends inserted|duplicate, exactly one track each", async () => {

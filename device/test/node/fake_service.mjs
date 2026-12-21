@@ -66,13 +66,19 @@ export class FakeService {
 
   async handle(req, res) {
     const url = new URL(req.url, "http://x");
+    // The log entry and the fault decision are made when the request ARRIVES, before the body is read.
+    // (Deciding after the body read let a test clear its faults in between, so a "dropped" ack landed: CI D01 flake.)
+    const entry = { t: this.now(), method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams),
+      body: null, headers: { origin: req.headers.origin ?? null, brain: req.headers["x-test-brain"] ?? null } };
+    this.log.push(entry);
+    const f = this.faults.find((x) => x.times > 0 && x.pred(entry));
+    if (f) f.times--;
+    if (f?.action === "drop") { entry.status = "drop"; req.socket.destroy(); return; }
     let body = "";
-    for await (const c of req) body += c;
+    try { for await (const c of req) body += c; } catch { entry.status = "aborted"; return; }
     let json = null;
     try { json = body ? JSON.parse(body) : null; } catch { json = undefined; }
-    const entry = { t: this.now(), method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams),
-      body: json, headers: { origin: req.headers.origin ?? null } };
-    this.log.push(entry);
+    entry.body = json;
     const send = (status, obj) => {
       entry.status = status;
       if (res.destroyed) return;
@@ -81,10 +87,7 @@ export class FakeService {
     };
     const err = (status, code, message, retryable = false) => send(status, { error: { code, message, retryable } });
 
-    const f = this.faults.find((x) => x.times > 0 && x.pred(entry));
     if (f) {
-      f.times--;
-      if (f.action === "drop") { entry.status = "drop"; req.socket.destroy(); return; }
       if (f.action === "garbage") { entry.status = 200; res.writeHead(200, { "content-type": "text/html" }); res.end("<html>oops"); return; }
       if (f.action.stallMs) { await new Promise((r) => setTimeout(r, f.action.stallMs)); if (res.destroyed) return; }
       else return send(f.action.status, f.action.body ?? { error: { code: "INTERNAL", message: "fault", retryable: true } });
