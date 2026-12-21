@@ -88,15 +88,18 @@ def run_all(snaps: list[Snapshot], th: Thresholds, meta: str = "") -> list[ClipE
     return out
 
 
-def _choose(cands: list[tuple[tuple, DimStats]]) -> tuple[tuple, DimStats] | None:
+def _choose(cands: list[tuple[tuple, DimStats]], current: tuple) -> tuple[tuple, DimStats] | None:
+    """Most greens with a tuning-half rate <= 5%; ties go to the smallest change from the current values."""
     ok = [c for c in cands if c[1].green and (c[1].rate or 0.0) <= SER_MAX]
     if not ok:
         return None
-    return max(ok, key=lambda c: (c[1].green, [-x for x in c[0]]))  # most greens; ties -> the looser knobs
+    return max(
+        ok, key=lambda c: (c[1].green, -sum(abs(a - b) / b for a, b in zip(c[0], current, strict=True)))
+    )
 
 
 def sweep(
-    snaps: list[Snapshot], th: Thresholds, dim: str, grid: list[tuple], apply
+    snaps: list[Snapshot], th: Thresholds, dim: str, grid: list[tuple], apply, current: tuple
 ) -> tuple[list[list[Any]], dict[str, Any]]:
     tune = [s for s in snaps if is_tuning(s.clip_id)]
     hold = [s for s in snaps if not is_tuning(s.clip_id)]
@@ -105,7 +108,7 @@ def sweep(
         st = dim_stats(run_all(tune, apply(th, knobs)), dim)
         cands.append((knobs, st))
         rows.append([*knobs, *st.row("tune")[1:]])
-    pick = _choose(cands)
+    pick = _choose(cands, current)
     out: dict[str, Any] = {"feasible": pick is not None}
     if pick is None:  # report the lowest-rate point instead
         pick = min(cands, key=lambda c: ((c[1].rate if c[1].rate is not None else 1.0), -c[1].green))
@@ -196,7 +199,8 @@ def calibrate(snaps: list[Snapshot], th: Thresholds) -> tuple[list[str], dict[st
         ("key", list(itertools.product(KEY_MARGINS, KEY_VOTES)), key_apply, ("margin_min", "vote_min")),
         ("bpm", list(itertools.product(BPM_C_ES, BPM_DRIFT)), bpm_apply, ("c_es_min", "drift_max")),
     ):
-        grid_rows, pick = sweep(snaps, th, dim, grid, apply)
+        current = tuple(getattr(getattr(th, dim), n) for n in names)
+        grid_rows, pick = sweep(snaps, th, dim, grid, apply, current)
         L += ["", f"### {dim}: sweep of {', '.join(names)} (tuning half)", ""]
         L += _table([*names, "labelled", "green", "green %", "wrong-green", "rate", "CP95 upper"], grid_rows)
         knobs = dict(zip(names, pick["knobs"], strict=True))

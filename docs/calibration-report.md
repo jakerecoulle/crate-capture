@@ -91,4 +91,148 @@ No silver rows.
 
 ## Secondary datasets (never gated)
 
-Not included in this run (pass `--secondary`).
+Public datasets (GiantSteps). EDM only; secondary evidence. Per-dimension levels; the clip level also needs the downbeat.
+
+| dimension | labelled | green | green % | wrong-green | wrong-green rate | CP95 upper | accuracy (all levels) |
+|---|---|---|---|---|---|---|---|
+| bpm | 542 | 244 | 45.0% | 1 | 0.4% | 1.9% | 93.9% |
+| key | 476 | 299 | 62.8% | 20 | 6.7% | 9.6% | 79.0% |
+| clip | 596 | 115 | 19.3% | 8 | 7.0% | 12.2% | 78.9% |
+
+## Calibration proposal (secondary data; not committed to thresholds.toml)
+
+Data: 600 clips. Split by a fixed hash of the clip id: 304 tuning, 296 held out.
+
+### Production thresholds (per dimension, no metadata)
+
+| scenario | labelled | green | green % | wrong-green | rate | CP95 upper |
+|---|---|---|---|---|---|---|
+| bpm | 542 | 244 | 45.0% | 1 | 0.4% | 1.9% |
+| key | 476 | 299 | 62.8% | 20 | 6.7% | 9.6% |
+| key + Beatport key as metadata | 476 | 173 | 36.3% | 17 | 9.8% | 14.4% |
+| bpm + Beatport BPM as metadata (GS tempo v2 subset) | 43 | 8 | 18.6% | 0 | 0.0% | 31.2% |
+| bpm, GS tempo v2 labels only | 43 | 8 | 18.6% | 0 | 0.0% | 31.2% |
+
+Key wrong-greens at production thresholds:
+
+| clip | label | result | relation |
+|---|---|---|---|
+| giantsteps_key/1041574 | Ab major | C minor | other |
+| giantsteps_key/1140027 | G minor | C minor | fifth |
+| giantsteps_key/1234752 | B minor | D major | relative |
+| giantsteps_key/1316308 | F minor | C minor | fifth |
+| giantsteps_key/1814469 | E minor | F minor | other |
+| giantsteps_key/1904501 | A minor | D minor | fifth |
+| giantsteps_key/2673157 | Bb minor | B minor | other |
+| giantsteps_key/2676506 | C minor | F minor | fifth |
+| giantsteps_key/3116329 | G minor | D minor | fifth |
+| giantsteps_key/3172588 | B minor | F# minor | fifth |
+| giantsteps_key/3228297 | B minor | A major | other |
+| giantsteps_key/3262951 | C minor | Eb major | relative |
+| giantsteps_key/3313070 | B minor | D major | relative |
+| giantsteps_key/3397932 | D minor | A minor | fifth |
+| giantsteps_key/3467773 | Bb minor | Db major | relative |
+| giantsteps_key/3526370 | D minor | Bb major | other |
+| giantsteps_key/3568438 | Ab major | C minor | other |
+| giantsteps_key/3625787 | G minor | C minor | fifth |
+| giantsteps_key/4014749 | C minor | G minor | fifth |
+| giantsteps_key/4325645 | C minor | Bb major | other |
+
+BPM wrong-greens at production thresholds:
+
+| clip | label | result | ratio |
+|---|---|---|---|
+| giantsteps_key/3409548 | 99.0 | 147.99 | 1.495 |
+
+Octave-risk band [70, 95] BPM (OCTAVE_AMBIGUOUS): 13 labelled clips capped at yellow; 8 were really wrong (caught), 5 were right (false alarms).
+
+### key: sweep of margin_min, vote_min (tuning half)
+
+| margin_min | vote_min | labelled | green | green % | wrong-green | rate | CP95 upper |
+|---|---|---|---|---|---|---|---|
+| 0.08 | 0.6 | 240 | 147 | 61.3% | 12 | 8.2% | 12.9% |
+| 0.08 | 0.7 | 240 | 140 | 58.3% | 12 | 8.6% | 13.5% |
+| 0.08 | 0.8 | 240 | 124 | 51.7% | 9 | 7.3% | 12.3% |
+| 0.08 | 0.9 | 240 | 107 | 44.6% | 5 | 4.7% | 9.6% |
+| 0.08 | 1.0 | 240 | 81 | 33.8% | 2 | 2.5% | 7.6% |
+| 0.1 | 0.6 | 240 | 146 | 60.8% | 12 | 8.2% | 13.0% |
+| 0.1 | 0.7 | 240 | 139 | 57.9% | 12 | 8.6% | 13.6% |
+| 0.1 | 0.8 | 240 | 124 | 51.7% | 9 | 7.3% | 12.3% |
+| 0.1 | 0.9 | 240 | 107 | 44.6% | 5 | 4.7% | 9.6% |
+| 0.1 | 1.0 | 240 | 81 | 33.8% | 2 | 2.5% | 7.6% |
+| 0.15 | 0.6 | 240 | 145 | 60.4% | 11 | 7.6% | 12.2% |
+| 0.15 | 0.7 | 240 | 138 | 57.5% | 11 | 8.0% | 12.8% |
+| 0.15 | 0.8 | 240 | 123 | 51.2% | 8 | 6.5% | 11.4% |
+| 0.15 | 0.9 | 240 | 107 | 44.6% | 5 | 4.7% | 9.6% |
+| 0.15 | 1.0 | 240 | 81 | 33.8% | 2 | 2.5% | 7.6% |
+| 0.2 | 0.6 | 240 | 143 | 59.6% | 11 | 7.7% | 12.4% |
+| 0.2 | 0.7 | 240 | 137 | 57.1% | 11 | 8.0% | 12.9% |
+| 0.2 | 0.8 | 240 | 122 | 50.8% | 8 | 6.6% | 11.5% |
+| 0.2 | 0.9 | 240 | 107 | 44.6% | 5 | 4.7% | 9.6% |
+| 0.2 | 1.0 | 240 | 81 | 33.8% | 2 | 2.5% | 7.6% |
+| 0.25 | 0.6 | 240 | 139 | 57.9% | 10 | 7.2% | 11.9% |
+| 0.25 | 0.7 | 240 | 134 | 55.8% | 10 | 7.5% | 12.3% |
+| 0.25 | 0.8 | 240 | 121 | 50.4% | 8 | 6.6% | 11.6% |
+| 0.25 | 0.9 | 240 | 107 | 44.6% | 5 | 4.7% | 9.6% |
+| 0.25 | 1.0 | 240 | 81 | 33.8% | 2 | 2.5% | 7.6% |
+| 0.3 | 0.6 | 240 | 134 | 55.8% | 10 | 7.5% | 12.3% |
+| 0.3 | 0.7 | 240 | 132 | 55.0% | 10 | 7.6% | 12.5% |
+| 0.3 | 0.8 | 240 | 121 | 50.4% | 8 | 6.6% | 11.6% |
+| 0.3 | 0.9 | 240 | 107 | 44.6% | 5 | 4.7% | 9.6% |
+| 0.3 | 1.0 | 240 | 81 | 33.8% | 2 | 2.5% | 7.6% |
+| 0.4 | 0.6 | 240 | 124 | 51.7% | 8 | 6.5% | 11.3% |
+| 0.4 | 0.7 | 240 | 123 | 51.2% | 8 | 6.5% | 11.4% |
+| 0.4 | 0.8 | 240 | 118 | 49.2% | 7 | 5.9% | 10.9% |
+| 0.4 | 0.9 | 240 | 106 | 44.2% | 4 | 3.8% | 8.4% |
+| 0.4 | 1.0 | 240 | 81 | 33.8% | 2 | 2.5% | 7.6% |
+| 0.5 | 0.6 | 240 | 109 | 45.4% | 5 | 4.6% | 9.4% |
+| 0.5 | 0.7 | 240 | 109 | 45.4% | 5 | 4.6% | 9.4% |
+| 0.5 | 0.8 | 240 | 108 | 45.0% | 5 | 4.6% | 9.5% |
+| 0.5 | 0.9 | 240 | 101 | 42.1% | 4 | 4.0% | 8.8% |
+| 0.5 | 1.0 | 240 | 80 | 33.3% | 2 | 2.5% | 7.7% |
+| 0.6 | 0.6 | 240 | 91 | 37.9% | 3 | 3.3% | 8.3% |
+| 0.6 | 0.7 | 240 | 91 | 37.9% | 3 | 3.3% | 8.3% |
+| 0.6 | 0.8 | 240 | 91 | 37.9% | 3 | 3.3% | 8.3% |
+| 0.6 | 0.9 | 240 | 89 | 37.1% | 3 | 3.4% | 8.5% |
+| 0.6 | 1.0 | 240 | 75 | 31.2% | 2 | 2.7% | 8.2% |
+
+**Proposed `[key]` margin_min = 0.5, vote_min = 0.6**
+
+| scenario | labelled | green | green % | wrong-green | rate | CP95 upper |
+|---|---|---|---|---|---|---|
+| tuning half | 240 | 109 | 45.4% | 5 | 4.6% | 9.4% |
+| held-out half | 236 | 109 | 46.2% | 2 | 1.8% | 5.7% |
+| all clips (tuned on this set; optimistic) | 476 | 218 | 45.8% | 7 | 3.2% | 5.9% |
+
+### bpm: sweep of c_es_min, drift_max (tuning half)
+
+| c_es_min | drift_max | labelled | green | green % | wrong-green | rate | CP95 upper |
+|---|---|---|---|---|---|---|---|
+| 1.5 | 0.02 | 276 | 137 | 49.6% | 1 | 0.7% | 3.4% |
+| 1.5 | 0.015 | 276 | 137 | 49.6% | 1 | 0.7% | 3.4% |
+| 1.5 | 0.01 | 276 | 137 | 49.6% | 1 | 0.7% | 3.4% |
+| 1.5 | 0.005 | 276 | 131 | 47.5% | 0 | 0.0% | 2.3% |
+| 2.0 | 0.02 | 276 | 114 | 41.3% | 1 | 0.9% | 4.1% |
+| 2.0 | 0.015 | 276 | 114 | 41.3% | 1 | 0.9% | 4.1% |
+| 2.0 | 0.01 | 276 | 114 | 41.3% | 1 | 0.9% | 4.1% |
+| 2.0 | 0.005 | 276 | 109 | 39.5% | 0 | 0.0% | 2.7% |
+| 2.5 | 0.02 | 276 | 89 | 32.2% | 0 | 0.0% | 3.3% |
+| 2.5 | 0.015 | 276 | 89 | 32.2% | 0 | 0.0% | 3.3% |
+| 2.5 | 0.01 | 276 | 89 | 32.2% | 0 | 0.0% | 3.3% |
+| 2.5 | 0.005 | 276 | 86 | 31.2% | 0 | 0.0% | 3.4% |
+| 3.0 | 0.02 | 276 | 56 | 20.3% | 0 | 0.0% | 5.2% |
+| 3.0 | 0.015 | 276 | 56 | 20.3% | 0 | 0.0% | 5.2% |
+| 3.0 | 0.01 | 276 | 56 | 20.3% | 0 | 0.0% | 5.2% |
+| 3.0 | 0.005 | 276 | 54 | 19.6% | 0 | 0.0% | 5.4% |
+| 3.5 | 0.02 | 276 | 26 | 9.4% | 0 | 0.0% | 10.9% |
+| 3.5 | 0.015 | 276 | 26 | 9.4% | 0 | 0.0% | 10.9% |
+| 3.5 | 0.01 | 276 | 26 | 9.4% | 0 | 0.0% | 10.9% |
+| 3.5 | 0.005 | 276 | 25 | 9.1% | 0 | 0.0% | 11.3% |
+
+**Proposed `[bpm]` c_es_min = 1.5, drift_max = 0.02**
+
+| scenario | labelled | green | green % | wrong-green | rate | CP95 upper |
+|---|---|---|---|---|---|---|
+| tuning half | 276 | 137 | 49.6% | 1 | 0.7% | 3.4% |
+| held-out half | 266 | 107 | 40.2% | 0 | 0.0% | 2.8% |
+| all clips (tuned on this set; optimistic) | 542 | 244 | 45.0% | 1 | 0.4% | 1.9% |
