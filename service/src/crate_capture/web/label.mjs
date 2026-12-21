@@ -438,7 +438,14 @@ async function save() {
   const it = S.item;
   if (!it || $('save').disabled || S.saving) return;
   const a = S.answers;
-  const draft = buildReview({ reviewId: 'x', captureId: it.capture_id, bpm: a.bpm, key: a.key, downbeatOk: a.downbeatOk });
+  const draft = buildReview({
+    reviewId: 'x',
+    captureId: it.capture_id,
+    bpm: a.bpm,
+    key: a.key,
+    downbeatOk: a.downbeatOk,
+    group: it.group,
+  });
   if (!draft) return;
   const json = JSON.stringify({ ...draft, review_id: undefined });
   const id = S.pending && S.pending.json === json ? S.pending.id : crypto.randomUUID();

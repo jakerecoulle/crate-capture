@@ -109,4 +109,6 @@ test('T07 nothing answered posts nothing; unanswered parts are skip', () => {
   assert.deepEqual(b, { review_id: 'r', capture_id: 'c', path: null, source: 'label_page', bpm_verdict: 'double', key_verdict: 'skip' });
   const d = buildReview({ reviewId: 'r', captureId: 'c', downbeatOk: false });
   assert.equal(d.downbeat_ok, false);
+  assert.equal(buildReview({ reviewId: 'r', captureId: 'c', downbeatOk: true, group: 'audit' }).source, 'audit');
+  assert.equal(buildReview({ reviewId: 'r', captureId: 'c', downbeatOk: true, group: 'needs_review' }).source, 'label_page');
 });

@@ -183,13 +183,14 @@ export function keyChoices(shownKey, candidates = []) {
 }
 
 /** A review/1 body from the page's answers; null when nothing was answered. */
-export function buildReview({ reviewId, captureId, bpm, key, downbeatOk }) {
+export function buildReview({ reviewId, captureId, bpm, key, downbeatOk, group }) {
   if (!bpm && !key && typeof downbeatOk !== 'boolean') return null;
   const body = {
     review_id: reviewId,
     capture_id: captureId,
     path: null,
-    source: 'label_page',
+    // an audit item answered on the page is still the audit sample (counts in /status.audit, gold "audit")
+    source: group === 'audit' ? 'audit' : 'label_page',
     bpm_verdict: 'skip',
     key_verdict: 'skip',
     ...(bpm || {}),
