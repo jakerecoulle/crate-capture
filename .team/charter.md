@@ -41,3 +41,4 @@ R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
 - 2026-12-20 — R6/R9 (Q10, Q14): "off the critical path" = sync never delays track insertion; "no data loss" = the service persists the WAV + metadata to disk before acknowledging a capture, and every acknowledged capture eventually reaches the sync folder.
 - 2026-12-20 — R1/R3 can reach "tested" on synthetic fixtures; "verified" needs the user's hand-labeled golden set (user asked later, once the labeling tool exists).
 - 2026-12-20 — User chose: team-pm agent (Sonnet) owns GitHub epics (label) + stories (sub-issues) + Project board; agents comment at key milestones. PM 'plan' job runs after design review.
+- 2026-12-20 — Top-level contracts/ folder for shared JSON schemas: accepted. Half/double BPM or relative key agreement is never green (consistent with R1 'wrong'). Samplette metadata can lower but never alone raise to green.
