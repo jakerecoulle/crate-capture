@@ -34,7 +34,7 @@ inlets = 1;
 outlets = 1;
 
 var ENGINE = (typeof jsarguments !== "undefined" && jsarguments.length > 1) ? String(jsarguments[1]) : "unknown";
-var VERSION = "f2-1";
+var VERSION = "f2-2";
 var TOL_S = 0.002;          // marker sample_time tolerance (2 ms)
 var TOL_BEAT = 1e-6;        // marker beat_time tolerance
 var WARP_RETRY_MS = 100;    // re-read warping every 100 ms ...
@@ -198,6 +198,9 @@ function validate(req) {
         if (op[0] === "find_clip_by_path" && mode === "insert" && path0 === null) { path0 = op[1]; }
         if (op[0] === "create_audio_clip" && path0 !== null && op[3] !== path0) { return "create_audio_clip path differs from find_clip_by_path"; }
         if (op[0] === "add_warp_marker") {
+            if (!counts.set_warping || !counts.remove_existing_warp_markers) {
+                return "op " + i + " add_warp_marker needs set_warping and remove_existing_warp_markers before it";
+            }
             if (op[3] < 0) { return "op " + i + " sample_time < 0"; }
             if (lastMarker && !(op[2] > lastMarker[0] && op[3] > lastMarker[1])) {
                 return "op " + i + " warp markers must strictly increase in beat_time and sample_time";
@@ -300,10 +303,30 @@ function findClipByPath(path) {
 // Converge the clip's markers to exactly the planned set (see header: min-2 rule and
 // no-op adds on occupied beats). Extras are only removed when this op list replaced
 // the markers (remove_existing_warp_markers).
+// Live always reports a tail pseudo-marker exactly 1/32 beat after the last real marker,
+// spaced at Live's own guessed tempo. It cannot be removed and it moves with the last
+// marker (Live 12.4.16 SELFTEST, 2026-12-20). It is not an extra marker.
+var TAIL_BEATS = 0.03125;
+function lastBeat(planned) {
+    var b = -Infinity;
+    for (var i = 0; i < planned.length; i++) { if (planned[i].beat_time > b) { b = planned[i].beat_time; } }
+    return b;
+}
+function isTail(m, planned) {
+    return planned.length > 0 && Math.abs(m.beat_time - (lastBeat(planned) + TAIL_BEATS)) < TOL_BEAT;
+}
 function unmatched(list, planned) {
-    var out = [];
-    for (var i = 0; i < list.length; i++) { if (indexOfMarker(planned, list[i]) < 0) { out.push(list[i]); } }
+    var out = [], tailSeen = false;
+    for (var i = 0; i < list.length; i++) {
+        if (indexOfMarker(planned, list[i]) >= 0) { continue; }
+        if (!tailSeen && isTail(list[i], planned)) { tailSeen = true; continue; }   // exactly one ignored
+        out.push(list[i]);
+    }
     return out;
+}
+function tailOf(list, planned) {
+    for (var i = 0; i < list.length; i++) { if (isTail(list[i], planned)) { return list[i]; } }
+    return null;
 }
 function missing(list, planned) {
     var out = [];
@@ -315,14 +338,14 @@ function reconcile(ex) {
     for (r = 0; r < RECONCILE_ROUNDS; r++) {
         var list = readMarkers(clip);
         var miss = missing(list, planned);
-        var extra = ex.replace ? unmatched(list, planned) : [];
+        var extra = unmatched(list, planned);
         if (miss.length === 0 && extra.length === 0) { break; }
         var before = list.length + ":" + miss.length + ":" + extra.length;
         var i;
         for (i = 0; i < miss.length; i++) {
             if (!hasBeat(list, miss[i].beat_time)) { addMarker(ex, clip, miss[i]); list = readMarkers(clip); }
         }
-        if (ex.replace) {
+        {
             // extras sitting on a planned beat first: they block that add
             extra = unmatched(list, planned);
             extra.sort(function (a, b) { return (hasBeat(planned, b.beat_time) ? 1 : 0) - (hasBeat(planned, a.beat_time) ? 1 : 0); });
@@ -337,8 +360,8 @@ function reconcile(ex) {
             }
             list = readMarkers(clip);
         }
-        var after = list.length + ":" + missing(list, planned).length + ":" + (ex.replace ? unmatched(list, planned).length : 0);
-        if (ex.replace && after === before && !helper && planned.length >= 2 && missing(list, planned).length > 0) {
+        var after = list.length + ":" + missing(list, planned).length + ":" + unmatched(list, planned).length;
+        if (after === before && !helper && planned.length >= 2 && missing(list, planned).length > 0) {
             // Stuck at Live's 2-marker floor: a blocking marker can't be removed and a planned
             // add is refused (occupied beat or out of order). Add a helper halfway between the
             // first two markers (always free and in order) so the blocker can go; the helper
@@ -358,9 +381,19 @@ var HANDLERS = {
         var f = findClipByPath(op[1]);
         ex.scanMs = now() - t0;
         if (f) {
+            // Dedupe only on a previous SUCCESS (review M3): the found clip must match what this
+            // op list would produce. A clip left by a failed attempt (red, " !", wrong markers)
+            // is reported as PREVIOUS_INSERT_FAILED; it is never edited and never duplicated.
             ex.found = f;
             ex.clipId = f.clipId; ex.trackId = f.trackId;
-            ex.status = "duplicate";
+            expectFromOps(ex);
+            var rb = readback(ex);
+            ex.rb = rb;
+            if (rb.ok) { ex.status = "duplicate"; }
+            else {
+                ex.status = "failed";
+                ex.error = { code: "PREVIOUS_INSERT_FAILED", message: "clip for " + op[1] + " exists from a failed attempt: " + rb.failed.join("; ") };
+            }
             return { stop: true };
         }
     },
@@ -409,7 +442,12 @@ var HANDLERS = {
         var c = clipObj(ex);
         if (!hasBeat(readMarkers(c), m.beat_time)) { addMarker(ex, c, m); }
     },
-    set_clip_color: function (ex, op) { mutSet(ex, "clip", clipObj(ex), "color", op[2]); ex.color = op[2]; },
+    set_clip_color: function (ex, op) {
+        var c = clipObj(ex);
+        mutSet(ex, "clip", c, "color", op[2]); ex.color = op[2];
+        // the palette snap, read before any failure marking can recolour the clip (m6)
+        ex.colorIndexSet = num(c.get("color_index"));
+    },
     set_clip_name: function (ex, op) { mutSet(ex, "clip", clipObj(ex), "name", op[2]); ex.clipName = op[2]; },
     readback: function (ex, op) {
         ex.level = op[1].level;
@@ -451,10 +489,11 @@ function readback(ex) {
     if (ex.planned.length) {
         var miss = missing(rb.warp_markers, ex.planned);
         chk("markers", miss.length === 0, miss.length ? "missing " + fmtMarkers(miss) + " have " + fmtMarkers(rb.warp_markers) : ex.planned.length + " ok", true);
-        if (ex.replace) {
-            // Clarification 2026-12-20: the marker set must EQUAL the plan. A leftover Live
+        {
+            // Clarification 2026-12-20: the marker set must EQUAL the plan (always, M4). A leftover Live
             // auto marker keeps a guessed tempo, so it is a failure (EXTRA_MARKER).
             rb.extra_markers = unmatched(rb.warp_markers, ex.planned);
+            rb.tail_marker = tailOf(rb.warp_markers, ex.planned);
             chk("markers_equal_plan", rb.extra_markers.length === 0,
                 rb.extra_markers.length ? "EXTRA_MARKER " + fmtMarkers(rb.extra_markers) : rb.warp_markers.length + " == " + ex.planned.length, true);
         }
@@ -462,15 +501,16 @@ function readback(ex) {
     return rb;
 }
 
-function plainReadback(ex) {
-    // readback of a clip we did not create (duplicate): report, no checks
-    var c = clipObj(ex), idx = trackIndex(ex.trackId);
-    return {
-        track_name: idx >= 0 ? joinStr(api("live_set tracks " + idx).get("name")) : null,
-        clip_name: joinStr(c.get("name")), color: num(c.get("color")), color_index: num(c.get("color_index")),
-        warping: num(c.get("warping")), warp_markers: readMarkers(c), file_path: joinStr(c.get("file_path")),
-        location: ex.found ? { track: ex.found.track, slot: ex.found.slot } : null, checks: []
-    };
+// Expected state of the clip, derived from the op list (used to verify a found duplicate).
+function expectFromOps(ex) {
+    for (var i = 0; i < ex.ops.length; i++) {
+        var op = ex.ops[i];
+        if (op[0] === "set_clip_name") { ex.clipName = op[2]; }
+        if (op[0] === "create_audio_clip") { ex.filePath = op[3]; }
+        if (op[0] === "set_warping") { ex.warpingSet = true; }
+        if (op[0] === "add_warp_marker") { ex.planned.push({ beat_time: op[2], sample_time: op[3] }); }
+        if (op[0] === "readback") { ex.level = op[1].level; }
+    }
 }
 
 // After a failure once the clip exists: keep it, make it loud (R1): red, name ends " !".
@@ -527,14 +567,18 @@ function finish(ex) {
     if (!ex.status) { ex.status = ex.mode === "apply" ? "applied" : "inserted"; }
     var res = { id: ex.id, status: ex.status, engine: ENGINE, version: VERSION, timing_ms: now() - ex.t0 };
     if (ex.error) { res.error = ex.error; }
-    if (ex.status === "duplicate") {
-        try { res.readback = plainReadback(ex); } catch (e) { res.readback = null; }
-    } else if (ex.rb) {
+    if (ex.rb) {
         var rb = ex.rb;
         res.readback = { track_name: rb.track_name, clip_name: rb.clip_name, color: rb.color, color_index: rb.color_index,
             warping: rb.warping, warp_markers: rb.warp_markers, file_path: rb.file_path, checks: rb.checks,
-            extra_markers: rb.extra_markers };
+            extra_markers: rb.extra_markers, tail_marker: rb.tail_marker || null };
+        if (ex.found) { res.readback.location = { track: ex.found.track, slot: ex.found.slot }; }
+    } else if (ex.trackOwned) {
+        // e.g. CLIP_CREATE_FAILED: report the flagged track so F8 can tell the user (review m3)
+        var ti = trackIndex(ex.trackId);
+        res.readback = { track_id: ex.trackId, track_name: ti >= 0 ? joinStr(api("live_set tracks " + ti).get("name")) : null, checks: [] };
     }
+    if (ex.colorIndexSet !== undefined) { res.color_index_set = ex.colorIndexSet; }
     res.stats = { reconcile_rounds: ex.rounds, scan_ms: ex.scanMs === undefined ? null : ex.scanMs,
         markers_left_after_remove: ex.leftAfterRemove === undefined ? null : ex.leftAfterRemove };
     ex.done(res);
@@ -548,8 +592,9 @@ function bindSelected(ex) {
     ex.clipId = Number(c.id); ex.clipOwned = true;   // owned for this user-started Apply only
     var needsReplace = false;
     for (var i = 0; i < ex.ops.length; i++) { if (ex.ops[i][0] === "remove_existing_warp_markers") { needsReplace = true; } }
-    if (needsReplace && readMarkers(c).length > 2 && ex.req.confirm_replace !== true) {
-        fail("NEEDS_CONFIRM", "clip has " + readMarkers(c).length + " warp markers; confirm_replace required");
+    var real = Math.max(0, readMarkers(c).length - 1);   // minus Live's tail pseudo-marker
+    if (needsReplace && real > 2 && ex.req.confirm_replace !== true) {
+        fail("NEEDS_CONFIRM", "clip has " + real + " warp markers; confirm_replace required");
     }
 }
 
@@ -725,8 +770,10 @@ function nextFixture() {
         } else {
             stCheck(label + " " + res.status, false, res.error ? res.error.code + " " + res.error.message : "");
         }
-        stLog("RECORD " + f.level + " color " + rb.color + " (set " + f.color_rgb + ") color_index=" + rb.color_index);
-        ST.results.push({ level: f.level, status: res.status, color_index: rb.color_index });
+        // the index read right after set_clip_color (inserted) or from the verified clip (duplicate)
+        var ci = res.color_index_set !== undefined ? res.color_index_set : (res.status === "duplicate" ? rb.color_index : null);
+        stLog("RECORD " + f.level + " color_index=" + ci + " (set rgb " + f.color_rgb + ")");
+        ST.results.push({ level: f.level, status: res.status, color_index: ci });
         nextFixture();
     });
 }

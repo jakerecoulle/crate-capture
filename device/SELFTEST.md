@@ -11,7 +11,7 @@ git hash-object device/CrateCapture.amxd      # build hash for the table
 
 ## Run
 1. **Remove the S2 spike device from every open set.** It holds UDP port 47011 (`lsof -nP -iUDP:47011` should list nothing).
-2. In Live, open **File › New Live Set** and set the tempo to **120**. Add one MIDI track, so the set has 3 tracks before the test.
+2. In Live, open **File › New Live Set** (your template, with any number of tracks, is fine) and set the tempo to **120**. Use a fresh set: red test tracks left by an earlier failed run make the next run report `PREVIOUS_INSERT_FAILED` until you delete them.
 3. Drag `device/CrateCapture.amxd` from Finder onto the Master track (or any audio track). Leave it in `device/`, because it loads `lom.js` and `fixtures/` from that folder.
 4. Run `python3 device/tools/m1_insert.py selftest`, or click **Self-test** on the device. The driver prints every line and exits 0 only on `ALL PASS`. The device writes `device/selftest-results.log` either way.
    - If a line says `manifest unreadable`, run `python3 device/tools/m1_insert.py selftest --inline`.
@@ -20,14 +20,16 @@ git hash-object device/CrateCapture.amxd      # build hash for the table
 6. Run step 4 again **without deleting anything**. Expect 3 × `duplicate (second run)` and `no new track on duplicate`.
 7. Listen with the metronome on: loop 8 bars on each new clip. The high click must land on every bar line.
 8. Set the tempo to **97**. Listen again (the clips are warped, so they must follow). Then, in a new set at tempo 97, repeat steps 3–4.
-9. Open each clip's warp view. The green and yellow clips show exactly 2 markers; the red clip shows one per beat. There must be no third marker at the end.
+9. Open each clip's warp view. The green and yellow clips show exactly 2 markers, and the red clip shows one per beat plus one at the end. No other marker may sit inside the audio.
 
 ## What the self-test checks (per fixture)
 | Fixture | Level | Markers | Clip name |
 |---|---|---|---|
-| `click_120bpm_lead0.25s.wav` | green | (0 @ 0.25 s), (32 @ 16.25 s): the exact S2 collision | `120 BPM · C maj` |
-| `click_93bpm_lead0.5s.wav` | yellow | (0 @ 0.5 s), (32 @ 21.145 s) | `93 BPM? (186) · D min / F maj?` |
-| `click_100bpm_lead0s.wav` | red | one per beat (32); beat 0 equals Live's auto marker | `100 BPM? · ?? key !` |
+| `click_120bpm_lead0.25s.wav` | green | (0 @ 0.25 s), (33 @ 16.75 s = file end) | `120 BPM · C maj` |
+| `click_93bpm_lead0.5s.wav` | yellow | (0 @ 0.5 s), (32.775 @ 21.645 s = file end) | `93 BPM? (186) · D min / F maj?` |
+| `click_100bpm_lead0s.wav` | red | one per beat (32) plus (32.833 @ 19.7 s = file end); beat 0 equals Live's auto marker | `100 BPM? · ?? key !` |
+
+The last marker sits at the file end, so Live's tail pseudo-marker (1/32 beat later) plays no audio. Readback ignores exactly that one tail marker.
 
 Each fixture checks: `inserted`; exactly one new track; readback of the track name, clip name, file path, `warping == 1`, every planned marker present (±2 ms), and the marker set equal to the plan (no leftover Live marker); and the effective BPM between the first and last planned marker within 0.1%. On a second run it checks `duplicate` and no new track. At the end it checks m6, three distinct `color_index` values. The log closes with `SELFTEST DONE pass=N fail=M`.
 
@@ -39,7 +41,7 @@ Each fixture checks: `inserted`; exactly one new track; readback of the track na
 | 3 | Second run: 3 × duplicate, no new track | | | | | |
 | 4 | Three distinct `color_index` values recorded (green / yellow / red = … / … / …) | | | | | |
 | 5 | Yellow name has `?`; red name has `?` and ends ` !` | | | | | |
-| 6 | Warp view: 2 markers (green, yellow), 32 (red), none extra | | | | | |
+| 6 | Warp view: 2 markers (green, yellow), 33 (red), none extra inside the audio | | | | | |
 | 7 | 8 bars in sync by ear at 120, for the 120 and 93 clips | | | | | |
 | 8 | 8 bars in sync by ear at 97, for the 120 and 93 clips | | | | | |
 | 9 | New set at tempo 97: self-test ALL PASS | | | | | |

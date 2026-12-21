@@ -15,15 +15,15 @@ function lines(fake) { return fake.fsFiles[`${DIR}/selftest-results.log`] ?? [];
 
 for (const engine of ["v8", "js"]) {
   test(`selftest (${engine}): first run inserts 3 fixtures ALL PASS, second run duplicate ALL PASS`, () => {
-    const fake = new FakeLive({ engine, files: fixtureFiles(MANIFEST, DIR), existingTracks: 3 });
+    const fake = new FakeLive({ engine, files: fixtureFiles(MANIFEST, DIR), existingTracks: 41 });   // the user's template
     const lom = loadLom(fake, { patcherPath: DIR });
     lom.send("selftest_with", JSON.stringify(MANIFEST));
     let log = lines(fake);
     const done1 = log.find((l) => l.includes("SELFTEST DONE"));
     assert.match(done1, /fail=0 ALL PASS/, log.filter((l) => l.includes("FAIL")).join("\n"));
-    assert.equal(fake.tracks.length, 6);
+    assert.equal(fake.tracks.length, 44);
     assert.ok(log.some((l) => /PASS m6 three levels -> three distinct color_index :: 12,14,15/.test(l)));
-    assert.ok(log.some((l) => /RECORD green .* color_index=12/.test(l)));
+    assert.ok(log.some((l) => /RECORD green color_index=12 /.test(l)));
     assert.ok(log.some((l) => /effective BPM within 0.1% of 120 :: 120\.0000/.test(l)));
     assert.deepEqual(lom.results.map((r) => r.status), ["inserted", "inserted", "inserted"]);
 
@@ -32,7 +32,7 @@ for (const engine of ["v8", "js"]) {
     const dones = log.filter((l) => l.includes("SELFTEST DONE"));
     assert.equal(dones.length, 2);
     assert.match(dones[1], /fail=0 ALL PASS/);
-    assert.equal(fake.tracks.length, 6, "no new track on the second run");
+    assert.equal(fake.tracks.length, 44, "no new track on the second run");
     assert.deepEqual(lom.results.slice(3).map((r) => r.status), ["duplicate", "duplicate", "duplicate"]);
   });
 }
@@ -73,11 +73,13 @@ test("unreadable manifest -> FAIL + DONE line (driver never hangs)", () => {
 
 test("manifest op lists match the F8 golden shape and spec 4.5 markers", () => {
   const [g, y, r] = MANIFEST.fixtures;
-  assert.deepEqual(g.markers, [[0, 0.25], [32, 16.25]]);
+  // last marker at the file end, extrapolated at the measured tempo (Live's tail plays nothing audible)
+  assert.deepEqual(g.markers, [[0, 0.25], [33, 16.75]]);
   assert.deepEqual(y.markers[0], [0, 0.5]);
-  assert.equal(y.markers[1][0], 32);
-  assert.ok(Math.abs(y.markers[1][1] - (0.5 + 8 * 240 / 93)) < 1e-6);
-  assert.equal(r.markers.length, 32);
+  assert.ok(Math.abs(y.markers[1][0] - (21.64517 - 0.5) * 93 / 60) < 1e-3);
+  assert.ok(Math.abs(y.markers[1][1] - y.duration_s) < 1e-5);
+  assert.equal(r.markers.length, 33);
+  assert.ok(Math.abs(r.markers.at(-1)[0] - r.duration_s / 0.6) < 1e-6 && Math.abs(r.markers.at(-1)[1] - r.duration_s) < 1e-5);
   assert.deepEqual([g.level, y.level, r.level], ["green", "yellow", "red"]);
   assert.match(y.clip_name, /\?/);
   assert.match(r.clip_name, / !$/);

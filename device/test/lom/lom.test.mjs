@@ -28,6 +28,12 @@ function run(fake, req) {
 }
 
 const newFake = (o = {}) => new FakeLive({ files: FILES, ...o });
+// a clip as a SUCCESSFUL earlier insert of insertOps(p) left it
+function putDone(fake, t, s, p) {
+  const c = fake.putClip(fake.tracks[t], s, p, { name: "120 BPM · C maj", warping: 1 });
+  c.markers = [{ beat_time: 0, sample_time: 0.25 }, { beat_time: 32, sample_time: 16.25 }];
+  return c;
+}
 
 // ------------------------------------------------------------------ A1 whitelist and guardrails
 test("U01 every whitelisted op is accepted by validate", () => {
@@ -66,6 +72,8 @@ for (const [name, mutate] of [
   ["two tracks", (o) => { o.splice(2, 0, ["create_audio_track"]); }],
   ["bad level", (o) => { o[o.length - 1] = ["readback", { level: "blue" }]; }],
   ["find not first", (o) => { o.splice(1, 0, ["find_clip_by_path", P120]); }],
+  ["markers without remove_existing (M4)", (o) => { o.splice(5, 1); }],
+  ["markers before set_warping (m1)", (o) => { const w = o.splice(4, 1)[0]; o.splice(7, 0, w); }],
 ]) {
   test(`U03/U32 invalid op list (${name}) makes zero LOM calls`, () => {
     const fake = newFake();
@@ -127,7 +135,7 @@ test("U06 pre-existing tracks are untouched; exactly one track appended at the e
 test("U07 the guard refuses writes to a clip found by find_clip_by_path (outside Apply)", () => {
   // The validator already makes $clip unusable without create_audio_clip; prove the runtime guard too.
   const fake = newFake();
-  fake.putClip(fake.tracks[0], 0, P120);
+  putDone(fake, 0, 0, P120);
   const lom = loadLom(fake);
   const { res } = run(fake, { ops: insertOps(P120) });
   assert.equal(res.status, "duplicate");
@@ -163,7 +171,8 @@ test("U09 ops run deferred (a Task), not in the caller's stack: a call from an o
 // ------------------------------------------------------------------ A2 idempotency
 test("U10 path already in a clip slot -> duplicate, no create_*, readback returned", () => {
   const fake = newFake();
-  fake.putClip(fake.tracks[1], 3, P120, { name: "120 BPM · C maj" });
+  const c0 = fake.putClip(fake.tracks[1], 3, P120, { name: "120 BPM · C maj", warping: 1 });
+  c0.markers = [{ beat_time: 0, sample_time: 0.25 }, { beat_time: 32, sample_time: 16.25 }];
   const { res } = run(fake, { ops: insertOps(P120) });
   assert.equal(res.status, "duplicate");
   assert.equal(fake.calls.length, 0);
@@ -177,7 +186,7 @@ test("U11/U12 scan covers 50 tracks incl. MIDI, group and empty slots", () => {
   for (let i = 0; i < 50; i++) fake.newTrack(`T${i}`, { type: i % 7 === 0 ? "midi" : i % 11 === 0 ? "group" : "audio" });
   for (let i = 0; i < 50; i += 7) fake.putMidiClip(fake.tracks[i], 1);
   fake.putClip(fake.tracks[5], 0, P93);
-  fake.putClip(fake.tracks[39], 6, P120);
+  putDone(fake, 39, 6, P120);
   const { res } = run(fake, { ops: insertOps(P120) });
   assert.equal(res.status, "duplicate");
   assert.deepEqual(res.readback.location, { track: 39, slot: 6 });
@@ -290,13 +299,13 @@ test("U26b FakeLom proves the S2 failure: without reconcile the beat-32 add is a
   api.call("add_warp_marker", JSON.stringify({ beat_time: 32, sample_time: 16.25 }));
   assert.equal(c.markers.find((m) => m.beat_time === 32).sample_time, 16.75);
   api.call("add_warp_marker", { beat_time: 1, sample_time: 1 });
-  assert.equal(c.markers.length, 4, "form A works in v8");
+  assert.equal(c.markers.length, 3, "form A works in v8");
   const fjs = newFake({ engine: "js" });
   fjs.newTrack("x");
   const cj = fjs.putClip(fjs.tracks.at(-1), 0, P120);
   cj.warping = 1;
   new (fjs.liveAPIClass())("id " + cj.id).call("add_warp_marker", { beat_time: 1, sample_time: 1 });
-  assert.equal(cj.markers.length, 3, "form A rejected in legacy js (S2)");
+  assert.equal(cj.markers.length, 2, "form A rejected in legacy js (S2)");
 });
 
 test("U27 DRIFT_SEVERE: 60 per-beat markers, all present, ascending", () => {
@@ -317,8 +326,8 @@ test("U28 short clip: second marker (m, anchor+P)", () => {
 });
 
 test("U29 a stray marker that cannot be removed fails readback (EXTRA_MARKER)", () => {
-  // minMarkers 3: Live keeps one auto marker beyond the plan
-  const fake = newFake({ minMarkers: 3 });
+  // minMarkers 4 (tail included): Live keeps one auto marker beyond the plan
+  const fake = newFake({ minMarkers: 4 });
   const { res } = run(fake, { ops: insertOps(P120) });
   assert.equal(res.status, "failed");
   assert.equal(res.error.code, "WARP_FAILED");
@@ -350,11 +359,17 @@ test("stuck at the 2-marker floor with both planned beats occupied: helper marke
   assert.deepEqual(fake.tracks.at(-1).slots[0].clip.markers, [{ beat_time: 0, sample_time: 0.25 }, { beat_time: 32, sample_time: 16.25 }]);
 });
 
-test("without remove_existing_warp_markers, existing markers are left alone", () => {
-  const fake = newFake();
-  const { res } = run(fake, { ops: insertOps(P120, { replace: false, markers: [[1, 0.75], [8, 4.25]] }) });
-  assert.equal(res.status, "inserted", JSON.stringify(res.error));
-  assert.ok(!fake.calls.some((c) => c.name === "remove_warp_marker"));
+test("M4: marker equality is checked whenever markers are planned (apply mode too)", () => {
+  const fake = newFake({ minMarkers: 4 });
+  const c = fake.putClip(fake.tracks[0], 0, P120);
+  fake.selected = c;
+  const lom = loadLom(fake);
+  lom.send("exec", JSON.stringify({ id: "a", mode: "apply", confirm_replace: true, ops: [
+    ["set_warping", "$selected_clip", 1], ["remove_existing_warp_markers", "$selected_clip"],
+    ["add_warp_marker", "$selected_clip", 0, 0.25], ["add_warp_marker", "$selected_clip", 30, 15.25],
+    ["readback", { level: "green" }]] }));
+  assert.equal(lom.results[0].error.code, "WARP_FAILED");
+  assert.match(lom.results[0].error.message, /EXTRA_MARKER/);
 });
 
 test("T17 analysis-failed insert: no warp ops, red ' !' name, inserted", () => {
@@ -362,6 +377,110 @@ test("T17 analysis-failed insert: no warp ops, red ' !' name, inserted", () => {
   const { res } = run(fake, { ops: insertOps(P120, { warp: false, replace: false, markers: [], clip: "?? BPM · ?? key !", rgb: 0xff3636, level: "red" }) });
   assert.equal(res.status, "inserted", JSON.stringify(res.error));
   assert.equal(res.readback.clip_name, "?? BPM · ?? key !");
+});
+
+// ------------------------------------------------------------------ M5: FakeLom matches Live 12.4.16
+test("M5 FakeLom: a fresh clip reports (0@0), (B@len) and the tail at B+1/32 at the guessed tempo", () => {
+  const fake = newFake();
+  const c = fake.putClip(fake.newTrack("x"), 0, P120);
+  const rep = JSON.parse(new (fake.liveAPIClass())("id " + c.id).get("warp_markers")[0]).warp_markers;
+  assert.deepEqual(rep.map((m) => m.beat_time), [0, 32, 32.03125]);
+  assert.ok(Math.abs(rep[2].sample_time - (16.75 + 16.75 / 32 / 32)) < 1e-9, "S2: 16.766357");
+});
+
+test("M5 FakeLom: the last 2 reported markers can't be removed (S2: only beat 0 of 3 went)", () => {
+  const fake = newFake();
+  const c = fake.putClip(fake.newTrack("x"), 0, P120);
+  c.warping = 1;
+  const api = new (fake.liveAPIClass())("id " + c.id);
+  for (const b of [0, 32, 32.03125]) api.call("remove_warp_marker", b);
+  const rep = JSON.parse(api.get("warp_markers")[0]).warp_markers;
+  assert.deepEqual(rep.map((m) => m.beat_time), [32, 32.03125]);
+});
+
+test("M5 FakeLom: an add on an already-marked beat is ignored", () => {
+  const fake = newFake();
+  const c = fake.putClip(fake.newTrack("x"), 0, P120);
+  c.warping = 1;
+  new (fake.liveAPIClass())("id " + c.id).call("add_warp_marker", JSON.stringify({ beat_time: 32, sample_time: 16.25 }));
+  assert.equal(c.markers.find((m) => m.beat_time === 32).sample_time, 16.75);
+});
+
+test("M5 FakeLom: the tail follows the last real marker and can't be removed", () => {
+  const fake = newFake();
+  const c = fake.putClip(fake.newTrack("x"), 0, P120);
+  c.warping = 1;
+  const api = new (fake.liveAPIClass())("id " + c.id);
+  api.call("add_warp_marker", JSON.stringify({ beat_time: 40, sample_time: 16.8 }));
+  api.call("remove_warp_marker", 40.03125);
+  const rep = JSON.parse(api.get("warp_markers")[0]).warp_markers;
+  assert.deepEqual(rep.map((m) => m.beat_time), [0, 32, 40, 40.03125]);
+});
+
+// ------------------------------------------------------------------ Live's tail pseudo-marker (SELFTEST 2026-12-20)
+test("TAIL: Live's marker 1/32 beat after the last planned one is ignored, reported, and not fought", () => {
+  const fake = newFake();
+  const { res } = run(fake, { ops: insertOps(P120, { markers: [[0, 0.25], [33, 16.75]] }) });
+  assert.equal(res.status, "inserted", JSON.stringify(res.error));
+  assert.equal(res.readback.warp_markers.length, 3, "Live reports plan + tail");
+  assert.equal(res.readback.tail_marker.beat_time, 33.03125);
+  assert.deepEqual(res.readback.extra_markers, []);
+  assert.ok(res.stats.reconcile_rounds <= 2, `rounds ${res.stats.reconcile_rounds}`);
+  assert.equal(fake.calls.filter((c) => c.name === "remove_warp_marker" && Math.abs(c.args[0] - 33.03125) < 1e-9).length, 0);
+});
+
+test("TAIL: replay of the Live SELFTEST log (plan ending at beat 32 @ 16.25) now passes", () => {
+  const fake = newFake();
+  const { res } = run(fake, { ops: insertOps(P120) });
+  assert.equal(res.status, "inserted", JSON.stringify(res.error));
+  assert.equal(res.readback.tail_marker.beat_time, 32.03125);
+  assert.ok(res.stats.reconcile_rounds <= 2);
+});
+
+test("TAIL: only a marker at exactly last+1/32 is ignored; another leftover still fails", () => {
+  const fake = newFake({ minMarkers: 4 });
+  const { res } = run(fake, { ops: insertOps(P120, { markers: [[0, 0.25], [30, 15.25]] }) });
+  assert.equal(res.error.code, "WARP_FAILED");
+  assert.match(res.error.message, /EXTRA_MARKER/);
+});
+
+// ------------------------------------------------------------------ M2 / M3
+test("M2: color_index_set is read right after set_clip_color, before a failure recolours the clip", () => {
+  const fake = newFake({ refuseRemove: true });
+  const { res } = run(fake, { ops: insertOps(P120, { rgb: 0xffe600, level: "yellow" }) });
+  assert.equal(res.status, "failed");
+  assert.equal(res.color_index_set, 14, "yellow snap recorded");
+  assert.equal(res.readback.color_index, 15, "then recoloured red");
+});
+
+test("M3: redelivery after a failed attempt is PREVIOUS_INSERT_FAILED, not duplicate; no new track, no edits", () => {
+  const fake = newFake({ refuseRemove: true });
+  const lom = loadLom(fake);
+  lom.send("exec", JSON.stringify({ id: "1", ops: insertOps(P120) }));
+  assert.equal(lom.results[0].error.code, "WARP_FAILED");
+  const n = fake.tracks.length, calls = fake.calls.length;
+  lom.send("exec", JSON.stringify({ id: "2", ops: insertOps(P120) }));
+  assert.equal(lom.results[1].status, "failed");
+  assert.equal(lom.results[1].error.code, "PREVIOUS_INSERT_FAILED");
+  assert.equal(fake.tracks.length, n);
+  assert.equal(fake.calls.length, calls);
+});
+
+test("M3: a found clip that matches the plan is duplicate; one with other markers is not", () => {
+  const fake = newFake();
+  const lom = loadLom(fake);
+  lom.send("exec", JSON.stringify({ id: "1", ops: insertOps(P120) }));
+  lom.send("exec", JSON.stringify({ id: "2", ops: insertOps(P120) }));
+  assert.equal(lom.results[1].status, "duplicate");
+  lom.send("exec", JSON.stringify({ id: "3", ops: insertOps(P120, { markers: [[0, 0.3], [32, 16.3]] }) }));
+  assert.equal(lom.results[2].error.code, "PREVIOUS_INSERT_FAILED");
+});
+
+test("m3: CLIP_CREATE_FAILED result names the flagged track", () => {
+  const fake = newFake();
+  const { res } = run(fake, { ops: insertOps("/nope/x.wav") });
+  assert.equal(res.readback.track_name, "? capture failed");
+  assert.equal(res.readback.track_id, fake.tracks.at(-1).id);
 });
 
 // ------------------------------------------------------------------ A5 readback
@@ -447,6 +566,7 @@ test("U44 color is applied to the clip", () => {
 test("apply mode edits only the selected clip; >2 markers needs confirm_replace", () => {
   const fake = newFake();
   const c = fake.putClip(fake.tracks[0], 0, P120);
+  c.markers.splice(1, 0, { beat_time: 8, sample_time: 4 });   // the user has 3 real markers
   fake.selected = c;
   const ops = [["set_warping", "$selected_clip", 1], ["remove_existing_warp_markers", "$selected_clip"],
     ["add_warp_marker", "$selected_clip", 0, 0.25], ["add_warp_marker", "$selected_clip", 32, 16.25],

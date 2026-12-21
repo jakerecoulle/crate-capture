@@ -75,3 +75,12 @@ None beyond the majors below. M1 alone blocks acceptance until a re-run of SELFT
 - **Whitelist and validation:** they run before any LOM call (zero calls). The apply mode rules and `NEEDS_CONFIRM` work.
 - **`? capture failed` path:** the track is kept, named, and coloured red (U15/U16; `lom.js:478-489`).
 - **Deferred execution:** requests run in a `Task`, through a serial queue.
+
+## Author response (2026-12-21)
+- **M1 fixed.** Exactly one tail marker at `last_planned.beat + 1/32` (±1e-6) is ignored by reconcile and readback, and reported as `readback.tail_marker`. Any other leftover is still `EXTRA_MARKER`. The fixtures' last marker now sits at the file end (extrapolated at the measured tempo), so the tail plays no audio. Documented in live-api-notes; tests `TAIL:*`, including a replay of the Live log.
+- **M2 fixed.** `color_index` is read right after `set_clip_color` and returned as `color_index_set`. RECORD and m6 use it, per fixture. Test `M2:`.
+- **M3 fixed.** `find_clip_by_path` verifies the found clip against the op list's expectations. It reports `duplicate` only if they match; otherwise `failed` with `PREVIOUS_INSERT_FAILED`, with no edit and no new track (I1 holds). Known gap, documented: a `? capture failed` track has no clip, so redelivering an unloadable file adds another red track. F8/F6 may cap redeliveries.
+- **M4 fixed.** Equality is always checked when markers are planned. `validate` requires `set_warping` and `remove_existing_warp_markers` before the first add (this also covers m1). The test that asserted the old behaviour is replaced.
+- **M5 fixed.** FakeLom now has the tail, the 2-reported-marker floor and no-op adds on an occupied beat, with one test each. The self-test test uses a 41-track set. SELFTEST.md asks for a fresh set (any track count).
+- m1 fixed (see M4). m3 fixed (`track_id`, `track_name` on `CLIP_CREATE_FAILED`). m4 fixed (casing note removed: main is UPPER; `clip_mode=region`). m5 fixed (docs say 6 rounds max, 2 observed in FakeLom).
+- m2 argued: LiveAPI exposes no stable id for `live_set` across engines to compare against. The role check plus the before/after id diff (exactly one new track) is the effective guard.

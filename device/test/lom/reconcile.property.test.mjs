@@ -63,13 +63,13 @@ test("reconcile: 500 random clips/plans -> markers equal the plan (2-marker floo
   console.log(`# reconcile: 500/500 inserted, mean rounds ${(rounds / 500).toFixed(2)}, max ${maxRounds}`);
 });
 
-test("reconcile: never acks inserted with a wrong marker set when Live is stricter (3-marker floor)", () => {
+test("reconcile: never acks inserted with a wrong marker set when Live is stricter (4-marker floor)", () => {
   const r = rng(11);
   let failed = 0;
   for (let i = 0; i < 200; i++) {
     const c = randomCase(r);
     const path = `/lib/${i}.wav`;
-    const fake = new FakeLive({ files: { [path]: { lengthSec: c.len, autoBeats: c.autoBeats } }, minMarkers: 3 });
+    const fake = new FakeLive({ files: { [path]: { lengthSec: c.len, autoBeats: c.autoBeats } }, minMarkers: 4 });
     const lom = loadLom(fake);
     lom.send("exec", JSON.stringify({ id: String(i), ops: ops(path, c.markers) }));
     const res = lom.results[0];
@@ -77,5 +77,5 @@ test("reconcile: never acks inserted with a wrong marker set when Live is strict
     if (res.status === "inserted") assert.equal(got.length, c.markers.length);
     else { failed++; assert.equal(res.error.code, "WARP_FAILED"); assert.match(fake.tracks.at(-1).slots[0].clip.name, / !$/); }
   }
-  console.log(`# 3-marker floor: ${failed}/200 loud WARP_FAILED, rest exact`);
+  console.log(`# 4-marker floor: ${failed}/200 loud WARP_FAILED, rest exact`);
 });

@@ -65,16 +65,19 @@ def render(bpm, lead_s, bars):
 
 
 def markers_for(bpm, lead_s, clip_len_s, mode):
-    """Spec 4.5: (0, anchor) and (bpb*k, anchor + k*bar); per_beat = DRIFT_SEVERE path."""
+    """(0, anchor) ... and a FINAL marker at the end of the file, extrapolated at the measured
+    tempo: beat (clip_len - anchor)/P at sample clip_len.
+
+    Live always shows a tail pseudo-marker 1/32 beat after the last marker, spaced at its OWN
+    guessed tempo (Live 12.4.16 SELFTEST, 2026-12-20). With the last marker at the file end,
+    no audible audio plays at that guessed tempo. per_beat = DRIFT_SEVERE path.
+    """
     p = 60.0 / bpm
+    end = [round((clip_len_s - lead_s) / p, 9), round(clip_len_s, 9)]
     if mode == "per_beat":
         n_beats = int(math.floor((clip_len_s - lead_s - TAIL_S) / p + 1e-9))
-        return [[float(j), round(lead_s + j * p, 9)] for j in range(n_beats)]
-    bar = BEATS_PER_BAR * p
-    k = max(1, int(math.floor((clip_len_s - lead_s) / bar + 1e-9)))
-    if clip_len_s < lead_s + bar:
-        return [[0.0, lead_s], [1.0, round(lead_s + p, 9)]]
-    return [[0.0, lead_s], [float(BEATS_PER_BAR * k), round(lead_s + k * bar, 9)]]
+        return [[float(j), round(lead_s + j * p, 9)] for j in range(n_beats)] + [end]
+    return [[0.0, lead_s], end]
 
 
 def ops_for(path, track_name, clip_name, rgb, level, markers):

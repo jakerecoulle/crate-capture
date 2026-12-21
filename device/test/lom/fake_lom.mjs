@@ -3,8 +3,12 @@
 // File, post and outlet). F8 can reuse it for its node tests (T15).
 //
 // It models the Live 12.4.16 behaviour that S2 observed (see docs/live-api-notes.md):
-//   * a new audio clip gets auto warp markers (0 @ 0), (B @ len), (B+1/32 @ len+) at a guessed tempo
-//   * remove_warp_marker is ignored while the clip has <= 2 markers (minMarkers)
+//   * a new audio clip gets auto warp markers (0 @ 0), (B @ len) at a guessed tempo (B beats over the file)
+//   * warp_markers always also reports a TAIL pseudo-marker 1/32 beat after the last real marker,
+//     spaced at Live's guessed tempo. It can't be removed and it follows the last marker
+//     (Live 12.4.16 SELFTEST: 32.03125b@16.2661s after 32b@16.25s)
+//   * remove_warp_marker is ignored while the clip REPORTS <= minMarkers (2) markers, tail included,
+//     i.e. the last real marker can't be removed
 //   * add_warp_marker on an occupied beat is ignored; out-of-order or out-of-range adds are ignored
 //   * add_warp_marker accepts form B (one JSON string) in both engines; form A (object) only in v8
 //   * sample_time is in seconds
@@ -74,10 +78,10 @@ export class FakeLive {
     const clip = {
       kind: "clip", name: path.basename(p, path.extname(p)), color: 0x878787, color_index: 20,
       file_path: p, warping: 0, sample_rate: f.sampleRate ?? 44100, length: len, is_audio_clip: 1,
+      guessSpb: spb,
       markers: [
         { beat_time: 0, sample_time: 0 },
         { beat_time: B, sample_time: len },
-        { beat_time: B + 0.03125, sample_time: len + 0.03125 * spb },
       ],
       ...extra,
     };
@@ -123,6 +127,14 @@ export class FakeLive {
 
   mutations() { return this.calls; }
 
+  // what Live reports: the real markers plus the tail pseudo-marker
+  static reported(clip) {
+    const m = clip.markers;
+    if (!m.length) return [];
+    const last = m[m.length - 1];
+    return m.concat([{ beat_time: last.beat_time + 0.03125, sample_time: last.sample_time + 0.03125 * clip.guessSpb }]);
+  }
+
   liveAPIClass() {
     const fake = this;
     return class LiveAPI {
@@ -147,7 +159,7 @@ export class FakeLive {
         if (o.kind === "slot" && prop === "has_clip") return [o.clip ? 1 : 0];
         if (o.kind === "clip" && prop === "warp_markers") {
           if (!o.is_audio_clip) throw new Error("warp_markers on a MIDI clip");
-          return [JSON.stringify({ warp_markers: o.markers })];
+          return [JSON.stringify({ warp_markers: FakeLive.reported(o) })];
         }
         if (o.kind === "clip" && prop === "file_path" && !o.is_audio_clip) throw new Error("file_path on a MIDI clip");
         if (prop in o) return [o[prop]];
@@ -183,7 +195,7 @@ export class FakeLive {
         }
         if (o.kind === "slot" && fn === "create_audio_clip") { fake.putClip(o.track, o.track.slots.indexOf(o), args[0]); return; }
         if (o.kind === "clip" && fn === "remove_warp_marker") {
-          if (fake.refuseRemove || o.markers.length <= fake.minMarkers) return;
+          if (fake.refuseRemove || FakeLive.reported(o).length <= fake.minMarkers) return;
           o.markers = o.markers.filter((m) => Math.abs(m.beat_time - Number(args[0])) > 1e-9);
           return;
         }
