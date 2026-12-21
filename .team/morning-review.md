@@ -24,6 +24,7 @@ Change anything here and I'll adjust. Newest first.
 | 16 | **Key 🟢 bar raised** (margin 0.08 → 0.5): wrong 🟢 keys 6.7% → ~2–3%, fewer 🟢 keys (~46% of songs) | Item 13, applied | Medium |
 | 17 | Wave 2 fully merged (F6–F11). Wave 3 (F12–F17) building: real analysis, alerts, Live UI, installer, cloud copy, labelling page | — | — |
 | 18 | Installer never writes into your Ableton folders; it puts the device in Application Support and tells you to drag it into Live | Your project-safety worry | Low |
+| 19 | ⚠️ **Key 🟢 still wrong ~9% on Samplette-style clips** (3 of 34 key greens on 99 preview clips; the held-out set was 1.8%). The sample is small, so the true rate could be 3–23%. 🟢 stays marked *calibrating* until your ~100 labelled songs exist. Options: raise the key bar again (fewer 🟢 keys), or wait for your labels | R1 | **High** |
 
 ## Small decisions
 - Contract: the device now receives the clip length (`clip_len_s`) so it can check the last warp marker.
