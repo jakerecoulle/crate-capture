@@ -11,4 +11,5 @@ dist/
 *.wav
 !**/fixtures/**/*.wav
 .pytest_cache/
-device/spike/s2-results.log
+device/lom.js
+device/selftest-results.log

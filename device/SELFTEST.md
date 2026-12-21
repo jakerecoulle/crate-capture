@@ -1,0 +1,51 @@
+# CrateCapture device SELFTEST
+
+Run this on the Mac in Live 12.4.16. The rows are signed in the table at the end. A row marked "not run" blocks a release.
+
+## Prepare (terminal, repo root)
+```
+python3 device/fixtures/make_fixtures.py      # 3 click WAVs + manifest.json
+python3 device/tools/m1_insert.py build       # CrateCapture.amxd + device/lom.js
+git hash-object device/CrateCapture.amxd      # build hash for the table
+```
+
+## Run
+1. **Remove the S2 spike device from every open set.** It holds UDP port 47011 (`lsof -nP -iUDP:47011` should list nothing).
+2. In Live, open **File › New Live Set** and set the tempo to **120**. Add one MIDI track, so the set has 3 tracks before the test.
+3. Drag `device/CrateCapture.amxd` from Finder onto the Master track (or any audio track). Leave it in `device/`, because it loads `lom.js` and `fixtures/` from that folder.
+4. Run `python3 device/tools/m1_insert.py selftest`, or click **Self-test** on the device. The driver prints every line and exits 0 only on `ALL PASS`. The device writes `device/selftest-results.log` either way.
+   - If a line says `manifest unreadable`, run `python3 device/tools/m1_insert.py selftest --inline`.
+   - For legacy-engine parity, run `python3 device/tools/m1_insert.py selftest --engine js` in another new set.
+5. Copy the three `RECORD <level> … color_index=N` values into `COLOR_INDEX` in `device/src/live/lom.js` and into `docs/live-api-notes.md`.
+6. Run step 4 again **without deleting anything**. Expect 3 × `duplicate (second run)` and `no new track on duplicate`.
+7. Listen with the metronome on: loop 8 bars on each new clip. The high click must land on every bar line.
+8. Set the tempo to **97**. Listen again (the clips are warped, so they must follow). Then, in a new set at tempo 97, repeat steps 3–4.
+9. Open each clip's warp view. The green and yellow clips show exactly 2 markers; the red clip shows one per beat. There must be no third marker at the end.
+
+## What the self-test checks (per fixture)
+| Fixture | Level | Markers | Clip name |
+|---|---|---|---|
+| `click_120bpm_lead0.25s.wav` | green | (0 @ 0.25 s), (32 @ 16.25 s): the exact S2 collision | `120 BPM · C maj` |
+| `click_93bpm_lead0.5s.wav` | yellow | (0 @ 0.5 s), (32 @ 21.145 s) | `93 BPM? (186) · D min / F maj?` |
+| `click_100bpm_lead0s.wav` | red | one per beat (32); beat 0 equals Live's auto marker | `100 BPM? · ?? key !` |
+
+Each fixture checks: `inserted`; exactly one new track; readback of the track name, clip name, file path, `warping == 1`, every planned marker present (±2 ms), and the marker set equal to the plan (no leftover Live marker); and the effective BPM between the first and last planned marker within 0.1%. On a second run it checks `duplicate` and no new track. At the end it checks m6, three distinct `color_index` values. The log closes with `SELFTEST DONE pass=N fail=M`.
+
+## Rows to sign
+| # | Row | Result | Date | Live | Build hash | Initials |
+|---|---|---|---|---|---|---|
+| 1 | Device loads from `CrateCapture.amxd`, no crash, no red console lines; `pong engine=v8 … live=12.4.16` | | | | | |
+| 2 | Tempo 120: self-test ALL PASS (3 inserted) | | | | | |
+| 3 | Second run: 3 × duplicate, no new track | | | | | |
+| 4 | Three distinct `color_index` values recorded (green / yellow / red = … / … / …) | | | | | |
+| 5 | Yellow name has `?`; red name has `?` and ends ` !` | | | | | |
+| 6 | Warp view: 2 markers (green, yellow), 32 (red), none extra | | | | | |
+| 7 | 8 bars in sync by ear at 120, for the 120 and 93 clips | | | | | |
+| 8 | 8 bars in sync by ear at 97, for the 120 and 93 clips | | | | | |
+| 9 | New set at tempo 97: self-test ALL PASS | | | | | |
+| 10 | Audio before beat 0 is kept (the 0.25 s and 0.5 s lead-in plays) | | | | | |
+| 11 | Guardrails: other tracks, tempo and transport unchanged; the set is not saved by the device | | | | | |
+| 12 | Legacy `js` parity (`--engine js`): ALL PASS, or differences noted | | | | | |
+| 13 | Node for Max boots (F8) | N/A until F8 | | | | |
+| 14 | Events queued while Node is down are delivered (F8) | N/A until F8 | | | | |
+| 15 | Apply on a selected clip (F14) | N/A until F14 | | | | |
