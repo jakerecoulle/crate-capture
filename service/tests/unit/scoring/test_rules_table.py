@@ -314,6 +314,16 @@ TABLE: list[tuple[str, dict, dict, str, str, set[str]]] = [
     ),
     ("S02 WARP_FALLBACK", {}, {"system_reasons": ("WARP_FALLBACK",)}, "system", "yellow", {"WARP_FALLBACK"}),
     ("M1 INVALID_SIGNALS NaN active_s", {"active_s": float("nan")}, {}, "system", "red", {"INVALID_SIGNALS"}),
+    *[
+        (f"S05 segment {code}", {}, {"system_reasons": (code,)}, "system", lvl, {code})
+        for code, lvl in (
+            ("META_INCOMPLETE", "yellow"),
+            ("TRACK_BOUNDARY_NEAR", "yellow"),
+            ("REGION_HAS_GAP", "yellow"),
+            ("REGION_CLAMPED", "yellow"),
+            ("CLIP_TOO_SHORT", "red"),
+        )
+    ],
     ("S03 ALERT_FAILED info", {}, {"system_reasons": ("ALERT_FAILED",)}, "system", "green", {"ALERT_FAILED"}),
 ]
 
@@ -389,3 +399,31 @@ def test_unknown_caller_reason_rejected():
         run(sig(), system_reasons=("NOT_A_CODE",))
     with pytest.raises(ValueError):
         run(sig(), system_reasons=("SILENT_INPUT",))  # derived by the scorer, not passed in
+
+
+SEGMENT_CODES = {
+    "META_INCOMPLETE": "yellow",
+    "TRACK_BOUNDARY_NEAR": "yellow",
+    "REGION_HAS_GAP": "yellow",
+    "REGION_CLAMPED": "yellow",
+    "CLIP_TOO_SHORT": "red",
+}
+
+
+@pytest.mark.parametrize("code,cap", SEGMENT_CODES.items())
+@pytest.mark.parametrize(
+    "changes",
+    [{}, {"drift": 0.03}, {"active_s": 5.0}, {"sk_margin": 0.01}],
+    ids=["green", "yellow", "red", "key-red"],
+)
+def test_s05_segment_codes_cap_and_never_raise(code, cap, changes):
+    """F7 segment-context codes: the clip becomes worst(previous, code level); never better than before."""
+    rank = {"green": 0, "yellow": 1, "red": 2}
+    before = run(sig(**changes))
+    after = run(sig(**changes), system_reasons=(code,))
+    expected = max(before["level"], cap, key=rank.get)
+    assert after["level"] == expected
+    assert rank[after["level"]] >= rank[before["level"]]
+    assert code in after["system"]["reasons"] and "?" in after["display"]["clip_name"]
+    for dim in ("bpm", "key", "downbeat"):
+        assert after[dim] == before[dim]
