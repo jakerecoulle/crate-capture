@@ -1,5 +1,5 @@
-"""Warp markers (F5-W*). Live 12.4.16 rule: the last marker sits at the END of clip.wav (Live plays audio after
-the last marker at its own guessed tempo); the first marker stays at the first downbeat."""
+"""Warp markers (F5-W*). Live 12.4.16 rule: the last marker sits at the END of clip.wav (Live plays audio
+after the last marker at its own guessed tempo); the first marker stays at the first downbeat."""
 
 from __future__ import annotations
 

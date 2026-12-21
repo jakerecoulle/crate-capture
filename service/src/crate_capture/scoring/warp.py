@@ -36,17 +36,16 @@ def grid_markers(*, a: float, m: float, anchor_s: float, clip_len_s: float) -> l
 def per_beat_markers(
     *, a: float, m: float, anchor_s: float, beats: Sequence[float], clip_len_s: float
 ) -> list[dict]:
-    """DRIFT_SEVERE: ``(0, anchor)``, one marker per measured beat after it ``(j·m, b_j)``, then a final marker
-    at the clip end, extrapolated at the last measured beat interval (``60/A`` if only one beat)."""
+    """DRIFT_SEVERE: ``(0, anchor)``, one marker per measured beat after it ``(j·m, b_j)``, then a final
+    marker at the clip end, extrapolated at the last measured beat interval (``60/A`` if only one beat)."""
     p = 60.0 / a
     # beat 0 is the anchor itself; later beats are the measured ones at least a quarter beat after it
-    after = sorted(b for b in beats if anchor_s + 0.25 * p < b < clip_len_s)
+    after = sorted(b for b in beats if anchor_s + 0.25 * p < b < clip_len_s - MIN_SPAN_S)
     used = [anchor_s, *after]
     out = [_marker(j * m, b) for j, b in enumerate(used)]
     last_ibi = used[-1] - used[-2] if len(used) >= 2 else p
-    tail = clip_len_s - used[-1]
-    if tail > MIN_SPAN_S:
-        out.append(_marker((len(used) - 1 + tail / last_ibi) * m, clip_len_s))
+    tail = clip_len_s - used[-1]  # > MIN_SPAN_S by construction (warp_for checks the anchor)
+    out.append(_marker((len(used) - 1 + tail / last_ibi) * m, clip_len_s))
     return out
 
 
