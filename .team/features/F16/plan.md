@@ -42,7 +42,7 @@ class Syncer:
 Root absent/file/broken symlink/unwritable; root vanishes mid-copy (mkdir without parents fails -> DIR_INVALID); ENOSPC/EIO -> tmp removed; dest differs -> atomically replaced; store closed at shutdown -> worker exits quietly; sync_dir None -> configure is a no-op, no thread. Changing sync_dir does not re-copy (A5); deleted dest not re-copied (A7).
 
 ## Known limits (report)
-- Only one app.py line: no lifespan start/stop. The worker starts on the first delivery after a restart, so a backlog from before the restart drains at the first new capture, not at boot. Daemon thread: never blocks shutdown.
+- Startup: the lifespan calls `sync.kick_backlog(ctx)` (the leader allowed a second app.py line). This starts the worker, and its first scan drains the backlog left by an earlier run without waiting for a new capture. The thread is a daemon, so it never blocks shutdown.
 - An unmounted volume's empty mount-point dir is indistinguishable (A4: no sentinel).
 - No `SYNC_STALE` warning (needs health.py): follow-up.
 

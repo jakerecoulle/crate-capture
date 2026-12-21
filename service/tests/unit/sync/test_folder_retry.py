@@ -363,3 +363,16 @@ def test_s26_copy_waits_for_a_quiet_pipeline(off_client, root):
     t0 = time.monotonic()
     assert s.sync_capture(cid) is sync.Outcome.OK
     assert 0.4 <= time.monotonic() - t0 < 1.0
+
+
+def test_s52_restart_drains_backlog_without_new_delivery(home):
+    root = home / "Cloud" / "crate"  # absent during the first run
+    with _on(home, root) as c:
+        ids = deliver(c, 3)
+    sync.shutdown()
+    root.mkdir(parents=True)
+    with _on(home, root) as c:  # restart, nothing recorded: the startup kick drains all 3
+        for cid in ids:
+            wait_synced(c, cid)
+        assert c.get("/v1/status").json()["sync_backlog"] == 0
+        assert c.get("/v1/ready").status_code == 200

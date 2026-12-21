@@ -124,6 +124,12 @@ def configure(ctx: AppContext) -> None:
         log.exception("sync worker could not start")
 
 
+def kick_backlog(ctx: AppContext) -> None:
+    """Service start: start the worker now, so its first scan drains captures left unsynced by an earlier
+    run even if nothing new is recorded. Returns at once (the scan runs on the worker thread)."""
+    configure(ctx)
+
+
 def enqueue(capture_id: str) -> None:
     """Queue a delivered capture. O(1): no file I/O, no DB, never raises. Without a worker (``sync_dir``
     unset) it is a no-op; the start-up scan finds anything missed."""

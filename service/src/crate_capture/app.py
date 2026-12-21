@@ -198,6 +198,7 @@ def create_app(
             },
         )
         pipeline.start(ctx)
+        sync.kick_backlog(ctx)
         try:
             yield
         finally:
