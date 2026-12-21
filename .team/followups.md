@@ -30,3 +30,12 @@
 - (minor, F14/F20, F8) Run F8-L90..L95 and SELFTEST rows 13/14 in Live; node.script wiring in `.team/features/F8/bench.md` section 7. (from the F8 done-check)
 - (minor, F8) m1 LEASE_LOST text should say the capture may also appear in the other set; m2 brain-only READBACK_MISMATCH leaves a green-looking clip; m5 name truncation vs flag (F5). (from the F8 review)
 - (minor, F20) CI must run node tests with a file list, not a directory (Node 24); F8 note for the setup doc. (from the F8 done-check)
+
+## F8 (re-review, 2026-12-21)
+- **minor**: after a Node restart, inserts pause 60–90 s until the old lease expires. This is accepted under ruling A11. Fix later: add a lease release on clean shutdown (needs an F6 endpoint). Owner: F6/F8.
+
+## F8 assurance (2026-12-21)
+- **major, deferred:** after a Node restart, inserts pause for about 100 s with default timings, until the old lease expires. Captures from that window wait in the Inbox: nothing is lost and nothing gets a wrong level. Fix: release the lease on clean shutdown plus a shorter lease TTL. This needs an F6 endpoint. Owner: F6/F8. Do this before F14 (Live wiring).
+- **minor:** a rejected-ack retry is paced by the 25 s poll timeout, not by the 1/2/4 s backoff. The pacing is safe, but it isn't what was specified.
+- **minor:** a timeout partway through the op list leaves an empty orphan track in Live. The insert is reported as failed (red). Clean up in F14.
+- **minor:** F8 hasn't been tested against the real F6 service yet. Do that in the release integration test.
