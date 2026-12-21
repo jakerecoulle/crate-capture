@@ -1,0 +1,26 @@
+{
+  "counts": {
+    "inserted": 41,
+    "inboxed": 2,
+    "analyzing": 1
+  },
+  "oldest_non_final_age_s": 3.2,
+  "inserter": {
+    "instance": "5f0c2a8e-3b7d-4c1e-9a6f-2d8b0e4c7a11",
+    "last_seen_s": 4.1
+  },
+  "unacked_events": 1,
+  "sync_backlog": 0,
+  "last_errors": [
+    {
+      "at": "2026-12-20T22:10:00Z",
+      "code": "audio_mismatch",
+      "message": "sha mismatch",
+      "capture_id": "0193f2a4-6b1c-7d3e-9f00-4a5b6c7d8e9f"
+    }
+  ],
+  "audit": {
+    "n": 7,
+    "wrong_green": 0
+  }
+}

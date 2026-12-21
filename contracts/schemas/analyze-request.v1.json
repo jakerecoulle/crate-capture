@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crate-capture.local/schemas/analyze-request.v1.json",
+  "title": "analyze-request/1: device -> service, POST /v1/analyze",
+  "type": "object",
+  "required": ["request_id", "path"],
+  "properties": {
+    "request_id": {"$ref": "common.v1.json#/$defs/uuid"},
+    "path": {"$ref": "common.v1.json#/$defs/abs_path"},
+    "region": {
+      "type": "object",
+      "required": ["start_s", "end_s"],
+      "properties": {
+        "start_s": {"type": "number", "minimum": 0},
+        "end_s": {"type": "number", "exclusiveMinimum": 0}
+      }
+    }
+  }
+}

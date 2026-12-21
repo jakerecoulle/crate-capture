@@ -1,0 +1,128 @@
+{
+  "schema": "result/1",
+  "analyzer_version": {
+    "service": "0.1.0",
+    "beat_this": "1.1.0/final0",
+    "skey": "80d9590",
+    "essentia": "2.1b6.dev1389",
+    "torch": "2.16.0",
+    "segmenter": 1,
+    "signals_schema": 1,
+    "thresholds": "2026-12-21a"
+  },
+  "segment": {
+    "start_s": 98.1,
+    "end_s": 180.0,
+    "active_s": 79.4,
+    "bounded_by": [
+      "track",
+      "end"
+    ]
+  },
+  "bpm": {
+    "value": 174.0,
+    "source": "samplette",
+    "warp_bpm": 174.02,
+    "candidates": [
+      174.0,
+      87.0
+    ],
+    "reasons": [
+      "EST_OCTAVE",
+      "META_OCTAVE"
+    ]
+  },
+  "key": {
+    "value": "C major",
+    "tonic": 0,
+    "mode": "major",
+    "source": "analysis",
+    "level": "green",
+    "candidates": [
+      "C major",
+      "A minor"
+    ],
+    "reasons": []
+  },
+  "downbeat": {
+    "level": "green",
+    "reasons": [],
+    "anchor_s": 0.412
+  },
+  "system": {
+    "level": "green",
+    "reasons": []
+  },
+  "level": "yellow",
+  "calibrating": true,
+  "audit": false,
+  "display": {
+    "track_name": "Artist B – Song B",
+    "clip_name": "174 BPM? (87) · C maj",
+    "color_rgb": 16770560
+  },
+  "warp": {
+    "mode": "markers",
+    "clip_mode": "region",
+    "markers": [
+      {
+        "beat_time": 0.0,
+        "sample_time": 0.412
+      },
+      {
+        "beat_time": 64.0,
+        "sample_time": 22.48
+      }
+    ]
+  },
+  "signals": {
+    "schema": "signals/1",
+    "active_s": 71.5,
+    "n_beats": 118,
+    "t_bt": 87.01,
+    "t_es": 173.9,
+    "c_es": 3.55,
+    "drift": 0.006,
+    "ibi_cv": 0.012,
+    "phase_jumps": 0,
+    "downbeat": {
+      "n": 29,
+      "spacing_mode": 4,
+      "spacing_share": 0.93,
+      "anchor_s": 0.412,
+      "beats_per_bar": 4
+    },
+    "sk_top": [
+      [
+        "C major",
+        0.41
+      ],
+      [
+        "A minor",
+        0.22
+      ]
+    ],
+    "sk_margin": 0.19,
+    "sk_vote": 0.83,
+    "es_key": [
+      "C major",
+      0.74
+    ],
+    "t_meta": 174.0,
+    "k_meta": null,
+    "health": {
+      "dropped_quanta": 0,
+      "playback_rate": null,
+      "timeline_present": true,
+      "region_spans_tracks": false
+    },
+    "beats_clip_s": [
+      0.412,
+      1.101
+    ],
+    "lsfit": {
+      "period_s": 0.6896,
+      "intercept_s": 0.412
+    }
+  }
+}

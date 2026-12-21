@@ -1,0 +1,28 @@
+{
+  "schema": "capture-meta/1",
+  "capture_id": "0193f2a4-6b1c-7d3e-9f00-4a5b6c7d8e9f",
+  "captured_at": "2026-12-20T22:10:00Z",
+  "client": {
+    "name": "extension",
+    "version": "0.1.0"
+  },
+  "audio": {
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sample_rate": 48000,
+    "channels": 2,
+    "format": "pcm_s24le",
+    "frames": 8640000
+  },
+  "region": {
+    "in_frame": 7200000,
+    "out_frame": 8400000,
+    "marked_with": "last30"
+  },
+  "timeline": [],
+  "capture_health": {
+    "dropped_quanta": 0,
+    "buffer_filled_s": 180.0,
+    "playback_rate": null
+  },
+  "samplette": null
+}
