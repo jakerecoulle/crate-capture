@@ -81,3 +81,45 @@ All four majors are fixed. Minors 5, 6, 11, 12 and 14 are fixed; the rest are de
 | 14 | **fixed** | `start()` calls `ctx.resume()` when not running. The watchdog catches a context that never runs | — |
 
 Tests: vitest 58/58. Playwright 12/12 with `CI_AUDIO_EXACT=1`. On CI (`--grep-invert @local-only`) 11/11 run.
+
+## Re-review (reviewer, 2026-12-21, @ 33ba4a1)
+
+### What I ran
+
+| Command | Result |
+|---|---|
+| `npx vitest run` | 58/58 (**unchanged count**: no new tests; only the 422 row moved in outbox.test.ts) |
+| `npx tsc --noEmit -p .` | clean |
+| `CI_AUDIO_EXACT=1 npx playwright test` | 12/12, 53.7 s. M3 onset: `latencyMs` 32, `errorMs` 56.2, so the residual is 24 ms (the S3 capture delay), within ± 50 ms |
+| `npx playwright test --grep-invert @local-only` | 11/11, 48.0 s |
+
+### Status of the round-1 findings
+
+| # | Verdict | Note |
+|---|---|---|
+| M1 | Fixed in code | `capture()` catches the error and returns `phase:'failed'`. The in mark is consumed only after `r.ok` (offscreen/main.ts:212-214). The SW raises `ERR`, sends a notification and sets `lastAlert`. The e2e proves it end to end. |
+| M2 | Fix accepted, argument accepted | Chrome exempts `unlimitedStorage` origins from eviction, so `persist()` returning false is fine. |
+| M3 | Fixed | The shift is applied to both marks, recorded in `mark_latency_ms` and validated by the schema. The e2e measures the offset, not only the length. Real Bluetooth latency remains a manual check. |
+| M4 | Fixed in code | The `ended` event and a watchdog trigger `CAPTURE_STREAM_ENDED`, with a red badge and disarm. The e2e covers the `ended` path. |
+| 5, 6, 11, 12, 14 | Fixed | The 422 → dead change departs from the contract's `retryable: true`; the reason is documented and acceptable. |
+| 7, 8, 9, 10, 13 | Deferral accepted | 7 and 10 go to F9, 8 to F10, 9 and 13 to followups. The leader should log them in `.team/followups.md`. |
+
+### New findings
+
+**Major R1. M1, M2 and M4 have no unit tests, only e2e tests.** The vitest count is still 58. All the new logic sits inside `entrypoints/offscreen/main.ts`, which vitest cannot import. If the e2e job runs on CI but is local-only on some runners (amendment M2), a regression in any of these paths goes unnoticed. Move the pure parts into `lib/`, say `lib/capture-guard.ts`, and test them:
+- `markLatencyMs(outputLatency, baseLatency, offsetMs)` and `heardFrame`: `outputLatency` 0 falls back to `baseLatency`; a negative offset is clamped to ≥ 0; the frame never goes below 0.
+- `captureErrorCode(e)`: `QuotaExceededError` gives `STORAGE_QUOTA`; anything else gives `CAPTURE_SAVE_FAILED`.
+- A mark state machine, `nextMark(state, frame, sr) → in | ignored | out` plus `commit(ok)`, covering: an out under 100 ms is ignored and the in mark is kept; a failed commit keeps the in mark; a successful commit clears it (M1, minor 5).
+- A stall detector, `stallCheck({lastFrame, lastMove}, frame, now) → ok | stalled` with `STALL_MS` (M4 watchdog).
+- The durability decision, `storageDurable(persisted, unlimited)` (M2), to back the popup warning.
+- An outbox test showing that `putCapture` rejecting with a QuotaExceededError leaves no record in the store (fake-indexeddb, `vi.spyOn` on `objectStore.put`). This shows the failure is atomic, so the retry does not create a duplicate.
+
+**Minor R2. The watchdog can hang on the very case it watches for.** offscreen/main.ts:74-77 awaits `ask()` with no timeout. If the worklet stops answering (context suspended or closed), each tick leaves another unresolved promise in `pending`, and the stall branch is never reached. Race `ask` against a timeout of about 1 s and treat a timeout as "no progress". The M4 e2e covers only the `readyState === 'ended'` path, not the stall path.
+
+**Minor R3. The M2 check is a tautology.** background.ts:125: `permissions.contains(['unlimitedStorage'])` is always true for a manifest permission. `storageDurable` is therefore always true and the popup's red warning can never appear. The e2e assertion that it is true proves nothing. This is acceptable as defence in depth, but say so in a comment and don't count it as M2 proof.
+
+**Minor R4. The "Save last 30 s" failure message is misleading.** On a last30 failure, background.ts:164 says "Your in mark is kept". Word it by `marked_with`.
+
+### Verdict
+
+**CHANGES REQUESTED**, narrowly. The fixes work: both suites pass and R2/R9/R1 behave as specified. What is missing is unit-level proof of M1, M2 and M4 (R1). Add the extraction and the vitest tests listed above, plus the watchdog timeout (R2). After that I expect to APPROVE without another full pass. R3 and R4 can be fixed in the same commit or deferred.
