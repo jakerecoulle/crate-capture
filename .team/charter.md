@@ -75,3 +75,4 @@ R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
   - **Key is out of the MVP.** It is not shown, not in the name, and doesn't affect the clip colour. Key decisions so far (~10% limit, wait for labels) and the F18a results are kept for later.
   - **Parked:** F10b (Samplette song info), F15 (installer polish), F17c (rate-based alert), F18a (library bench), and labelling-queue import.
   - **On the critical path:** F12 (merge), F14 (merge, then the Live run), F3b follow-up (no stale reds), and the new **M1: grid-fit + BPM-only**.
+- 2026-12-22: PR #113 (F3b stale reds) was reviewed by the leader rather than a peer: it's small (~245 lines), UI-only, and only capture-source alerts are moved to history, so R1 holds. Merged.
