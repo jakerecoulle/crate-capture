@@ -14,3 +14,9 @@ Resume: start a session in /Users/me/Dev/crate-capture, read this file, then .te
 
 Open user decisions: none. Decided today: wait for labels; ~10% wrong-green allowed; rekordbox and Dropbox read-only OK.
 Rules: no sound on the user's Mac; never use port 47823 in tests; never touch the Ableton folders.
+
+## Pause 2026-12-22 (user making music)
+- Dev agent a9b3dbe stopped mid-M1b, worktree .claude/worktrees/agent-a9b3dbe49f410f8c4 (uncommitted work possible).
+- M1b scope (user): trim head/tail silence; no warp/crop/loop; name = BPM only (fix "132 BPM ?" space); track name = clip name;
+  insert into ARRANGEMENT at playhead (snap down to bar) via Track.create_audio_clip; grid-fit + session-slot behind flags (off).
+- Service still running on main (old behaviour: session slot + grid crop).
