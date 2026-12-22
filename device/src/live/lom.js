@@ -4,7 +4,7 @@
 // legacy `js` (kept for parity checks). The device loads it as [v8 lom.js v8].
 //
 // Inlet messages:
-//   exec <json>           run one request {id, mode:"insert"|"apply", confirm_replace?, ops:[...]}
+//   exec <json>           run one request {id, mode:"insert"|"apply"|"cleanup", confirm_replace?, expect?, ops:[...]}
 //   selftest              run fixtures/manifest.json (read with Dict) from the device folder
 //   selftest_with <json>  same, manifest given inline (used by tools/m1_insert.py over OSC)
 //   ping, loadready
@@ -13,12 +13,17 @@
 //   /lom/result <json>    one per exec: {id, status, error?, readback, timing_ms, engine}
 //
 // Ops (whitelist; anything else is rejected before any Live call):
-//   find_clip_by_path path | create_audio_track | set_track_name $track s |
+//   find_clip_by_path path | create_audio_track | set_track_name $track s | set_track_color $track rgb |
 //   create_audio_clip $track 0 path | set_warping $clip 1 | remove_existing_warp_markers $clip |
 //   add_warp_marker $clip beat sec | set_clip_color $clip rgb | set_clip_name $clip s |
-//   readback {level}
+//   readback {level} | flag_orphan_track name (mode cleanup only)
 // In mode "apply" the only ref is $selected_clip (the clip in Live's detail view) and
-// create_*/find_* are not allowed (F14 Apply).
+// create_*/find_* are not allowed (F14 Apply). An apply request must carry
+// expect {clip_id, file_path}: the clip the device analysed. If the selection is another
+// clip (or the same clip now points at another file) nothing is changed: SELECTION_CHANGED.
+// Mode "cleanup" (F14, ruling A4) allows exactly one op, flag_orphan_track <track name>:
+// the last audio track with that name and no clip is renamed "? capture failed" and
+// coloured red. Nothing is ever deleted.
 //
 // Live facts this file relies on (S2, Live 12.4.16, see docs/live-api-notes.md):
 //   * add_warp_marker takes a JSON string {"beat_time","sample_time"}; sample_time is SECONDS.
@@ -150,21 +155,31 @@ var OPS = {
     find_clip_by_path:            { args: ["str"], insertOnly: true },
     create_audio_track:           { args: [], insertOnly: true },
     set_track_name:               { args: ["ref:$track", "str"], insertOnly: true },
+    set_track_color:              { args: ["ref:$track", "num"], insertOnly: true },
     create_audio_clip:            { args: ["ref:$track", "zero", "str"], insertOnly: true },
     set_warping:                  { args: ["clip", "one"] },
     remove_existing_warp_markers: { args: ["clip"] },
     add_warp_marker:              { args: ["clip", "num", "num"] },
     set_clip_color:               { args: ["clip", "num"] },
     set_clip_name:                { args: ["clip", "str"] },
-    readback:                     { args: ["obj"] }
+    readback:                     { args: ["obj"] },
+    flag_orphan_track:            { args: ["str"], cleanupOnly: true }
 };
 
 function validate(req) {
     if (!req || typeof req !== "object") { return "request is not an object"; }
     var mode = req.mode === undefined ? "insert" : req.mode;
-    if (mode !== "insert" && mode !== "apply") { return "bad mode " + mode; }
+    if (mode !== "insert" && mode !== "apply" && mode !== "cleanup") { return "bad mode " + mode; }
     var ops = req.ops;
     if (!isArr(ops) || ops.length === 0) { return "ops must be a non-empty array"; }
+    if (mode === "apply") {
+        var x = req.expect;
+        if (!x || typeof x !== "object" || isArr(x) || typeof x.clip_id !== "number" || !(x.clip_id > 0) ||
+            typeof x.file_path !== "string" || x.file_path.charAt(0) !== "/") {
+            return "apply needs expect {clip_id, file_path} (the analysed clip)";
+        }
+    }
+    if (mode === "cleanup" && ops.length !== 1) { return "cleanup takes exactly one op"; }
     var clipRef = mode === "insert" ? "$clip" : "$selected_clip";
     var have = { "$selected_clip": mode === "apply" };
     var counts = {}, path0 = null, lastMarker = null;
@@ -175,6 +190,7 @@ function validate(req) {
         if (!spec) { return { code: "OP_NOT_ALLOWED", message: "op " + i + " '" + op[0] + "' is not whitelisted" }; }
         if (op.length - 1 !== spec.args.length) { return "op " + i + " " + op[0] + " takes " + spec.args.length + " args"; }
         if (mode === "apply" && spec.insertOnly) { return "op " + i + " " + op[0] + " is not allowed in apply mode"; }
+        if ((mode === "cleanup") !== (spec.cleanupOnly === true)) { return "op " + i + " " + op[0] + " is not allowed in " + mode + " mode"; }
         counts[op[0]] = (counts[op[0]] || 0) + 1;
         for (var a = 0; a < spec.args.length; a++) {
             var k = spec.args[a], v = op[a + 1];
@@ -218,7 +234,7 @@ function validate(req) {
 function Exec(req, done) {
     this.req = req;
     this.id = req && req.id !== undefined ? String(req.id) : "";
-    this.mode = req && req.mode === "apply" ? "apply" : "insert";
+    this.mode = req && (req.mode === "apply" || req.mode === "cleanup") ? req.mode : "insert";
     this.ops = req ? req.ops : [];
     this.done = done;
     this.i = 0;
@@ -250,7 +266,7 @@ function guard(ex, role, obj, kind, name, args) {
         if (name === "name") {
             ok = (role === "track" && id === ex.trackId && ex.trackOwned) || (role === "clip" && id === ex.clipId && ex.clipOwned);
         } else if (name === "color" && role === "track") {
-            ok = id === ex.trackId && ex.trackOwned;   // only to flag a failed insert (no clip)
+            ok = id === ex.trackId && ex.trackOwned;   // our own new track: level colour, or red when it failed
         } else if (name === "color" || name === "warping") {
             ok = role === "clip" && id === ex.clipId && ex.clipOwned;
         }
@@ -410,6 +426,10 @@ var HANDLERS = {
         mutSet(ex, "track", api("id " + ex.trackId), "name", op[2]);
         ex.trackName = op[2];
     },
+    // F14 C4: the new track takes the level colour too (legend: green 0x3DC300, yellow 0xFFE600, red 0xFF3636)
+    set_track_color: function (ex, op) {
+        mutSet(ex, "track", api("id " + ex.trackId), "color", op[2]);
+    },
     create_audio_clip: function (ex, op) {
         var idx = trackIndex(ex.trackId);
         if (idx < 0) { fail("CLIP_CREATE_FAILED", "own track vanished"); }
@@ -449,6 +469,28 @@ var HANDLERS = {
         ex.colorIndexSet = num(c.get("color_index"));
     },
     set_clip_name: function (ex, op) { mutSet(ex, "clip", clipObj(ex), "name", op[2]); ex.clipName = op[2]; },
+    flag_orphan_track: function (ex, op) {
+        var ids = trackIds(), found = -1;
+        for (var t = ids.length - 1; t >= 0 && found < 0; t--) {
+            var tr = api("live_set tracks " + t);
+            if (joinStr(tr.get("name")) !== op[1]) { continue; }
+            var audio = 1;
+            try { audio = num(tr.get("has_audio_input")); } catch (e0) { audio = 1; }
+            if (audio !== 1) { continue; }
+            var n = tr.getcount("clip_slots"), empty = true;
+            for (var s = 0; s < n && empty; s++) {
+                if (num(api("live_set tracks " + t + " clip_slots " + s).get("has_clip")) === 1) { empty = false; }
+            }
+            if (empty) { found = t; }
+        }
+        ex.orphan = { flagged: 0, track: null };
+        if (found < 0) { return; }
+        ex.trackId = ids[found]; ex.trackOwned = true;   // owned for this one rename + recolour
+        var tr2 = api("id " + ex.trackId);
+        mutSet(ex, "track", tr2, "name", TRACK_FAILED_NAME);
+        mutSet(ex, "track", tr2, "color", RED_RGB);
+        ex.orphan = { flagged: 1, track: found, name: joinStr(tr2.get("name")) };
+    },
     readback: function (ex, op) {
         ex.level = op[1].level;
         var rb = readback(ex);
@@ -535,6 +577,11 @@ function markFailed(ex) {
         mutSet(ex, "clip", c, "name", name); ex.clipName = name;
         mutSet(ex, "clip", c, "color", RED_RGB);
     } catch (e) { log("markFailed: " + (e && e.message ? e.message : e)); }
+    // F14 C4: our own new track goes red with its failed clip (never a track we did not create)
+    if (ex.trackOwned && ex.mode === "insert") {
+        try { mutSet(ex, "track", api("id " + ex.trackId), "color", RED_RGB); }
+        catch (e1) { log("markFailed(track color): " + (e1 && e1.message ? e1.message : e1)); }
+    }
 }
 
 function pump(ex) {
@@ -565,7 +612,7 @@ function pump(ex) {
 }
 
 function finish(ex) {
-    if (!ex.status) { ex.status = ex.mode === "apply" ? "applied" : "inserted"; }
+    if (!ex.status) { ex.status = ex.mode === "apply" ? "applied" : (ex.mode === "cleanup" ? "cleaned" : "inserted"); }
     var res = { id: ex.id, status: ex.status, engine: ENGINE, version: VERSION, timing_ms: now() - ex.t0 };
     if (ex.error) { res.error = ex.error; }
     if (ex.rb) {
@@ -580,6 +627,7 @@ function finish(ex) {
         res.readback = { track_id: ex.trackId, track_name: ti >= 0 ? joinStr(api("live_set tracks " + ti).get("name")) : null, checks: [] };
     }
     if (ex.colorIndexSet !== undefined) { res.color_index_set = ex.colorIndexSet; }
+    if (ex.orphan) { res.orphan = ex.orphan; }
     res.stats = { reconcile_rounds: ex.rounds, scan_ms: ex.scanMs === undefined ? null : ex.scanMs,
         markers_left_after_remove: ex.leftAfterRemove === undefined ? null : ex.leftAfterRemove };
     ex.done(res);
@@ -590,7 +638,12 @@ function bindSelected(ex) {
     var c = api("live_set view detail_clip");
     if (Number(c.id) === 0) { fail("NO_CLIP", "no clip selected"); }
     if (num(c.get("is_audio_clip")) !== 1) { fail("NOT_AUDIO", "selected clip is not an audio clip"); }
+    var x = ex.req.expect, fp = joinStr(c.get("file_path"));
+    if (Number(c.id) !== x.clip_id || fp !== x.file_path) {
+        fail("SELECTION_CHANGED", "the selected clip is not the analysed one (id " + c.id + ", " + fp + ")");
+    }
     ex.clipId = Number(c.id); ex.clipOwned = true;   // owned for this user-started Apply only
+    ex.filePath = x.file_path;                       // readback checks it
     var needsReplace = false;
     for (var i = 0; i < ex.ops.length; i++) { if (ex.ops[i][0] === "remove_existing_warp_markers") { needsReplace = true; } }
     var real = Math.max(0, readMarkers(c).length - 1);   // minus Live's tail pseudo-marker

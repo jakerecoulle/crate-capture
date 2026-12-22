@@ -70,5 +70,7 @@ export function createClient({ baseUrl = DEFAULT_BASE, fetch: fetchImpl = global
     dismiss: (captureId) => request("POST", `/captures/${encodeURIComponent(captureId)}/dismiss`, { body: {} }),
     review: (body) => request("POST", "/reviews", { body }),
     analyze: (body) => request("POST", "/analyze", { body, timeout: 70000 }),
+    // F6b: give the inserter lease back on a clean shutdown, so the next Node boot inserts at once.
+    releaseLease: (instance, opts = {}) => request("POST", "/lease/release", { body: { instance }, timeout: 2000, ...opts }),
   };
 }

@@ -76,6 +76,13 @@
 ## F6 e04 CI flake (again, 2026-12-21)
 - test_e04_ten_parked_waiters_all_wake failed once on PR #101 CI; a rerun passed. It's a timing test on a shared runner. Severity: minor (CI noise; adds about 8 min per hit). Owner: F6 author. Use an event-based wait, not wall-clock.
 
+## F14 done-check (2026-12-21)
+- (major, F6) F6b is not on main: no `/lease/release` and no `ttl_s` in service/src. F14 handles the missing endpoint (a 404 WARN on stop, 60 s TTL), but the 100 s insert pause after a Node restart stays until it lands. Run L29 after the merge.
+- (minor, F15) The device holds no absolute path (`node.script node_main.mjs`). The installer must copy `node_main.mjs` + `src/node/` + `lom.js` + `observe.js` beside the installed .amxd.
+- (minor, F17) The service should dedupe `source=apply` labels on (path, dimension, value). The device dedupe is lost on a Node restart.
+- (minor, F14) Wire the `panel button <name> 0|1` enable states to the textbuttons after the Live look. Node already refuses disabled actions.
+- (minor, F14) Show the observer-lease note on the Needs review tab too (review N3).
+- (minor, F14) The committed `CrateCapture.amxd` is not rebuilt in PR #104. Run `f14_patcher.py install` and commit the frozen device after the Live run passes.
 ## F16 sync, assurance minors (2026-12-21)
 - Under constant captures (one every 0.3 s) the first copy takes about 60 s and the backlog drains at roughly 1 per minute. Tune the quiet-pipeline wait. Minor.
 - The SYNC_DIR_INVALID count reads like an event total, and the SOURCE_MISSING count resets on restart. Review nits N1–N7 are still open. Minor.

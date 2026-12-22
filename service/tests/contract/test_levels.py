@@ -119,3 +119,13 @@ def test_insert_event_nongreen_needs_reasons():
     assert contracts.errors("event", event)
     event["payload"]["level"] = "green"
     assert contracts.errors("event", event) == []
+
+
+SPEC_RGB = {"green": 0x3DC300, "yellow": 0xFFE600, "red": 0xFF3636}
+
+
+@pytest.mark.parametrize("path", RESULTS, ids=lambda p: p.stem)
+def test_display_color_matches_level(path):
+    """docs/contract.md: the colour the device writes is the spec colour of the result's level."""
+    result = _load(path)
+    assert result["display"]["color_rgb"] == SPEC_RGB[result["level"]]

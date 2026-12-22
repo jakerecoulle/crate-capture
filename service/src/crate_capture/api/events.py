@@ -15,6 +15,9 @@ from ..app import ApiError, AppContext
 
 router = APIRouter(prefix="/v1")
 
+# F14 C1: a parked observer re-checks this long after the holder's TTL ends (clock and rounding margin)
+_EXPIRY_SLACK_S = 0.05
+
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
@@ -51,15 +54,23 @@ async def get_events(
 
         def query(observer_after=observer_after, may_take=may_take):  # noqa: ANN202
             with ctx.store.tx() as conn:
-                lease = events.touch(conn, cfg, instance, role, ctx.now(), may_take)
+                now = ctx.now()
+                lease = events.touch(conn, cfg, instance, role, now, may_take)
+                h = events.holder(conn, cfg, now)
+                # F14 C1: seconds until the current holder's lease expires (None: the lease is free now)
+                expires_in = None if h is None else max(0.0, cfg.lease_timeout_s - h[1])
                 if lease == "observer":
                     if observer_after is None:
                         observer_after = events.observer_start(conn, after)
-                    return events.fetch(conn, cfg, lease, observer_after, ctx.now()), observer_after
-                return events.fetch(conn, cfg, lease, after, ctx.now()), observer_after
+                    return events.fetch(conn, cfg, lease, observer_after, now), observer_after, expires_in
+                return events.fetch(conn, cfg, lease, after, now), observer_after, expires_in
 
+        if started is not None and await request.is_disconnected():
+            # F6b/F14 C1: a client that went away (crashed Node) must not renew the lease from a parked
+            # poll, not even once more: checked BEFORE the query, so the TTL runs from the crash.
+            break
         # review N5: BEGIN IMMEDIATE + full fsync off the event loop
-        batch, observer_after = await asyncio.to_thread(query)
+        batch, observer_after, expires_in = await asyncio.to_thread(query)
         if started is None:
             started = batch.lease
         elif batch.lease != started:
@@ -67,15 +78,24 @@ async def get_events(
         remaining = deadline - time.monotonic()
         if batch.events or remaining <= 0 or ctx.stopping:
             break
-        # F6b: a client that went away (crashed Node) must not keep renewing the lease from a parked poll
-        if await request.is_disconnected():
-            break
+        if role == "observer" and expires_in is None:
+            break  # F14 C1: the lease is free (released or expired): wake the observer so it takes over now
+        wait = min(remaining, cfg.lease_renew_s)
+        if batch.lease == "observer" and expires_in is not None:
+            # F14 C1: wake just after the holder's TTL runs out, not at the next renew tick (crash path)
+            wait = min(wait, expires_in + _EXPIRY_SLACK_S)
         try:
             # wake at least every lease_renew_s to renew the lease (TTL < poll timeout) or take a free one
-            await asyncio.wait_for(waiter.wait(), min(remaining, cfg.lease_renew_s))
+            await asyncio.wait_for(waiter.wait(), wait)
         except TimeoutError:
             pass
-    return {"events": batch.events, "lease": batch.lease, "cursor": batch.cursor}
+    return {
+        "events": batch.events,
+        "lease": batch.lease,
+        "cursor": batch.cursor,
+        "ttl_s": cfg.lease_timeout_s,  # F14 C2: the lease TTL, so the device never hard-codes it
+        "lease_free": expires_in is None,  # F14 C1: no live holder: an observer takes over now
+    }
 
 
 @router.post("/lease/release")

@@ -170,7 +170,7 @@ test("W05/A2 warp none: no set_warping, no marker ops", () => {
   const { request } = planInsert(ev(p));
   const names = request.ops.map((o) => o[0]);
   for (const n of ["set_warping", "remove_existing_warp_markers", "add_warp_marker"]) assert.ok(!names.includes(n), n);
-  assert.deepEqual(names, ["find_clip_by_path", "create_audio_track", "set_track_name", "create_audio_clip", "set_clip_color", "set_clip_name", "readback"]);
+  assert.deepEqual(names, ["find_clip_by_path", "create_audio_track", "set_track_name", "create_audio_clip", "set_track_color", "set_clip_color", "set_clip_name", "readback"]);
 });
 test("W06 warp none with level green is rejected; W07 unknown warp.mode rejected", () => {
   const p = insertPayload({ clip_path: "/lib/r/clip.wav", level: "green", warp: { mode: "none" } });
@@ -222,7 +222,7 @@ test("G02/A12 control chars stripped, <= 64 code points, quotes/emoji/RTL pass i
   const r = planInsert(ev({ track_name: weird }));
   assert.ok(r.ok);
   assert.equal(r.request.ops[2][2], weird);
-  assert.equal(r.request.ops.length, 11);
+  assert.equal(r.request.ops.length, 12);
   const long = planInsert(ev({ track_name: "x".repeat(10000) }));
   assert.equal(long.request.ops[2][2].length, 64);
   assert.equal(code(ev({ track_name: "\n\t" })), "INVALID_EVENT");
