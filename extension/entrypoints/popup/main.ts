@@ -2,7 +2,7 @@
 // (Download WAV / Retry / Dismiss), service state (review counts, calibrating, stub warning), review list, settings.
 // It reads state from the service worker only; the worker is the one that talks to the service.
 import { checkDurability, durabilityWarning } from '../../lib/storage';
-import { alertsHtml, esc, inputHtml, shortcutHtml, statusHtml, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from './view';
+import { alertsHtml, esc, historyHtml, inputHtml, shortcutHtml, statusHtml, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from './view';
 
 const $ = (id: string) => document.getElementById(id)!;
 
@@ -49,6 +49,7 @@ async function refresh() {
   ($('arm') as HTMLButtonElement).textContent = st.armed && st.tabId === tab?.id ? 'Re-arm this tab' : 'Arm this tab';
   ($('last30') as HTMLButtonElement).disabled = !st.armed;
   put('last', lastCaptureHtml(r.lastCapture));
+  put('history', historyHtml(r.alertHistory));
   ($('download') as HTMLButtonElement).disabled = !r.lastCapture;
   put('outbox', outboxHtml(r.outbox));
   put('service', serviceHtml(r.service));
