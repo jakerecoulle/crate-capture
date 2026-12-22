@@ -9,6 +9,7 @@ export const ALERT_CODES = {
   CAPTURE_STALLED: 'the ring buffer stopped advancing',
   CAPTURE_FAILED: 'a hotkey command failed',
   SILENT_CAPTURE: 'the marked region is digital silence (badge SIL)',
+  CAPTURE_NO_INPUT: 'armed, but the capture input is absent or silent >= 3 s while Chrome reports sound (F3b)',
   // service (F9): cleared only by real recovery
   SERVICE_UNREACHABLE: '/health or uploads failed 3 times in a row',
   STATUS_UNAVAILABLE: '/status failed 3 times in a row while /health answers; review counts are stale',

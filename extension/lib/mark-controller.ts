@@ -34,7 +34,7 @@ function stalled(e: unknown, via: MarkedWith, hadIn: boolean): StalledResult | u
     marked_with: via,
     message: `Capture is not responding (${e.message}). ${
       hadIn ? 'Your in mark is kept. ' : ''
-    }Press ⌥⇧S again; if it keeps failing, re-arm the tab.`,
+    }Press ⌃⇧S again; if it keeps failing, re-arm the tab.`,
   };
 }
 

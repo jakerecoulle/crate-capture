@@ -1,3 +1,4 @@
+import type { InputHealth } from './input-guard';
 // capture-meta/1 assembly (spec §3.2) and the extension's internal message contract.
 // Hand-written types; F0's contracts/schemas/capture-meta.v1.json is authoritative once merged.
 
@@ -72,6 +73,8 @@ export interface CaptureMeta {
     buffer_start_frame: number;
     /** ms the in and out marks were shifted earlier (output latency + user mark_offset_ms) */
     mark_latency_ms: number;
+    /** F3b: input health at mark out (optional in capture-meta/1) */
+    input?: InputHealth;
   };
   samplette?: SampletteMeta;
 }
@@ -134,6 +137,7 @@ export interface BuildMetaInput {
   tabMuted: boolean;
   markLatencyMs?: number;
   samplette?: SampletteMeta;
+  input?: InputHealth;
 }
 
 export function buildCaptureMeta(i: BuildMetaInput): CaptureMeta {
@@ -162,6 +166,7 @@ export function buildCaptureMeta(i: BuildMetaInput): CaptureMeta {
       mark_latency_ms: Math.round((i.markLatencyMs ?? 0) * 10) / 10,
     },
   };
+  if (i.input) meta.capture_health.input = i.input;
   if (i.samplette) meta.samplette = i.samplette;
   return meta;
 }

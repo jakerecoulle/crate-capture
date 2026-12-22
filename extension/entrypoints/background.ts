@@ -1,6 +1,6 @@
 // Service worker (F3 capture core; F9: uploader with dead letters, badge from /status, review list, settings).
-// - Arm: popup "Arm" button, or ⌥⇧S on an unarmed tab (arms and marks in).
-// - Marks: ⌥⇧S toggles in/out; the global ⌘⇧9 / Ctrl+Shift+9 toggles on the armed tab; "last-30".
+// - Arm: popup "Arm" button, or ⌃⇧S on an unarmed tab (arms and marks in).
+// - Marks: ⌃⇧S toggles in/out; the global ⌘⇧9 / Ctrl+Shift+9 toggles on the armed tab; "last-30".
 // - Upload (F9, lib/uploader): drains the IndexedDB outbox in order to POST /v1/captures; retries on a
 //   1-min alarm and as soon as the 30 s /v1/status poll answers. Dead letters: Download WAV / Retry.
 // - Badge (F9, lib/badge): one renderer computed from state; precedence per wave2-rulings F9.
@@ -17,9 +17,12 @@ import { SERVICE_UNREACHABLE } from '../lib/upload-health';
 import { DEFAULT_SERVICE, listReviews, POLL_UNREACHABLE_AFTER, pollService, STATUS_UNAVAILABLE_AFTER, validServiceBase, type ServiceStatus } from '../lib/api';
 import * as A from '../lib/alerts';
 import type { AlertCode } from '../lib/alert-codes';
+import { noInputAlert, noSound, tabLabel, type InputHealth } from '../lib/input-guard';
 
 const STATUS_UNAVAILABLE: AlertCode = 'STATUS_UNAVAILABLE';
 const ALERT_FAILED: AlertCode = 'ALERT_FAILED';
+const CAPTURE_NO_INPUT: AlertCode = 'CAPTURE_NO_INPUT';
+const CAPTURE_FAILED: AlertCode = 'CAPTURE_FAILED';
 import { badgeFor, type Badge } from '../lib/badge';
 import { createUploader, type KV, type Outcome } from '../lib/uploader';
 import { encodeWav, sha256Hex } from '../lib/wav';
@@ -30,6 +33,8 @@ const ALARM = 'outbox'; // upload retry, 1 min
 const STATUS_ALARM = 'status'; // B1: /v1/status every 30 s (Chrome's minimum alarm period)
 const POLL_MIN_GAP_MS = 10_000; // a worker wake-up polls at most this often
 const timelineChains = new Map<number, Promise<unknown>>();
+let notifyDelayMs = 0; // test hook: chrome.notifications.create takes this long
+let failNextStreamId: string | undefined; // test hook: the next getMediaStreamId fails with this message
 
 type ArmVia = 'popup' | 'hotkey' | 'action' | 'test';
 
@@ -40,6 +45,9 @@ interface Status {
   inMark?: { frame: number; at: number; via: MarkedWith };
   sampleRate?: number;
   tabMuted?: boolean;
+  input?: InputHealth;
+  /** review B1: the armed tab's title and URL (tabs permission), for the popup and messages */
+  tab?: { title?: string; url?: string; label: string };
 }
 
 /** The latest capture-path failure (red in the popup until the next good capture). */
@@ -58,6 +66,8 @@ export interface LastCapture {
   at: number;
   error?: { code: string; message: string };
   alert?: { code: string; message: string };
+  /** the cause is gone (healthy input since, or re-armed): shown as history, no SIL badge */
+  alertStale?: boolean;
 }
 
 export default defineBackground(() => {
@@ -106,7 +116,18 @@ export default defineBackground(() => {
 
   async function status(): Promise<Status> {
     if (!(await hasOffscreen())) return { ok: true, armed: false };
-    return toOffscreen<Status>({ type: 'ping' });
+    const st = await toOffscreen<Status>({ type: 'ping' });
+    if (st.armed && st.tabId !== undefined) {
+      const t = await chrome.tabs.get(st.tabId).catch(() => undefined);
+      st.tab = { title: t?.title, url: t?.url, label: tabLabel(t) };
+    }
+    return st;
+  }
+
+  /** The user's current shortcut for 'mark' as Chrome shows it (e.g. ⌃⇧S), for messages. */
+  async function hotkey(): Promise<string> {
+    const c = (await chrome.commands.getAll().catch(() => [] as chrome.commands.Command[])).find((x) => x.name === 'mark');
+    return c?.shortcut || 'the mark shortcut';
   }
 
   // ---- badge: the only writer (test-plan R15). Renders are serialized so the last state wins. ----
@@ -122,11 +143,12 @@ export default defineBackground(() => {
     return badgeFor({
       armed: st.armed,
       inMark: !!st.inMark,
+      noInput: !!st.armed && noSound(st.input),
       pending: sum.pending,
       dead: sum.deadUnacked,
       alert: act[0],
       alerts: act.length,
-      silent: (got.lastCapture as LastCapture | undefined)?.alert?.code === 'SILENT_CAPTURE',
+      silent: (got.lastCapture as LastCapture | undefined)?.alert?.code === 'SILENT_CAPTURE' && !(got.lastCapture as LastCapture).alertStale,
       review: ss?.needs_review,
       statusOk: !!ss?.ok,
       unreachable: !!ss && !ss.reachable && ss.failures > 0,
@@ -179,11 +201,14 @@ export default defineBackground(() => {
       const r = A.raise(set, code, message, source, Date.now());
       return { set: r.set, out: r.notify };
     });
+    // R1 badge race (CI: "?" instead of ERR after CAPTURE_STREAM_ENDED): the badge was rendered only AFTER the
+    // desktop notification resolved, which can take a while; until then the badge kept the previous lower state
+    // ("?", ON, REC) although the red condition was already stored. Render first, then notify.
+    await renderBadge();
     if (notifyNow) {
       await log('error', code, { message, source });
       if (await notify(`alert-${code}`, `crate-capture: ${code}`, message)) await log('info', `notify ${code}`, { source });
     }
-    await renderBadge();
   }
 
   async function resolveAlert(code: string, source: A.AlertSource) {
@@ -226,6 +251,7 @@ export default defineBackground(() => {
    */
   async function notify(id: string, title: string, message: string): Promise<boolean> {
     try {
+      if (notifyDelayMs) await new Promise((r) => setTimeout(r, notifyDelayMs)); // test hook: a slow notification
       await chrome.notifications.create(id, {
         type: 'basic',
         iconUrl: chrome.runtime.getURL('/icon-128.png'),
@@ -255,9 +281,18 @@ export default defineBackground(() => {
 
   async function arm(tabId: number, via: ArmVia) {
     const t0 = Date.now();
+    let cur: Status | undefined;
     try {
-      // Re-arm: release the current capture first; Chrome refuses a second stream for a captured tab.
-      if (await hasOffscreen()) await toOffscreen({ type: 'stop' });
+      // Re-arm of the SAME tab: release its capture first (Chrome refuses a second stream for a captured tab).
+      // Another tab: get its stream id first, so a tab that cannot be captured (chrome:// pages, no
+      // permission) leaves the current capture armed instead of silently disarming it (F3b).
+      cur = await status().catch(() => undefined);
+      if (cur?.armed && cur.tabId === tabId) await toOffscreen({ type: 'stop' });
+      if (failNextStreamId) {
+        const m = failNextStreamId;
+        failNextStreamId = undefined;
+        throw new Error(m);
+      }
       const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
       await ensureOffscreen();
       const tab = await chrome.tabs.get(tabId);
@@ -266,7 +301,7 @@ export default defineBackground(() => {
       if (!info.ok) throw new Error(info.error);
       // M2: durability as the browser reports it (lib/storage checkDurability: persisted() + estimate()),
       // measured by the offscreen doc at arm. unlimitedStorage in the manifest is defence in depth only.
-      await chrome.storage.local.set({ durability: info.durability ?? null });
+      await chrome.storage.local.set({ durability: info.durability ?? null, inputHealth: { tabId, at: Date.now(), ...(info.input ?? {}) } });
       if (info.durability && !info.durability.durable) await log('warn', 'outbox storage is not durable', info.durability);
       await clearCaptureAlert();
       await renderBadge();
@@ -274,13 +309,23 @@ export default defineBackground(() => {
       return { ok: true, ...info, ms: Date.now() - t0 };
     } catch (e) {
       const error = String((e as Error)?.message ?? e);
-      await log('error', `arm via ${via} failed`, { tabId, error });
-      return { ok: false, error };
+      // Review S1: say what happened to the tab that was armed before (the offscreen keeps it armed unless
+      // the new capture got past getUserMedia).
+      const after = await status().catch(() => undefined);
+      const prev = cur?.armed && cur.tabId !== tabId ? cur : undefined;
+      const previous = !prev
+        ? ''
+        : after?.armed && after.tabId === prev.tabId
+          ? ` ${prev.tab?.label ?? 'The previously armed tab'} is still armed.`
+          : ` The previously armed tab ${prev.tab?.label ?? ''} was disarmed: re-arm it (${await hotkey()} on it).`;
+      await log('error', `arm via ${via} failed`, { tabId, error, previous });
+      return { ok: false, error, previous };
     }
   }
 
   async function disarm(reason: string) {
     if (await hasOffscreen()) await toOffscreen({ type: 'stop' });
+    await resolveAlert(CAPTURE_NO_INPUT, 'capture'); // nothing armed: no input to watch
     await renderBadge();
     await log('info', 'disarmed', { reason });
   }
@@ -343,21 +388,60 @@ export default defineBackground(() => {
     return afterOut(await toOffscreen({ type: 'last30', swTime: Date.now(), offsetMs: await markOffsetMs() }));
   }
 
-  /** ⌥⇧S on the focused tab. */
+  /** The mark shortcut (⌃⇧S) on the focused tab. */
   async function onHotkey(tab?: chrome.tabs.Tab) {
     const st = await status();
     if (st.armed && (st.inMark || tab?.id === undefined || tab.id === st.tabId)) return mark('hotkey');
     // Not armed, or armed on another tab with no pending in mark: (re)arm this tab, then mark in.
     if (tab?.id === undefined) return log('warn', 'hotkey: no active tab');
     const a = await arm(tab.id, 'hotkey');
-    if (!a.ok) return a;
+    if (!a.ok) {
+      // R1 (F3b): a hotkey that cannot arm this tab is red and notified, never a silent no-op.
+      const k = await hotkey();
+      await raiseAlert(CAPTURE_FAILED, `${k} could not arm ${tabLabel(tab)} (${a.error}).${a.previous ?? ''} Press ${k} on the tab that plays the sample.`);
+      return a;
+    }
     return mark('hotkey');
+  }
+
+  /**
+   * F3b (R1): the offscreen document reports the input of the armed tab every 2 s while it is dead.
+   * Red CAPTURE_NO_INPUT (badge + popup + notification) when the input has no channels, or when it is
+   * silent >= 3 s while Chrome reports sound (in the armed tab or another one). Cleared when sound arrives,
+   * on re-arm and on disarm.
+   */
+  async function onInputHealth(tabId: number, h: InputHealth) {
+    const st = await status().catch(() => undefined);
+    if (!st?.armed || st.tabId !== tabId) return { ok: true, stale: true };
+    let audible: { armedTab: boolean; otherTabs: number; armedLabel?: string; otherLabels?: string[] } = { armedTab: false, otherTabs: 0 };
+    if (h.no_input) {
+      const tabs = await chrome.tabs.query({ audible: true }).catch(() => [] as chrome.tabs.Tab[]);
+      const others = tabs.filter((t) => t.id !== tabId);
+      audible = { armedTab: tabs.some((t) => t.id === tabId), otherTabs: others.length, armedLabel: st.tab?.label, otherLabels: others.map(tabLabel) };
+    }
+    await chrome.storage.local.set({ inputHealth: { tabId, at: Date.now(), audible, ...h } });
+    // Review: a healthy input makes an earlier SILENT_CAPTURE history, not the current state.
+    if (!h.no_input && h.sound_s > 0) await markSilentStale();
+    const message = noInputAlert(h, audible, await hotkey());
+    if (message) await raise(CAPTURE_NO_INPUT, message, 'capture');
+    else await resolveAlert(CAPTURE_NO_INPUT, 'capture');
+    await renderBadge(); // NO♪ / REC / ON follow the input
+    return { ok: true, alert: !!message };
+  }
+
+  /** The last capture's SILENT_CAPTURE stops being the current state (badge SIL, red popup line). */
+  async function markSilentStale() {
+    const last = (await chrome.storage.local.get('lastCapture')).lastCapture as LastCapture | undefined;
+    if (last?.alert?.code === 'SILENT_CAPTURE' && !last.alertStale) {
+      await chrome.storage.local.set({ lastCapture: { ...last, alertStale: true } });
+      await renderBadge();
+    }
   }
 
   async function needArmed(what: string) {
     const st = await status();
     if (st.armed) return true;
-    await notify('not-armed', 'crate-capture: no tab armed', `${what}: press ⌥⇧S in the Samplette tab first.`);
+    await notify('not-armed', 'crate-capture: no tab armed', `${what}: press ⌃⇧S in the Samplette tab first.`);
     return false;
   }
 
@@ -563,9 +647,11 @@ export default defineBackground(() => {
     if (msg?.target !== 'background') return false;
     (async () => {
       switch (msg.type) {
+        case 'input-health':
+          return onInputHealth(Number(msg.tabId), msg.health as InputHealth);
         case 'stream-ended':
           // M4: the offscreen doc already stopped the capture; tell the user loudly.
-          await raiseAlert('CAPTURE_STREAM_ENDED', `Tab capture stopped (${msg.reason}). Re-arm with ⌥⇧S.`);
+          await raiseAlert('CAPTURE_STREAM_ENDED', `Tab capture stopped (${msg.reason}). Re-arm with ⌃⇧S.`);
           return { ok: true };
         case 'arm':
           return arm(msg.tabId, 'popup');
@@ -583,7 +669,7 @@ export default defineBackground(() => {
         case 'download':
           return download(msg.capture_id, !!msg.whole);
         case 'status': {
-          const g = await chrome.storage.local.get(['lastCapture', 'lastAlert', 'alerts', 'durability', 'serviceStatus']);
+          const g = await chrome.storage.local.get(['lastCapture', 'lastAlert', 'alerts', 'durability', 'serviceStatus', 'inputHealth']);
           return {
             ok: true,
             status: await status(),
@@ -591,6 +677,7 @@ export default defineBackground(() => {
             lastAlert: g.lastAlert,
             alerts: A.active(g.alerts as A.AlertSet | undefined),
             durability: g.durability,
+            inputHealth: g.inputHealth,
             service: g.serviceStatus,
             outbox: await uploader.summary(),
             badge: lastBadge,
@@ -636,6 +723,9 @@ export default defineBackground(() => {
       failNextPut: () => toOffscreen({ type: 'test-fail-next-put' }),
       endTrack: () => toOffscreen({ type: 'test-end-track' }),
       stallRing: () => toOffscreen({ type: 'test-stall-ring' }),
+      failNextArm: (message: string) => void (failNextStreamId = message),
+      slowNotify: (ms: number) => void (notifyDelayMs = ms),
+      testInput: (mode: 'empty' | 'silent' | 'restore') => toOffscreen({ type: 'test-input', mode }),
       status,
       drain,
       download,
