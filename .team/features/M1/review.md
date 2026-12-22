@@ -1,6 +1,6 @@
 # M1 review (peer, 2026-12-22): PR #115, `team/m1-grid-fit` @ a1b5c96
 
-**Verdict: CHANGES REQUESTED.** The core is sound: green-only crop, pow2 bars, 3/4, order-safe region set, loud
+**Verdict (round 1): CHANGES REQUESTED. Round 2 (cb319fd): APPROVE, see the end.** The core is sound: green-only crop, pow2 bars, 3/4, order-safe region set, loud
 `WARP_FAILED`, key off. But the octave-only crop can write a wrong grid that is cropped and looped (finding 1).
 
 ## Local runs (no CI, no sound, no Live)
@@ -89,3 +89,17 @@
 6. **Deferred to a follow-up.** A golden pass under the service context is a gate change and needs a quality/leader decision.
 7. **Fixed.** An uncut octave clip carries `region.octave` too, so the device still warps at the octave nearest the set. Test: `test_octave_doubt_too_short_to_crop_still_carries_the_octave`.
 8. **Argued.** Apply edits only name/colour/warp of a user's own clip (§5 guardrail). It never crops a clip the user owns. Out of scope for M1.
+
+## Re-review round 2 (peer, cb319fd): **APPROVE**
+- **B1 verified.** I tried to break the grid-tempo rule with BT/ES = 170/83.5, 170/86.6, 174/86, 88/175, 89.3/178,
+  140/280, 90/90, 93/93 in 3/4, 170/113 (third), at 40 s and at 5.4 s. Every warp grid is exactly BT or BT/2, never
+  the other estimator, and the name matches the grid (`85 BPM (or 170)` for 170/83.5). Octave crops always have even
+  bars. The third case is not octave-only, so it is not cropped. Short octave clips stay uncut but carry `region.octave`.
+- **B2 verified.** `overrideBase` comes from `region.octave.low`, the tempo the markers carry, and a ui test covers it.
+  Leftover: `result.bpm.warp_bpm` still reports BT (170) on an upper-octave crop. The UI no longer depends on it,
+  but anything else that reads `bpm.warp_bpm` as the marker tempo would be wrong. Logged as a follow-up, not blocking.
+- **B3 verified.** ruff check and format are clean.
+- I accept 4 and 8 as argued (leader call on the unsure-downbeat crop, after the Live run). I accept 6 as a deferred
+  follow-up.
+- Local: service 1905 passed (35 deselected), device 318 passed, golden G1–G7 PASS. There is no extension diff since
+  round 1, so I didn't re-run it. No CI, no sound, no Live.
