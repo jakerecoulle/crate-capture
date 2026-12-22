@@ -274,7 +274,7 @@ def test_t19_ingest_silent_capture_models_not_run(counted):
     body = run_capture(counted, meta, audio)
     r = body["result"]
     assert r["level"] == "red" and "SILENT_CAPTURE" in r["system"]["reasons"]
-    assert r["display"]["clip_name"] == "?? BPM · ?? key !"
+    assert r["display"]["clip_name"] == "?? BPM !"  # M1: features.key off
     assert _model_calls(counted) == 0
     assert (Path(events_for_capture(counted, meta["capture_id"])["clip_path"])).name == "clip.wav"
 
@@ -427,6 +427,7 @@ def test_x09_analysis_file_rescores_to_same_result(client):
         track=TrackInfo(artist="A", title="T-a"),
         segment=saved["segment"],
         analyzer_version={k: v for k, v in saved["analyzer_version"].items() if k != "service"},
+        key_enabled=False,  # the service default (M1)
     )
     again = score(saved["signals"], sc, TH)
     for k in ("level", "bpm", "key", "downbeat", "system", "warp", "display"):

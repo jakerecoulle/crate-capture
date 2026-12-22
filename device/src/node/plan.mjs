@@ -158,9 +158,10 @@ export function validateRegion(w) {
   return null;
 }
 
-// The set_clip_region op argument for a validated warp, or null (no region in the event).
+// The set_clip_region op argument for a validated warp, or null (markers but no region: an older service).
 export function regionOpArg(w) {
   const r = w.region;
+  if (w.mode === "none") return { looping: 0 };   // M1: an unwarped clip is never looped (nothing cut)
   if (!isObj(r)) return null;
   const arg = { looping: r.looping ? 1 : 0 };
   if (r.start_beat !== undefined) { arg.start_beat = r.start_beat; arg.end_beat = r.end_beat; }

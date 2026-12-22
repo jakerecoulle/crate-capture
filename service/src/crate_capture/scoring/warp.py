@@ -141,12 +141,11 @@ def with_region(warp: dict, *, crop: GridFit | None, warp_bpm: float | None) -> 
     - crop: markers ``(0, anchor)``, ``(end_beat, end_s)`` and the clip-end marker; looping on, start 0,
       end ``end_beat``.
     - no crop, markers: looping off, the full file (start = beat of sample 0, end = last marker).
-    - no warp: looping off only (Live's own unwarped start/end cover the file).
+    - no warp: ``{"mode": "none"}`` unchanged (the device turns looping off; Live's unwarped region is the file).
     """
     out = dict(warp)
     if out.get("mode") != "markers":
-        out["region"] = {"looping": False, "cropped": False}
-        return out
+        return out  # no warp: unchanged; the device always turns looping off for it (plan.mjs)
     markers = [dict(x) for x in out["markers"]]
     if crop is not None and warp_bpm:
         last = markers[-1]

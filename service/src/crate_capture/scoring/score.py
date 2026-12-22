@@ -352,6 +352,6 @@ def failure_result(
             "clip_name": name,
             "color_rgb": COLORS["red"],
         },
-        "warp": with_region(dict(NO_WARP), crop=None, warp_bpm=None),
+        "warp": dict(NO_WARP),
         "signals": None,
     }

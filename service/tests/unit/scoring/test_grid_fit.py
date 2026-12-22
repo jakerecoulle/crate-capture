@@ -168,14 +168,15 @@ def test_middle_marker_dropped_when_loop_end_is_the_clip_end():
 def test_non_green_bpm_is_never_cropped(changes):
     r = run(sig(**changes), clip_len_s=40.0)
     assert r["bpm"]["level"] != "green"
+    if r["warp"]["mode"] == "none":
+        return
     reg = r["warp"]["region"]
     assert reg["looping"] is False and reg["cropped"] is False
     assert "bars" not in reg
-    if r["warp"]["mode"] == "markers":
-        mk = r["warp"]["markers"]
-        assert reg["start_beat"] <= mk[0]["beat_time"]  # nothing before the anchor is cut
-        assert abs(_beat_to_s(mk, reg["start_beat"]) - 0.0) < MS  # the start is the file start
-        assert reg["end_beat"] == mk[-1]["beat_time"] and mk[-1]["sample_time"] == 40.0  # ... the end its end
+    mk = r["warp"]["markers"]
+    assert reg["start_beat"] <= mk[0]["beat_time"]  # nothing before the anchor is cut
+    assert abs(_beat_to_s(mk, reg["start_beat"]) - 0.0) < MS  # the start is the file start
+    assert reg["end_beat"] == mk[-1]["beat_time"] and mk[-1]["sample_time"] == 40.0  # ... the end its end
 
 
 @SETTINGS
@@ -183,6 +184,9 @@ def test_non_green_bpm_is_never_cropped(changes):
 def test_m1_property_only_green_bpm_loops(s, length):
     """R1 path, any signals: looping <=> BPM green (and a fit); a loop never passes the end of the audio."""
     r = run(s, clip_len_s=length)
+    if r["warp"]["mode"] == "none":
+        assert "region" not in r["warp"]  # the device turns looping off for an unwarped clip
+        return
     reg = r["warp"]["region"]
     if r["bpm"]["level"] != "green":
         assert reg["looping"] is False
@@ -203,7 +207,7 @@ def test_crop_off_switch():
 def test_no_warp_region_is_unlooped():
     r = run(sig(t_bt=None, t_es=None), clip_len_s=40.0)
     assert r["warp"]["mode"] == "none"
-    assert r["warp"]["region"] == {"looping": False, "cropped": False}
+    assert r["warp"] == {"mode": "none"}
 
 
 # --- BPM only (features.key = false) --------------------------------------------------------------------
@@ -241,4 +245,4 @@ def test_failure_result_key_off():
     r = failure_result("ANALYSIS_FAILED", ctx, TH)
     contracts.validate("result", r)
     assert r["display"]["clip_name"] == "?? BPM !"
-    assert r["warp"]["region"] == {"looping": False, "cropped": False}
+    assert r["warp"] == {"mode": "none"}

@@ -730,7 +730,8 @@ test("G01 across a mixed run, Live saw only whitelisted calls; nothing touched t
     r.brain.start();
     await waitFor(() => evs.every((e) => r.svc.ackOf(e.seq)));
     const names = new Set(r.fake.calls.map((c) => c.name));
-    for (const n of names) assert.ok(["create_audio_track", "create_audio_clip", "name", "warping", "color", "add_warp_marker", "remove_warp_marker"].includes(n), n);
+    for (const n of names) assert.ok(["create_audio_track", "create_audio_clip", "name", "warping", "color", "add_warp_marker", "remove_warp_marker",
+      "looping", "loop_start", "loop_end", "start_marker", "end_marker"].includes(n), n);   // M1 region: own new clip only
     const oldIds = r.fake.tracks.slice(0, 2).map((t) => t.id);
     assert.equal(r.fake.snapshot(r.fake.tracks.filter((t) => !oldIds.includes(t.id)).map((t) => t.id)), before);
     assert.equal(r.fake.tempo, 120);
