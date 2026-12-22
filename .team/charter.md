@@ -81,3 +81,4 @@ R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
 - 2026-12-22: **M1 octave ruling.** Octave-only BPM doubt (e.g. 90 vs 180) still crops: lower-octave bars, an even bar count, warp at the octave nearest the set tempo, named `90 BPM (or 180)`, clip stays 🟡. Any other BPM doubt means no crop.
 - 2026-12-22: **GitHub Actions stopped by the account billing/spending limit.** Raising the limit costs money, so the user decides. Until then, the merge gate is the full local suite run by the leader, with totals logged in the PR.
 - 2026-12-22: The user set a $10/month Actions budget and asked us to be minimalist. CI no longer runs on push to main or for .team/docs/*.md-only changes, superseded runs are cancelled, and no re-runs happen without a reason. Leader rule: before pushing to a PR, run the local suite; one push per fix round.
+- 2026-12-22 USER: scrap beat-grid crop/warp. MVP = trim head/tail silence, no warp/crop/loop, name = BPM only. Grid-fit kept behind a flag (off).
