@@ -132,6 +132,24 @@
                 3,
                 4
               ]
+            },
+            "octave": {
+              "description": "M1 octave-only doubt: markers and beats are at `low`; the device doubles every beat time when `high` is nearer the set tempo",
+              "type": "object",
+              "required": [
+                "low",
+                "high"
+              ],
+              "properties": {
+                "low": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "high": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              }
             }
           },
           "if": {

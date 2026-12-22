@@ -471,6 +471,7 @@ class AnalysisPipeline:
         extras = _dedupe([*ingest, *plan["caller_reasons"], *name_reasons])
         sc = ScoreContext(
             key_enabled=self._key_enabled(),
+            octave_crop=True,  # M1 leader ruling: octave-only doubt still crops (even bars, lower octave)
             clip_len_s=float(reply["clip_len_s"]),
             capture_id=row["capture_id"],
             track=track,
@@ -558,6 +559,7 @@ class AnalysisPipeline:
         extra = tuple(r for r in _dedupe([*ingest, *name_reasons]) if r != code)
         sc = ScoreContext(
             key_enabled=self._key_enabled(),
+            octave_crop=True,  # M1 leader ruling: octave-only doubt still crops (even bars, lower octave)
             clip_len_s=clip_len,
             capture_id=cid,
             track=track,
@@ -780,6 +782,7 @@ class AnalysisPipeline:
             return
         sc = ScoreContext(
             key_enabled=self._key_enabled(),
+            octave_crop=True,  # M1 leader ruling: octave-only doubt still crops (even bars, lower octave)
             clip_len_s=float(reply["clip_len_s"]),
             capture_id=None,
             track=TrackInfo(title=Path(job.path).stem),
@@ -805,6 +808,7 @@ class AnalysisPipeline:
         assert self._ctx is not None
         sc = ScoreContext(
             key_enabled=self._key_enabled(),
+            octave_crop=True,  # M1 leader ruling: octave-only doubt still crops (even bars, lower octave)
             clip_len_s=0.0,
             track=TrackInfo(title=Path(path).stem),
             analyzer_version=self._analyzer_version(self._child),

@@ -22,6 +22,10 @@ export function sanitizeName(s) {
   return Array.from(clean).slice(0, NAME_MAX).join("");
 }
 
+// A non-green name says so: "?" / "!", or "(or 180)" for an octave-only doubt (M1 leader ruling).
+export const OCTAVE_FLAG = /\(or \d+(\.\d)?\)/;
+export const isFlagged = (name) => /[?!]/.test(name) || OCTAVE_FLAG.test(name);
+
 // Absolute POSIX path checks shared by the planner and the pre-send guard.
 // Returns null or {code, message}.
 export function checkPath(p, { wav = true } = {}) {
@@ -83,7 +87,7 @@ export function validateInsert(ev) {
   const clipName = sanitizeName(p.clip_name);
   const trackName = sanitizeName(p.track_name);
   if (!clipName || !trackName) return { code: "INVALID_EVENT", message: "name is empty after removing control characters" };
-  const flagged = /[?!]/.test(clipName);
+  const flagged = isFlagged(clipName);
   if (p.level === "green" && flagged) return { code: "NAME_FLAG_MISMATCH", message: `green clip name has ?/!: ${clipName}` };
   if (p.level !== "green" && !flagged) return { code: "NAME_FLAG_MISMATCH", message: `${p.level} clip name has no ?/!: ${clipName}` };
 
@@ -152,6 +156,13 @@ export function validateRegion(w) {
     if (Math.abs(r.start_beat - first.beat_time) > REGION_TOL_BEATS) return bad("a loop starts at the first marker (the downbeat)");
     if (!Number.isInteger(r.bars) || r.bars < 1 || ![3, 4].includes(r.beats_per_bar)) return bad("a loop needs bars >= 1 and beats_per_bar 3|4");
     if (Math.abs(r.end_beat - r.bars * r.beats_per_bar) > REGION_TOL_BEATS) return bad("end_beat is not bars x beats_per_bar");
+    if (r.octave !== undefined) {
+      const o = r.octave;
+      if (!isObj(o) || !isNum(o.low) || !(o.low > 0) || !isNum(o.high) || Math.abs(o.high - 2 * o.low) > 1e-6) {
+        return bad("octave needs low > 0 and high = 2 x low");
+      }
+      if (r.bars % 2 !== 0) return bad("an octave-doubt crop needs an even bar count");
+    }
   } else if (r.start_beat > first.beat_time + REGION_TOL_BEATS) {
     return bad("an uncropped clip must start at or before the first marker (nothing cut)");
   }
@@ -197,6 +208,9 @@ export function planInsert(ev, opts = {}) {
   );
   const id = opts.attempt === undefined ? `ev${ev.seq}` : `ev${ev.seq}.${opts.attempt}`;
   const request = { id, mode: "insert", ops };
+  // M1 octave doubt: lom.js reads the set tempo and doubles every beat time if `high` is nearer
+  const oct = p.warp.region?.octave;
+  if (isObj(oct)) request.octave = { low: oct.low, high: oct.high };
   const guard = validateRequest(request);
   if (guard) return ERR(guard.code, guard.message);
   return { ok: true, request };

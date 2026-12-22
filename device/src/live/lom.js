@@ -183,6 +183,13 @@ function validate(req) {
         }
     }
     if (mode === "cleanup" && ops.length !== 1) { return "cleanup takes exactly one op"; }
+    if (req.octave !== undefined) {
+        var o = req.octave;
+        if (mode !== "insert" || !o || typeof o !== "object" || isArr(o) || typeof o.low !== "number" || !(o.low > 0) ||
+            typeof o.high !== "number" || Math.abs(o.high - 2 * o.low) > 1e-6) {
+            return "octave must be {low, high = 2 x low} on an insert";
+        }
+    }
     var clipRef = mode === "insert" ? "$clip" : "$selected_clip";
     var have = { "$selected_clip": mode === "apply" };
     var counts = {}, path0 = null, lastMarker = null;
@@ -683,6 +690,7 @@ function finish(ex) {
     }
     if (ex.colorIndexSet !== undefined) { res.color_index_set = ex.colorIndexSet; }
     if (ex.orphan) { res.orphan = ex.orphan; }
+    if (ex.octave) { res.octave = ex.octave; }
     res.stats = { reconcile_rounds: ex.rounds, scan_ms: ex.scanMs === undefined ? null : ex.scanMs,
         markers_left_after_remove: ex.leftAfterRemove === undefined ? null : ex.leftAfterRemove };
     ex.done(res);
@@ -707,6 +715,24 @@ function bindSelected(ex) {
     }
 }
 
+// M1 octave doubt (leader ruling): the plan is at the lower octave; warp at the octave nearest the set
+// tempo by doubling every beat time (markers, start/end). Bar lines stay valid: the plan's bar count is even.
+function chooseOctave(ex) {
+    var o = ex.req.octave, tempo = num(api("live_set").get("tempo"));
+    var useHigh = isFinite(tempo) && tempo > 0 && Math.abs(Math.log(o.high / tempo)) < Math.abs(Math.log(o.low / tempo));
+    ex.octave = { low: o.low, high: o.high, set_tempo: tempo, chosen: useHigh ? o.high : o.low };
+    if (!useHigh) { return; }
+    var out = [];
+    for (var i = 0; i < ex.ops.length; i++) {
+        var op = ex.ops[i];
+        if (op[0] === "add_warp_marker") { out.push([op[0], op[1], op[2] * 2, op[3]]); }
+        else if (op[0] === "set_clip_region" && op[2].start_beat !== undefined) {
+            out.push([op[0], op[1], { looping: op[2].looping, start_beat: op[2].start_beat * 2, end_beat: op[2].end_beat * 2 }]);
+        } else { out.push(op); }
+    }
+    ex.ops = out;
+}
+
 // Run one request. done(result) is called exactly once (maybe later, after a Task).
 function runRequest(req, done) {
     var ex = new Exec(req, done);
@@ -719,6 +745,12 @@ function runRequest(req, done) {
     if (typeof LiveAPI === "undefined") {
         ex.status = "failed"; ex.error = { code: "NO_LIVEAPI", message: "LiveAPI not available in engine " + ENGINE };
         finish(ex); return;
+    }
+    if (req.octave) {
+        try { chooseOctave(ex); } catch (e1) {
+            ex.status = "failed"; ex.error = { code: "OP_FAILED", message: "octave: " + (e1.message || e1) };
+            finish(ex); return;
+        }
     }
     if (ex.mode === "apply") {
         try { bindSelected(ex); } catch (e) {

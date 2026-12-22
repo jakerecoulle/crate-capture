@@ -242,7 +242,7 @@
       "audit": false,
       "calibrating": true,
       "clip_len_s": 40.0,
-      "clip_name": "90 BPM? (180)",
+      "clip_name": "90 BPM (or 180)",
       "clip_path": "/m1/click_90/clip.wav",
       "color_rgb": 16770560,
       "level": "yellow",
@@ -259,16 +259,26 @@
             "sample_time": 2.300454
           },
           {
+            "beat_time": 32.0,
+            "sample_time": 23.633787
+          },
+          {
             "beat_time": 56.54932,
             "sample_time": 40.0
           }
         ],
         "mode": "markers",
         "region": {
-          "cropped": false,
-          "end_beat": 56.54932,
-          "looping": false,
-          "start_beat": -3.450681
+          "bars": 8,
+          "beats_per_bar": 4,
+          "cropped": true,
+          "end_beat": 32.0,
+          "looping": true,
+          "octave": {
+            "high": 180.0,
+            "low": 90.0
+          },
+          "start_beat": 0.0
         }
       }
     },

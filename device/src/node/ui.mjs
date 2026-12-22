@@ -14,7 +14,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
-import { LEVELS, LEVEL_RGB, COLOR_INDEX, sanitizeName, checkPath, validateRequest } from "./plan.mjs";
+import { LEVELS, LEVEL_RGB, COLOR_INDEX, sanitizeName, checkPath, validateRequest, isFlagged } from "./plan.mjs";
 
 export const UI_VERSION = "f14-1";
 export const DEFAULTS = Object.freeze({
@@ -329,7 +329,7 @@ export function checkResultForApply(result, { healthVersion = null } = {}) {
   const d = result.display;
   if (!isObj(d) || typeof d.clip_name !== "string" || !sanitizeName(d.clip_name)) return no("NO_NAME", "the result has no clip name");
   if (d.color_rgb !== LEVEL_RGB[result.level]) return no("COLOR_MISMATCH", `colour ${d.color_rgb} is not the ${result.level} colour`);
-  const flagged = /[?!]/.test(sanitizeName(d.clip_name));
+  const flagged = isFlagged(sanitizeName(d.clip_name));
   if (result.level === "green" && flagged) return no("NAME_FLAG_MISMATCH", "a green name with ? or !");
   if (result.level !== "green" && !flagged) return no("NAME_FLAG_MISMATCH", `a ${result.level} name without ?`);
   const w = result.warp;

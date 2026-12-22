@@ -13,7 +13,15 @@ from .. import __version__, contracts
 from .audit import is_audit
 from .fuse import BpmFusion, KeyFusion, fuse_bpm, fuse_key
 from .keys import Key, parse_key
-from .naming import bpm_part, clip_name, failed_existing_clip_name, failed_new_clip_name, key_part, track_name
+from .naming import (
+    bpm_part,
+    clip_name,
+    failed_existing_clip_name,
+    failed_new_clip_name,
+    key_part,
+    octave_bpm_part,
+    track_name,
+)
 from .rules import (
     CALLER_SYSTEM_REASONS,
     REASONS,
@@ -25,7 +33,7 @@ from .rules import (
     worst,
 )
 from .thresholds import Thresholds
-from .warp import NO_WARP, grid_fit, warp_for, with_region
+from .warp import NO_WARP, grid_fit, octave_only, octave_pair, warp_for, with_region
 
 COLORS: dict[str, int] = {"green": 0x3DC300, "yellow": 0xFFE600, "red": 0xFF3636}
 """docs/contract.md colours. Live snaps them to its palette (F2 records the indices)."""
@@ -61,6 +69,9 @@ class ScoreContext:
     crop: bool = True
     """M1 grid fit: crop a BPM-green clip to whole bars from the first downbeat, looped."""
     prefer_pow2: bool = True
+    octave_crop: bool = False
+    """M1 leader ruling: crop an octave-only-ambiguous BPM on the lower octave (even bars), name it
+    ``90 BPM (or 180)``. Off in the pure default (golden, F5 names); the service turns it on."""
     """M1: the bar count is rounded down to a power of two (1, 2, 4, 8, 16, ...)."""
 
 
@@ -234,17 +245,43 @@ def _score(signals: dict, ctx: ScoreContext, th: Thresholds, *, validate: bool) 
         level = worst(bpm_d.level, db_d.level, sys_d.level)
 
     # M1 grid fit: only a green BPM is cropped and looped (R1: never cut on a doubtful grid)
+    # Leader ruling (M1): an octave-only doubt (90 vs 180) crops on the LOWER octave's bars with an even
+    # bar count (valid under both readings); the device warps at the octave nearest the set tempo; the clip
+    # stays yellow and is named "90 BPM (or 180)". Any other BPM doubt: no crop.
     crop = None
-    if ctx.crop and bpm_d.level == "green" and warp["mode"] == "markers" and anchor is not None:
-        bpb = sig["downbeat"].get("beats_per_bar") if db_green else None
+    octave = None
+    bpb_raw = sig["downbeat"].get("beats_per_bar") if db_green else None
+    bpb = bpb_raw if isinstance(bpb_raw, int) and bpb_raw in (3, 4) else 4
+    can_fit = ctx.crop and warp["mode"] == "markers" and anchor is not None and bf.warp_bpm
+    if can_fit and bpm_d.level == "green":
         crop = grid_fit(
             warp_bpm=bf.warp_bpm,
             anchor_s=anchor,
             clip_len_s=ctx.clip_len_s,
-            beats_per_bar=bpb if isinstance(bpb, int) and bpb in (3, 4) else 4,
+            beats_per_bar=bpb,
             prefer_pow2=ctx.prefer_pow2,
         )
-    warp = with_region(warp, crop=crop, warp_bpm=bf.warp_bpm)
+    elif can_fit and ctx.octave_crop and octave_only(bpm_d):
+        low, high = octave_pair(bf, th.bpm.rel_tol)
+        octave = (low, high)
+        crop = grid_fit(
+            warp_bpm=low,
+            anchor_s=anchor,
+            clip_len_s=ctx.clip_len_s,
+            beats_per_bar=bpb,
+            prefer_pow2=ctx.prefer_pow2,
+            even=True,
+        )
+        # the markers are written at the lower tempo; the device may double them (set tempo)
+        f = low / bf.warp_bpm
+        warp = {
+            **warp,
+            "markers": [{**m, "beat_time": round(m["beat_time"] * f, 6)} for m in warp["markers"]],
+        }
+    if octave is not None:
+        warp = with_region(warp, crop=crop, warp_bpm=octave[0], octave=octave)
+    else:
+        warp = with_region(warp, crop=crop, warp_bpm=bf.warp_bpm)
 
     # names
     bp = bpm_part(
@@ -254,6 +291,8 @@ def _score(signals: dict, ctx: ScoreContext, th: Thresholds, *, validate: bool) 
         rel_tol=th.bpm.rel_tol,
         round_tol=th.naming.round_tol,
     )
+    if octave is not None:
+        bp = octave_bpm_part(*octave, downbeat_green=db_green, round_tol=th.naming.round_tol)
     kp = key_part(kf, key_green=key_d.level == "green") if ctx.key_enabled else None
     name = clip_name(bp, kp, clip_green=level == "green", system_red=sys_d.level == "red")
 

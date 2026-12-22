@@ -49,7 +49,8 @@ for (const name of Object.keys(FX).filter((n) => FX[n].payload.warp.region.loopi
     const { res, clip, fx } = insert(name);
     assert.equal(res.status, "inserted", JSON.stringify(res.error));
     const rb = res.readback, t = fx.truth, bpb = fx.beats_per_bar;
-    assert.equal(rb.clip_name, `${fx.bpm} BPM`);
+    assert.equal(rb.clip_name, fx.payload.warp.region.octave ? `${fx.bpm} BPM (or ${2 * fx.bpm})` : `${fx.bpm} BPM`);
+    if (fx.payload.warp.region.octave) assert.equal(res.octave.chosen, fx.bpm);   // FakeLive set tempo 120 -> 90
     assert.equal(rb.region.looping, 1);
     const mk = real(rb);
     assert.ok(mk.length >= 2, "at least 2 warp markers (S2)");
@@ -154,4 +155,40 @@ test("M1 lom.js: set_clip_region is insert-only, after the markers, once", () =>
   assert.match(String(lom.ctx.validate(apply)), /not allowed in apply/);
   const bad = base.ops.map((o) => (o[0] === "set_clip_region" ? [o[0], o[1], { looping: 1 }] : o));
   assert.match(String(lom.ctx.validate({ ...base, ops: bad })), /a loop needs/);
+});
+
+// Leader ruling: an octave-only doubt warps at the octave nearest the set tempo (by ratio: the split is
+// at 127.3 = 90 x sqrt 2); bar lines hold both ways.
+for (const [setTempo, want] of [[120, 90], [170, 180], [125, 90], [130, 180], [60, 90]]) {
+  test(`M1 octave doubt click_90, set at ${setTempo} -> warped at ${want}; even bars; markers within 1 ms`, () => {
+    const { res, fx } = insert("click_90", { fakeOpts: { tempo: setTempo } });
+    assert.equal(res.status, "inserted", JSON.stringify(res.error));
+    assert.equal(res.octave.chosen, want);
+    const rb = res.readback, t = fx.truth, f = want / 90;
+    const mk = real(rb);
+    const eff = 60 * (mk[mk.length - 1].beat_time - mk[0].beat_time) / (mk[mk.length - 1].sample_time - mk[0].sample_time);
+    assert.ok(Math.abs(eff / want - 1) < 0.001, `effective ${eff}`);
+    assert.equal(rb.region.looping, 1);
+    assert.equal(rb.region.loop_start, 0);
+    assert.equal(rb.region.loop_end, t.bars * 4 * f);
+    assert.equal(t.bars % 2, 0);
+    assert.ok(Math.abs(beatToS(mk, 0) - t.anchor_s) < MS);
+    assert.ok(Math.abs(beatToS(mk, rb.region.loop_end) - t.end_s) < MS, "same loop end in seconds either way");
+    // every bar line of the reading Live uses falls on a true beat-grid bar (lower-octave bars = 2 upper bars)
+    for (let n = 0; n <= t.bars * f; n++) {
+      assert.ok(Math.abs(beatToS(mk, n * 4) - (t.anchor_s + n * 4 * 60 / want)) < MS, `bar ${n}`);
+    }
+    assert.equal(rb.clip_name, "90 BPM (or 180)");
+    assert.equal(rb.color_index, 59);   // stays yellow
+  });
+}
+
+test("M1 octave: plan carries it; lom.js refuses a malformed one", () => {
+  const p = clone(FX.click_90.payload);
+  assert.deepEqual(planInsert(ev(p)).request.octave, { low: 90, high: 180 });
+  const odd = clone(p); odd.warp.region.bars = 7; odd.warp.region.end_beat = 28;
+  assert.equal(validateInsert(ev(odd))?.code, "INVALID_EVENT");
+  const lom = loadLom(new FakeLive());
+  const req = planInsert(ev(p)).request;
+  assert.match(String(lom.ctx.validate({ ...req, octave: { low: 90, high: 170 } })), /octave/);
 });

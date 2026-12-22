@@ -110,7 +110,13 @@ class GridFit:
 
 
 def grid_fit(
-    *, warp_bpm: float, anchor_s: float, clip_len_s: float, beats_per_bar: int, prefer_pow2: bool = True
+    *,
+    warp_bpm: float,
+    anchor_s: float,
+    clip_len_s: float,
+    beats_per_bar: int,
+    prefer_pow2: bool = True,
+    even: bool = False,
 ) -> GridFit | None:
     """Whole bars from the anchor that fit in the audio. ``None`` if not even one bar fits.
 
@@ -124,6 +130,11 @@ def grid_fit(
     if kmax < 1:
         return None
     bars = pow2_floor(kmax) if prefer_pow2 else kmax
+    if even:
+        # octave doubt: N lower-octave bars = 2N upper-octave bars; an even N keeps bar lines valid both ways
+        bars -= bars % 2
+        if bars < 2:
+            return None
     end_s = min(anchor_s + bars * bar_s, clip_len_s)
     return GridFit(bars=bars, beats_per_bar=beats_per_bar, end_beat=float(bars * beats_per_bar), end_s=end_s)
 
@@ -135,7 +146,31 @@ def _beat_at_sample_zero(markers: Sequence[dict]) -> float:
     return m0["beat_time"] - m0["sample_time"] * slope
 
 
-def with_region(warp: dict, *, crop: GridFit | None, warp_bpm: float | None) -> dict:
+OCTAVE_ONLY = frozenset({"OCTAVE_AMBIGUOUS", "EST_OCTAVE", "META_OCTAVE"})
+"""BPM reasons that only say "it may be the double or the half" (leader ruling, M1)."""
+
+
+def octave_only(bpm_dim) -> bool:  # noqa: ANN001 - a rules.DimensionResult
+    return bpm_dim.level == "yellow" and bool(bpm_dim.reasons) and set(bpm_dim.reasons) <= OCTAVE_ONLY
+
+
+def octave_pair(f, rel_tol: float) -> tuple[float, float]:  # noqa: ANN001 - a fuse.BpmFusion
+    """(lower, upper) octave of the shown tempo: its octave candidate, else its double."""
+    from .agree import bpm_rel
+
+    w = f.warp_bpm
+    alt = None
+    if not f.shown_in_band:
+        alt = next((c for c in f.candidates if bpm_rel(c, w, rel_tol) == "octave"), None)
+    if alt is None:
+        alt = 2 * w
+    low = min(w, alt)
+    return round(low, 6), round(2 * low, 6)
+
+
+def with_region(
+    warp: dict, *, crop: GridFit | None, warp_bpm: float | None, octave: tuple[float, float] | None = None
+) -> dict:
     """Add ``warp.region`` (M1). ``crop`` is only passed when BPM is green (R1: never cut on a doubtful grid).
 
     - crop: markers ``(0, anchor)``, ``(end_beat, end_s)`` and the clip-end marker; looping on, start 0,
@@ -162,6 +197,8 @@ def with_region(warp: dict, *, crop: GridFit | None, warp_bpm: float | None) -> 
             "bars": crop.bars,
             "beats_per_bar": crop.beats_per_bar,
         }
+        if octave is not None:
+            out["region"]["octave"] = {"low": octave[0], "high": octave[1]}
         return out
     out["region"] = {
         "looping": False,

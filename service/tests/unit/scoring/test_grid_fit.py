@@ -249,3 +249,72 @@ def test_failure_result_key_off():
     contracts.validate("result", r)
     assert r["display"]["clip_name"] == "?? BPM !"
     assert r["warp"] == {"mode": "none"}
+
+
+# --- leader ruling: an octave-only doubt still crops (lower octave, even bars) ---------------------------
+
+
+def test_octave_only_doubt_is_cropped_on_the_lower_octave_with_even_bars():
+    r = run(sig(t_bt=90.0, t_es=90.0), clip_len_s=40.0, octave_crop=True, key_enabled=False)
+    assert r["bpm"]["level"] == "yellow" and r["bpm"]["reasons"] == ["OCTAVE_AMBIGUOUS"]
+    assert r["level"] == "yellow"
+    assert r["display"]["clip_name"] == "90 BPM (or 180)"
+    reg = r["warp"]["region"]
+    assert reg["looping"] is True and reg["octave"] == {"low": 90.0, "high": 180.0}
+    assert reg["bars"] % 2 == 0 and reg["bars"] == 8  # (40 - 0.412) / 2.667 = 14.8 bars at 90 -> 8
+    mk = r["warp"]["markers"]
+    assert abs(_beat_to_s(mk, reg["end_beat"]) - (0.412 + 8 * 4 * 60 / 90)) < MS  # bars at the lower tempo
+
+
+def test_octave_doubt_from_estimators_uses_the_lower_one():
+    # BT 85 / ES 170: EST_OCTAVE (+ band) -> low 85, markers rescaled to it whatever the fused value
+    r = run(sig(t_bt=170.0, t_es=85.0), clip_len_s=40.0, octave_crop=True, key_enabled=False)
+    assert set(r["bpm"]["reasons"]) <= {"EST_OCTAVE", "OCTAVE_AMBIGUOUS", "META_OCTAVE"}
+    reg = r["warp"]["region"]
+    assert reg["looping"] is True and reg["octave"]["low"] == 85.0 and reg["bars"] % 2 == 0
+    mk = r["warp"]["markers"]
+    eff = 60 * (mk[-1]["beat_time"] - mk[0]["beat_time"]) / (mk[-1]["sample_time"] - mk[0]["sample_time"])
+    assert abs(eff - 85.0) < 0.01
+    assert r["display"]["clip_name"].startswith("85 BPM") and "(or 170)" in r["display"]["clip_name"]
+
+
+def test_octave_doubt_with_one_bar_only_is_not_cropped():
+    # an odd single bar is never an octave-safe crop
+    r = run(sig(t_bt=90.0, t_es=90.0), clip_len_s=0.412 + 1.5 * 4 * 60 / 90, octave_crop=True)
+    assert r["warp"]["region"]["looping"] is False
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"t_bt": 90.0, "t_es": 90.0, "c_es": 1.0},  # octave + LOW_BEAT_CONF
+        {"t_bt": 90.0, "t_es": 90.0, "drift": 0.03},  # octave + TEMPO_DRIFT
+        {"t_bt": 90.0, "t_es": 90.0, "active_s": 25.0},  # octave + AUDIO_SHORT
+        {"t_bt": 120.0, "t_es": 80.0},  # third: EST_DISAGREE (red)
+    ],
+)
+def test_non_octave_doubt_is_not_cropped(changes):
+    r = run(sig(**changes), clip_len_s=40.0, octave_crop=True)
+    assert r["bpm"]["level"] != "green"
+    assert r["warp"]["region"]["looping"] is False
+    assert "octave" not in r["warp"]["region"]
+
+
+@SETTINGS
+@given(s=signals(), length=st.floats(0.5, 200))
+def test_m1_property_octave_crop_only_on_octave_only_doubt(s, length):
+    r = run(s, clip_len_s=length, octave_crop=True, key_enabled=False)
+    if r["warp"]["mode"] == "none":
+        return
+    reg = r["warp"]["region"]
+    if reg["looping"]:
+        bpm = r["bpm"]
+        assert bpm["level"] == "green" or set(bpm["reasons"]) <= {
+            "OCTAVE_AMBIGUOUS",
+            "EST_OCTAVE",
+            "META_OCTAVE",
+        }
+        if bpm["level"] != "green":
+            assert reg["bars"] % 2 == 0 and "octave" in reg
+            assert "(or " in r["display"]["clip_name"]
+        assert _beat_to_s(r["warp"]["markers"], reg["end_beat"]) <= length + 1e-6

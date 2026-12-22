@@ -33,11 +33,12 @@ class Case:
     accent_at: int = 2  # index of the first accented click: the downbeat offset
     seconds: float = 70.0
     green: bool = True  # expected BPM level green (-> cropped)
+    octave: bool = False  # octave-only doubt: yellow, cropped on even bars (leader ruling)
 
 
 CASES = [
-    # 90 BPM is in the 68-97 octave band: F5 makes it yellow OCTAVE_AMBIGUOUS ("90 BPM? (180)"): not cropped
-    Case("click_90", 90.0, (10.0, 50.0), green=False),
+    # 90 BPM is in the 68-97 octave band: yellow OCTAVE_AMBIGUOUS, cropped on even bars, "90 BPM (or 180)"
+    Case("click_90", 90.0, (10.0, 50.0), green=False, octave=True),
     Case("click_100", 100.0, (10.0, 50.0)),
     Case("click_120", 120.0, (10.0, 50.0), accent_at=1),
     Case("click_174", 174.0, (10.0, 50.0), accent_at=3),

@@ -12,6 +12,7 @@ Branch `team/m1-grid-fit` = main + F12 + F14 (merged locally; re-merge main when
 - `bpb` = `signals.downbeat.beats_per_bar` if downbeat green, else 4. `bar_s = bpb·60/warp_bpm`.
 - `kmax = floor((clip_len − anchor)/bar_s)`; `bars` = largest power of two ≤ `kmax` (`grid.prefer_pow2`, default on). `kmax < 1` → no crop (looping off).
   *Interpretation:* "largest whole number that fits, prefer powers of two" = cap at `kmax`, round down to a power of two. With the flag off, `bars = kmax`.
+- **Leader ruling (2026-12-22): octave-only doubt still crops.** BPM yellow with reasons ⊆ {OCTAVE_AMBIGUOUS, EST_OCTAVE, META_OCTAVE}: crop on the lower octave's bars, even count (pow2 ≥ 2), markers written at the lower tempo, `region.octave = {low, high}`; lom.js reads the set tempo and doubles every beat time when `high` is nearer (by ratio). Name `90 BPM (or 180)` (`90 BPM? (or 180)` if the downbeat is unsure), clip stays yellow; `(or N)` counts as the non-green flag. Any other BPM doubt: no crop. `ScoreContext.octave_crop` (pure default off; the service sets it on).
 - Middle marker dropped if it is within `max(¼ beat, 10 ms)` of the clip end (end marker already on the same line). Always ≥ 2 markers.
 - Clip level = worst(BPM, downbeat, system) when `features.key = false`. Key is still computed (signals) and kept in `result.key` with `enabled: false`; never in the name, level, payload reasons or the device UI.
 
