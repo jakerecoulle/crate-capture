@@ -8,7 +8,7 @@
   "payload": {
     "clip_path": "/Users/me/Music/crate-capture/library/2026/12/0193f2a4-6b1c-7d3e-9f00-4a5b6c7d8e9f/clip.wav",
     "clip_len_s": 22.0,
-    "track_name": "A – T-click_120_short",
+    "track_name": "120 BPM?",
     "clip_name": "120 BPM?",
     "level": "yellow",
     "color_rgb": 16770560,
@@ -21,20 +21,20 @@
       "clip_mode": "region",
       "markers": [
         {
-          "beat_time": 0.0,
+          "beat_time": 4.0,
           "sample_time": 0.300454
         },
         {
-          "beat_time": 43.399098,
+          "beat_time": 47.399098,
           "sample_time": 22.0
         }
       ],
       "mode": "markers",
       "region": {
         "cropped": false,
-        "end_beat": 43.399098,
+        "end_beat": 47.399098,
         "looping": false,
-        "start_beat": -0.600908
+        "start_beat": 3.399092
       }
     },
     "result_ref": "analysis-1.json"

@@ -49,6 +49,8 @@ class TrackInfo:
     title: str | None = None
     youtube_id: str | None = None
     hhmm: str | None = None  # local wall-clock "HH:MM" of the capture, formatted by the caller
+    confirmed: bool = False
+    """Artist/title confirmed by Samplette for the same video (the only reliable song info in the MVP)."""
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,9 @@ class ScoreContext:
     crop: bool = True
     """M1 grid fit: crop a BPM-green clip to whole bars from the first downbeat, looped."""
     prefer_pow2: bool = True
+    track_from_clip: bool = False
+    """M1 Live run: with no reliable song info the track is named like the clip (``120 BPM?``), never a
+    placeholder. Off in the pure default (F5 names); the service turns it on."""
     octave_crop: bool = False
     """M1 leader ruling: crop an octave-only-ambiguous BPM on the lower octave (even bars), name it
     ``90 BPM (or 180)``. Off in the pure default (golden, F5 names); the service turns it on."""
@@ -131,6 +136,15 @@ def _bpm_dict(f: BpmFusion, d: DimensionResult) -> dict:
         "candidates": [round(c, 6) for c in f.candidates],
         **d.as_dict(),
     }
+
+
+def _track_name(ctx: ScoreContext, th: Thresholds, clip: str) -> str:
+    t = ctx.track
+    if ctx.track_from_clip and not (t.confirmed and (t.artist or t.title)):
+        return clip  # M1: no reliable song info -> the track is named like the clip, never a placeholder
+    return track_name(
+        artist=t.artist, title=t.title, youtube_id=t.youtube_id, hhmm=t.hhmm, max_len=th.naming.track_name_max
+    )
 
 
 def _key_dict(f: KeyFusion, d: DimensionResult) -> dict:
@@ -279,9 +293,9 @@ def _score(signals: dict, ctx: ScoreContext, th: Thresholds, *, validate: bool) 
             "markers": [{**m, "beat_time": round(m["beat_time"] * f, 6)} for m in warp["markers"]],
         }
     if octave is not None:
-        warp = with_region(warp, crop=crop, warp_bpm=octave[0], octave=octave)
+        warp = with_region(warp, crop=crop, warp_bpm=octave[0], octave=octave, beats_per_bar=bpb)
     else:
-        warp = with_region(warp, crop=crop, warp_bpm=bf.warp_bpm)
+        warp = with_region(warp, crop=crop, warp_bpm=bf.warp_bpm, beats_per_bar=bpb)
 
     # names
     bp = bpm_part(
@@ -297,7 +311,6 @@ def _score(signals: dict, ctx: ScoreContext, th: Thresholds, *, validate: bool) 
     name = clip_name(bp, kp, clip_green=level == "green", system_red=sys_d.level == "red")
 
     calibrating = th.calibrating
-    t = ctx.track
     result = {
         "schema": "result/1",
         "analyzer_version": _analyzer_version(ctx, th),
@@ -310,13 +323,7 @@ def _score(signals: dict, ctx: ScoreContext, th: Thresholds, *, validate: bool) 
         "calibrating": calibrating,
         "audit": is_audit(level, calibrating, ctx.capture_id, th.audit.modulus),
         "display": {
-            "track_name": track_name(
-                artist=t.artist,
-                title=t.title,
-                youtube_id=t.youtube_id,
-                hhmm=t.hhmm,
-                max_len=th.naming.track_name_max,
-            ),
+            "track_name": _track_name(ctx, th, name),
             "clip_name": name,
             "color_rgb": COLORS[level],
         },
@@ -352,7 +359,6 @@ def failure_result(
         if original_clip_name is None
         else failed_existing_clip_name(original_clip_name)
     )
-    t = ctx.track
     return {
         "schema": "result/1",
         "analyzer_version": _analyzer_version(ctx, th),
@@ -381,13 +387,7 @@ def failure_result(
         "calibrating": th.calibrating,
         "audit": False,
         "display": {
-            "track_name": track_name(
-                artist=t.artist,
-                title=t.title,
-                youtube_id=t.youtube_id,
-                hhmm=t.hhmm,
-                max_len=th.naming.track_name_max,
-            ),
+            "track_name": _track_name(ctx, th, name),
             "clip_name": name,
             "color_rgb": COLORS["red"],
         },

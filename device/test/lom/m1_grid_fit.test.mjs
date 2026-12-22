@@ -133,7 +133,8 @@ test("M1 plan rejects a region that would cut on a wrong grid or past the audio"
   assert.equal(code((p) => { p.warp.region.cropped = false; }), "INVALID_EVENT");
   const u = (mut) => { const p = clone(FX.click_120_short.payload); mut(p); return validateInsert(ev(p))?.code ?? null; };
   assert.equal(u(() => {}), null);
-  assert.equal(u((p) => { p.warp.region.start_beat = 0.5; }), "INVALID_EVENT");                             // would cut the head
+  assert.equal(u((p) => { p.warp.region.start_beat = p.warp.markers[0].beat_time + 0.5; }), "INVALID_EVENT"); // would cut the head
+  assert.equal(u((p) => { p.warp.region.start_beat = -0.45; }), "INVALID_EVENT");                           // Live refuses it
   // an older payload without region still plans (no region op: Live's default)
   const p = clone(FX.click_120.payload); delete p.warp.region;
   assert.ok(!planInsert(ev(p)).request.ops.some((o) => o[0] === "set_clip_region"));

@@ -12,7 +12,7 @@
       "level": "green",
       "reasons": [],
       "result_ref": "m1/click_100.json",
-      "track_name": "A \u2013 T-click_100",
+      "track_name": "100 BPM",
       "warp": {
         "clip_mode": "region",
         "markers": [
@@ -60,7 +60,7 @@
       "level": "green",
       "reasons": [],
       "result_ref": "m1/click_120.json",
-      "track_name": "A \u2013 T-click_120",
+      "track_name": "120 BPM",
       "warp": {
         "clip_mode": "region",
         "markers": [
@@ -108,7 +108,7 @@
       "level": "green",
       "reasons": [],
       "result_ref": "m1/click_120_34.json",
-      "track_name": "A \u2013 T-click_120_34",
+      "track_name": "120 BPM",
       "warp": {
         "clip_mode": "region",
         "markers": [
@@ -158,25 +158,25 @@
         "AUDIO_SHORT"
       ],
       "result_ref": "m1/click_120_short.json",
-      "track_name": "A \u2013 T-click_120_short",
+      "track_name": "120 BPM?",
       "warp": {
         "clip_mode": "region",
         "markers": [
           {
-            "beat_time": 0.0,
+            "beat_time": 4.0,
             "sample_time": 0.300454
           },
           {
-            "beat_time": 43.399098,
+            "beat_time": 47.399098,
             "sample_time": 22.0
           }
         ],
         "mode": "markers",
         "region": {
           "cropped": false,
-          "end_beat": 43.399098,
+          "end_beat": 47.399098,
           "looping": false,
-          "start_beat": -0.600908
+          "start_beat": 3.399092
         }
       }
     },
@@ -200,7 +200,7 @@
       "level": "green",
       "reasons": [],
       "result_ref": "m1/click_174.json",
-      "track_name": "A \u2013 T-click_174",
+      "track_name": "174 BPM",
       "warp": {
         "clip_mode": "region",
         "markers": [
@@ -250,7 +250,7 @@
         "OCTAVE_AMBIGUOUS"
       ],
       "result_ref": "m1/click_90.json",
-      "track_name": "A \u2013 T-click_90",
+      "track_name": "90 BPM (or 180)",
       "warp": {
         "clip_mode": "region",
         "markers": [

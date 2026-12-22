@@ -53,3 +53,9 @@ New tests:
 - `test_m1_features_config.py`: 6 tests.
 - `m1_grid_fit.test.mjs`: 17 tests.
 - `key_off.test.mjs`: 4 tests.
+
+## Live-run fixes (branch team/m1-live-fixes)
+- **Uncut regions never start below 0.** Live refused `start_marker -0.45`, which gave WARP_FAILED on the 90 BPM click. The markers are now renumbered by whole bars: the anchor sits at beat `k·bpb`, the file start is at beat ≥ 0, and bar lines stay on the downbeat. FakeLive now refuses a negative start like Live does, and plan.mjs rejects `start_beat < 0`. A hypothesis property checks that no start or marker beat is ever negative.
+- **Track name = clip name** unless Samplette confirms artist and title for the same video (`TrackInfo.confirmed`). Placeholder or timeline names are never used.
+- Local totals after the fixes: device 310 passed, extension 383 passed (2 skipped), ruff clean, golden G1–G7 PASS. The service total is below.
+- Service `pytest -m "not slow and not mac"`: **1911 passed**, 0 failed.

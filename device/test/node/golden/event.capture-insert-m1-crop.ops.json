@@ -12,7 +12,7 @@
   [
    "set_track_name",
    "$track",
-   "A – T-click_120"
+   "120 BPM"
   ],
   [
    "create_audio_clip",
