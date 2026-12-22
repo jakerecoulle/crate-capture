@@ -1,0 +1,81 @@
+{
+ "id": "ev18",
+ "mode": "insert",
+ "ops": [
+  [
+   "find_clip_by_path",
+   "/Users/me/Music/crate-capture/library/2026/12/0193f2a4-6b1c-7d3e-9f00-4a5b6c7d8e9f/clip.wav"
+  ],
+  [
+   "create_audio_track"
+  ],
+  [
+   "set_track_name",
+   "$track",
+   "A – T-click_120"
+  ],
+  [
+   "create_audio_clip",
+   "$track",
+   0,
+   "/Users/me/Music/crate-capture/library/2026/12/0193f2a4-6b1c-7d3e-9f00-4a5b6c7d8e9f/clip.wav"
+  ],
+  [
+   "set_track_color",
+   "$track",
+   4047616
+  ],
+  [
+   "set_warping",
+   "$clip",
+   1
+  ],
+  [
+   "remove_existing_warp_markers",
+   "$clip"
+  ],
+  [
+   "add_warp_marker",
+   "$clip",
+   0,
+   0.800454
+  ],
+  [
+   "add_warp_marker",
+   "$clip",
+   64,
+   32.800454
+  ],
+  [
+   "add_warp_marker",
+   "$clip",
+   78.399092,
+   40
+  ],
+  [
+   "set_clip_region",
+   "$clip",
+   {
+    "looping": 1,
+    "start_beat": 0,
+    "end_beat": 64
+   }
+  ],
+  [
+   "set_clip_color",
+   "$clip",
+   4047616
+  ],
+  [
+   "set_clip_name",
+   "$clip",
+   "120 BPM"
+  ],
+  [
+   "readback",
+   {
+    "level": "green"
+   }
+  ]
+ ]
+}

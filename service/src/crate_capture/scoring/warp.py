@@ -141,7 +141,7 @@ def with_region(warp: dict, *, crop: GridFit | None, warp_bpm: float | None) -> 
     - crop: markers ``(0, anchor)``, ``(end_beat, end_s)`` and the clip-end marker; looping on, start 0,
       end ``end_beat``.
     - no crop, markers: looping off, the full file (start = beat of sample 0, end = last marker).
-    - no warp: ``{"mode": "none"}`` unchanged (the device turns looping off; Live's unwarped region is the file).
+    - no warp: ``{"mode": "none"}`` unchanged (the device turns looping off; the unwarped region is the file).
     """
     out = dict(warp)
     if out.get("mode") != "markers":

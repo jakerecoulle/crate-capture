@@ -40,7 +40,8 @@ def test_green_click_is_cropped_to_whole_bars(payloads, case):
     p = payloads[case.name]["payload"]
     r = payloads[case.name]["body"]["result"]
     tr = truth(case)
-    assert r["bpm"]["level"] == "green" and r["downbeat"]["level"] == "green", ({d: r[d]["reasons"] for d in ("bpm", "downbeat", "system")}, r["signals"]["downbeat"])
+    why = {d: r[d]["reasons"] for d in ("bpm", "downbeat", "system")}
+    assert r["bpm"]["level"] == "green" and r["downbeat"]["level"] == "green", why
     assert p["level"] == "green" and p["reasons"] == []
     assert p["clip_name"] == f"{case.bpm:g} BPM"  # BPM only: no key part
     w = p["warp"]
@@ -67,7 +68,9 @@ def test_green_click_is_cropped_to_whole_bars(payloads, case):
     assert abs(mk[-1]["sample_time"] - tr["clip_len_s"]) < 0.002
 
 
-@pytest.mark.parametrize(("name", "reason"), [("click_120_short", "AUDIO_SHORT"), ("click_90", "OCTAVE_AMBIGUOUS")])
+@pytest.mark.parametrize(
+    ("name", "reason"), [("click_120_short", "AUDIO_SHORT"), ("click_90", "OCTAVE_AMBIGUOUS")]
+)
 def test_non_green_bpm_click_is_not_cropped(payloads, name, reason):
     """R1: a non-green BPM is inserted (yellow, ?) but never cut on the doubtful grid."""
     p = payloads[name]["payload"]

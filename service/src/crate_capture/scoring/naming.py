@@ -17,6 +17,8 @@ FAILED_NEW_CLIP_BPM_ONLY = f"{NO_BPM} !"  # M1 (features.key = false)
 
 def failed_new_clip_name(*, key_enabled: bool = True) -> str:
     return FAILED_NEW_CLIP if key_enabled else FAILED_NEW_CLIP_BPM_ONLY
+
+
 _WS = re.compile(r"\s+")
 
 

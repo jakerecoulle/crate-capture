@@ -14,7 +14,6 @@ from pathlib import Path
 
 import numpy as np
 from f12_helpers import FAKES, SR, capture, events_for, pipeline, run_capture
-
 from unit.api.helpers import config_for
 
 PORT = 47911  # anything but 47823
@@ -37,13 +36,14 @@ class Case:
 
 
 CASES = [
-    # 90 BPM is in the 68-97 octave band: F5 makes it yellow OCTAVE_AMBIGUOUS ("90 BPM? (180)"), so never cropped
+    # 90 BPM is in the 68-97 octave band: F5 makes it yellow OCTAVE_AMBIGUOUS ("90 BPM? (180)"): not cropped
     Case("click_90", 90.0, (10.0, 50.0), green=False),
     Case("click_100", 100.0, (10.0, 50.0)),
     Case("click_120", 120.0, (10.0, 50.0), accent_at=1),
     Case("click_174", 174.0, (10.0, 50.0), accent_at=3),
     Case("click_120_34", 120.0, (10.0, 50.0), beats_per_bar=3, accent_at=0),
-    Case("click_120_short", 120.0, (1.0, 23.0), seconds=24.0, green=False),  # 24 s of audio: AUDIO_SHORT -> never cropped
+    # 24 s of audio in all: AUDIO_SHORT -> never cropped
+    Case("click_120_short", 120.0, (1.0, 23.0), seconds=24.0, green=False),
 ]
 
 
@@ -116,7 +116,8 @@ def device_fixture(payloads: dict[str, dict]) -> dict:
     for name, p in payloads.items():
         case = next(c for c in CASES if c.name == name)
         tr = truth(case)
-        keep = {k: p[k] for k in ("track_name", "clip_name", "level", "color_rgb", "reasons", "warp", "clip_len_s")}
+        fields = ("track_name", "clip_name", "level", "color_rgb", "reasons", "warp", "clip_len_s")
+        keep = {k: p[k] for k in fields}
         keep |= {"calibrating": True, "audit": False, "result_ref": f"m1/{name}.json"}
         keep["clip_path"] = f"/m1/{name}/clip.wav"
         out[name] = {

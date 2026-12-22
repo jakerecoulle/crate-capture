@@ -55,9 +55,9 @@ class ScoreContext:
     analyzer_version: Mapping[str, Any] = field(default_factory=dict)
     include_signals: bool = True
     key_enabled: bool = True
-    """``features.key`` (M1). Off: key is still computed and reported (``key.enabled = false``) but never in the
-    clip level, the name or the payload reasons. The pure default stays on (golden gate); the service passes
-    its config value (MVP: off)."""
+    """``features.key`` (M1). Off: key is still computed and reported (``key.enabled = false``) but never in
+    the clip level, the name or the payload reasons. The pure default stays on (golden gate); the service
+    passes its config value (MVP: off)."""
     crop: bool = True
     """M1 grid fit: crop a BPM-green clip to whole bars from the first downbeat, looped."""
     prefer_pow2: bool = True

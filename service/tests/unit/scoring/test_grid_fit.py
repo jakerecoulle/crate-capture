@@ -35,7 +35,10 @@ def _beat_to_s(markers: list[dict], beat: float) -> float:
 # --- grid_fit -------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("k", "want"), [(1, 1), (2, 2), (3, 2), (4, 4), (7, 4), (8, 8), (15, 8), (16, 16), (40, 32)])
+POW2 = [(1, 1), (2, 2), (3, 2), (4, 4), (7, 4), (8, 8), (15, 8), (16, 16), (40, 32)]
+
+
+@pytest.mark.parametrize(("k", "want"), POW2)
 def test_pow2_floor(k, want):
     assert pow2_floor(k) == want
 

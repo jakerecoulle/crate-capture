@@ -59,8 +59,8 @@ class Config:
     sync_dir: Path | None = None
     sync_retry_s: float = 300.0
     features_key: bool = False
-    """``[features] key`` in config.toml (M1 MVP pivot, 2026-12-22): key is out of the MVP. Off: key is not in
-    the clip level, the name or the device UI. The key code paths stay and turn back on with ``key = true``."""
+    """``[features] key`` in config.toml (M1 MVP pivot, 2026-12-22): key is out of the MVP. Off: key is not
+    in the clip level, the name or the device UI. The key code paths stay; ``key = true`` turns them on."""
 
     @property
     def host(self) -> str:
