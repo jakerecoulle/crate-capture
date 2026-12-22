@@ -151,6 +151,8 @@ jobs:
         run: uv run --frozen pytest -m "not slow and not mac" --junitxml="$RUNNER_TEMP/pytest.xml"
       - name: Skip ceiling
         run: uv run --frozen python ../scripts/ci/pytest_skips.py "$RUNNER_TEMP/pytest.xml" "$PYTEST_MAX_SKIPS"
+      - name: No stray SQLite or pytest state under service/ (committed or written by the tests)
+        run: python3 ../scripts/ci/no_stray_state.py --self-test && python3 ../scripts/ci/no_stray_state.py
 
   contracts:
     name: contracts
