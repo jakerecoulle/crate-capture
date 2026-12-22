@@ -12,7 +12,7 @@
   [
    "set_track_name",
    "$track",
-   "A – T-click_120_short"
+   "120 BPM?"
   ],
   [
    "create_audio_clip",
@@ -37,13 +37,13 @@
   [
    "add_warp_marker",
    "$clip",
-   0,
+   4,
    0.300454
   ],
   [
    "add_warp_marker",
    "$clip",
-   43.399098,
+   47.399098,
    22
   ],
   [
@@ -51,8 +51,8 @@
    "$clip",
    {
     "looping": 0,
-    "start_beat": -0.600908,
-    "end_beat": 43.399098
+    "start_beat": 3.399092,
+    "end_beat": 47.399098
    }
   ],
   [

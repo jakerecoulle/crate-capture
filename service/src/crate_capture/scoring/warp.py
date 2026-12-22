@@ -174,13 +174,19 @@ def octave_pair(f, rel_tol: float) -> tuple[float, float] | None:  # noqa: ANN00
 
 
 def with_region(
-    warp: dict, *, crop: GridFit | None, warp_bpm: float | None, octave: tuple[float, float] | None = None
+    warp: dict,
+    *,
+    crop: GridFit | None,
+    warp_bpm: float | None,
+    octave: tuple[float, float] | None = None,
+    beats_per_bar: int = 4,
 ) -> dict:
     """Add ``warp.region`` (M1). ``crop`` is only passed when BPM is green (R1: never cut on a doubtful grid).
 
     - crop: markers ``(0, anchor)``, ``(end_beat, end_s)`` and the clip-end marker; looping on, start 0,
       end ``end_beat``.
-    - no crop, markers: looping off, the full file (start = beat of sample 0, end = last marker).
+    - no crop, markers: looping off, the full file (start = beat of sample 0, end = last marker). Markers are
+      renumbered by whole bars so that start is >= 0 (Live refuses a negative start marker).
     - no warp: ``{"mode": "none"}`` unchanged (the device turns looping off; the unwarped region is the file).
     """
     out = dict(warp)
@@ -205,10 +211,18 @@ def with_region(
         if octave is not None:
             out["region"]["octave"] = {"low": octave[0], "high": octave[1]}
         return out
+    # Live refuses a negative start marker (Live run 2026-12-22: WARP_FAILED, start_marker 0 want -0.45).
+    # Renumber: the anchor moves to the first whole-bar beat that puts the file start at beat >= 0, so the
+    # bar lines stay on the downbeat and nothing is cut.
+    b0 = _beat_at_sample_zero(markers)
+    shift = beats_per_bar * math.ceil(round(-b0, _ROUND) / beats_per_bar) if b0 < 0 else 0
+    if shift:
+        markers = [_marker(m["beat_time"] + shift, m["sample_time"]) for m in markers]
+        out["markers"] = markers
     out["region"] = {
         "looping": False,
         "cropped": False,
-        "start_beat": round(min(0.0, _beat_at_sample_zero(markers)), _ROUND),
+        "start_beat": round(max(0.0, b0 + shift), _ROUND),
         "end_beat": markers[-1]["beat_time"],
     }
     if octave is not None:  # uncut, but the device still warps at the octave nearest the set (review S7)

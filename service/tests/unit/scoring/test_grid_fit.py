@@ -361,4 +361,58 @@ def test_downbeat_near_the_clip_end(bars_after, looped, bars):
     if looped:
         assert reg["bars"] == bars
     else:
-        assert reg["start_beat"] < 0  # uncut: from the file start
+        assert (
+            reg["start_beat"] >= 0
+        )  # uncut: from the file start, renumbered (Live refuses a negative start)
+        assert abs(_beat_to_s(r["warp"]["markers"], reg["start_beat"])) < MS
+
+
+# --- Live run fixes: never a negative start; the track is named like the clip without song info ----------
+
+
+@pytest.mark.parametrize("changes", [{"active_s": 25.0}, {"t_es": 80.0}, {"drift": 0.08}, {"phase_jumps": 3}])
+def test_uncut_region_never_starts_below_zero_and_keeps_bars_on_the_downbeat(changes):
+    r = run(sig(**changes), clip_len_s=40.0, octave_crop=True)
+    reg, mk = r["warp"]["region"], r["warp"]["markers"]
+    assert reg["looping"] is False
+    assert reg["start_beat"] >= 0
+    assert abs(_beat_to_s(mk, reg["start_beat"])) < MS  # the start is the file start: nothing cut
+    assert mk[0]["sample_time"] == 0.412 and mk[0]["beat_time"] % 4 == 0  # the downbeat sits on a bar line
+    assert reg["end_beat"] == mk[-1]["beat_time"]
+
+
+@SETTINGS
+@given(s=signals(), length=st.floats(0.5, 200), oc=st.booleans())
+def test_m1_property_no_negative_start_ever(s, length, oc):
+    r = run(s, clip_len_s=length, octave_crop=oc, key_enabled=False)
+    w = r["warp"]
+    if w["mode"] == "none":
+        return
+    reg = w["region"]
+    assert reg["start_beat"] >= 0
+    assert all(m["beat_time"] >= 0 for m in w["markers"])
+    if not reg["looping"]:
+        assert abs(_beat_to_s(w["markers"], reg["start_beat"])) < MS or reg["start_beat"] == 0
+
+
+def test_track_named_like_the_clip_without_reliable_song_info():
+    from crate_capture.scoring import TrackInfo
+
+    r = run(
+        sig(t_es=240.0),
+        clip_len_s=40.0,
+        key_enabled=False,
+        track_from_clip=True,
+        track=TrackInfo(artist="Artist", title="Song"),
+    )
+    assert r["display"]["track_name"] == r["display"]["clip_name"] == "120 BPM? (240)"
+    r = run(
+        sig(),
+        clip_len_s=40.0,
+        key_enabled=False,
+        track_from_clip=True,
+        track=TrackInfo(artist="Daft Punk", title="Da Funk", confirmed=True),
+    )
+    assert r["display"]["track_name"] == "Daft Punk – Da Funk"
+    ctx = ScoreContext(clip_len_s=10.0, key_enabled=False, track_from_clip=True)
+    assert failure_result("ANALYSIS_FAILED", ctx, TH)["display"]["track_name"] == "?? BPM !"

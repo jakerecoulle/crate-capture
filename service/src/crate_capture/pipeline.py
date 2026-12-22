@@ -95,6 +95,7 @@ def track_for(meta: dict, run_track: dict | None) -> tuple[TrackInfo, list[str]]
             title=s.get("title") or t.get("title"),
             youtube_id=rid,
             hhmm=hhmm,
+            confirmed=True,
         )
         unconfirmed = False
     else:
@@ -472,6 +473,7 @@ class AnalysisPipeline:
         sc = ScoreContext(
             key_enabled=self._key_enabled(),
             octave_crop=True,  # M1 leader ruling: octave-only doubt still crops (even bars, lower octave)
+            track_from_clip=True,  # M1 Live run: no reliable song info -> track named like the clip
             clip_len_s=float(reply["clip_len_s"]),
             capture_id=row["capture_id"],
             track=track,
@@ -560,6 +562,7 @@ class AnalysisPipeline:
         sc = ScoreContext(
             key_enabled=self._key_enabled(),
             octave_crop=True,  # M1 leader ruling: octave-only doubt still crops (even bars, lower octave)
+            track_from_clip=True,  # M1 Live run: no reliable song info -> track named like the clip
             clip_len_s=clip_len,
             capture_id=cid,
             track=track,
@@ -783,6 +786,7 @@ class AnalysisPipeline:
         sc = ScoreContext(
             key_enabled=self._key_enabled(),
             octave_crop=True,  # M1 leader ruling: octave-only doubt still crops (even bars, lower octave)
+            track_from_clip=True,  # M1 Live run: no reliable song info -> track named like the clip
             clip_len_s=float(reply["clip_len_s"]),
             capture_id=None,
             track=TrackInfo(title=Path(job.path).stem),
@@ -809,6 +813,7 @@ class AnalysisPipeline:
         sc = ScoreContext(
             key_enabled=self._key_enabled(),
             octave_crop=True,  # M1 leader ruling: octave-only doubt still crops (even bars, lower octave)
+            track_from_clip=True,  # M1 Live run: no reliable song info -> track named like the clip
             clip_len_s=0.0,
             track=TrackInfo(title=Path(path).stem),
             analyzer_version=self._analyzer_version(self._child),

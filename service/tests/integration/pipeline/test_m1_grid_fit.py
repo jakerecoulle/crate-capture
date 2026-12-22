@@ -93,6 +93,8 @@ def test_key_is_out_of_the_payload(payloads):
         r, p = v["body"]["result"], v["payload"]
         assert r["key"]["enabled"] is False
         assert "·" not in p["clip_name"] and "key" not in p["clip_name"]
+        # Live run: the timeline's "A – T-..." is not reliable song info -> the track is named like the clip
+        assert p["track_name"] == p["clip_name"]
         shown = {c for d in ("bpm", "downbeat", "system") for c in r[d]["reasons"]}
         assert set(p["reasons"]) == shown  # key-only codes (e.g. KEY_SINGLE_WINDOW) never reach the device
 

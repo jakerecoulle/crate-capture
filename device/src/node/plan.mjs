@@ -150,6 +150,7 @@ export function validateRegion(w) {
   }
   if (!hasS) return r.looping ? bad("a loop needs start_beat and end_beat") : null;
   if (!isNum(r.start_beat) || !isNum(r.end_beat) || !(r.end_beat > r.start_beat)) return bad("needs finite start_beat < end_beat");
+  if (r.start_beat < 0) return bad("start_beat < 0: Live refuses a negative start marker (renumber the markers)");
   const ms = w.markers, first = ms[0], last = ms[ms.length - 1];
   if (r.end_beat > last.beat_time + REGION_TOL_BEATS) return bad(`end_beat ${r.end_beat} is past the audio (${last.beat_time})`);
   if (r.looping) {

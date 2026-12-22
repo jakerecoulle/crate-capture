@@ -136,7 +136,8 @@ def test_t06_metadata_from_other_song_not_used(client):
     r = run_capture(client, meta, audio)["result"]
     assert r["signals"]["t_meta"] is None and r["signals"]["k_meta"] is None
     assert not {c for c in reasons(r) if c.startswith("META_")}
-    assert r["display"]["track_name"] == "A – T-AAA"  # A15: the run's own track, not Samplette's
+    # A15: Samplette's name is not used; M1 (Live run): an unconfirmed timeline name is not used either
+    assert r["display"]["track_name"] == r["display"]["clip_name"]
     assert r["level"] == "green"
 
 
@@ -428,6 +429,8 @@ def test_x09_analysis_file_rescores_to_same_result(client):
         segment=saved["segment"],
         analyzer_version={k: v for k, v in saved["analyzer_version"].items() if k != "service"},
         key_enabled=False,  # the service default (M1)
+        octave_crop=True,
+        track_from_clip=True,
     )
     again = score(saved["signals"], sc, TH)
     for k in ("level", "bpm", "key", "downbeat", "system", "warp", "display"):
@@ -520,7 +523,7 @@ def test_a15_capture_started_mid_track_no_samplette_is_meta_incomplete(client):
     r = run_capture(client, meta, audio)["result"]
     assert "META_INCOMPLETE" in r["system"]["reasons"], r["system"]
     assert r["level"] != "green"
-    assert r["display"]["track_name"].startswith("Capture")  # no name: the capture time
+    assert r["display"]["track_name"] == r["display"]["clip_name"]  # M1: no reliable name -> the clip name
 
 
 def test_a15_other_samplette_and_nameless_timeline_entry_is_meta_incomplete(client):
@@ -535,7 +538,9 @@ def test_a15_other_samplette_and_nameless_timeline_entry_is_meta_incomplete(clie
     r = run_capture(client, meta, audio)["result"]
     assert "META_INCOMPLETE" in r["system"]["reasons"], r["system"]
     assert r["level"] != "green"
-    assert r["display"]["track_name"] == "YouTube RUN"  # not Samplette's "A - S"
+    assert (
+        r["display"]["track_name"] == r["display"]["clip_name"]
+    )  # M1: never Samplette's "A - S" nor a placeholder
 
 
 @pytest.mark.parametrize(

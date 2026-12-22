@@ -14,7 +14,8 @@
 //   * sample_time is in seconds
 //   * colors snap to a palette index
 //   * M1: looping, loop_start/loop_end and start_marker/end_marker (beats). A set that would make
-//     start >= end is ignored (order matters); `refuseRegion` ignores every region set
+//     start >= end is ignored (order matters); a negative start_marker/loop_start is ignored (Live run
+//     2026-12-22); `refuseRegion` ignores every region set
 // It is NOT ground truth for Live. The in-Live SELFTEST is.
 import fs from "node:fs";
 import path from "node:path";
@@ -192,6 +193,7 @@ export class FakeLive {
           if (fake.refuseRegion) return;
           if (prop === "looping") { o.looping = v ? 1 : 0; return; }
           const x = Number(v), [other, isLow] = REGION_PAIRS[prop];
+          if (x < 0 && (prop === "start_marker" || prop === "loop_start")) return;   // Live 12 refuses a negative start (M1 Live run)
           if (isLow ? !(x < o[other]) : !(x > o[other])) return;   // Live keeps start < end
           o[prop] = x; return;
         }
