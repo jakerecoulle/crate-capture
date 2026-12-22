@@ -149,6 +149,12 @@ REASONS: dict[str, Reason] = dict(
             "red",
             "The capture is digital silence (muted tab or peak 0); never analysed",
         ),
+        _r(
+            "CAPTURE_NO_INPUT",
+            "system",
+            "red",
+            "Silent region and a dead capture input (no audio from the tab): not the music",
+        ),
         _r("UNSAVED_CLIP", "system", "red", "The Live clip has no file path (not saved)"),
         _r("INSERT_FAILED", "system", "red", "The device could not insert the clip"),
         _r("WARP_FAILED", "system", "red", "The device could not write the warp markers"),

@@ -61,7 +61,24 @@
         "tab_muted": {"description": "Informational only: muting a tab does NOT silence tab capture (F3 bench). SILENT_CAPTURE is decided by peak alone", "type": ["boolean", "null"]},
         "buffer_start_frame": {"description": "Absolute timeline frame (since arming) of buffer frame 0; relates region frames to timeline frames", "type": "integer", "minimum": 0},
         "mark_latency_ms": {"description": "Output-latency compensation applied to both marks (ms, >= 0): ctx latency estimate + user mark_offset_ms", "type": "number", "minimum": 0},
-        "clamped_start": {"description": "true when the mark-in was older than the ring and the region start was clamped to the oldest frame", "type": "boolean"}
+        "clamped_start": {"description": "true when the mark-in was older than the ring and the region start was clamped to the oldest frame", "type": "boolean"},
+        "input": {
+          "description": "F3b: what the capture input received while armed (worklet meter + tab track). no_input => CAPTURE_NO_INPUT",
+          "type": "object",
+          "required": ["no_input", "silent_s", "empty_quanta"],
+          "properties": {
+            "no_input": {"type": "boolean"},
+            "reason": {"enum": ["EMPTY_INPUT", "SILENT", null]},
+            "empty_quanta": {"type": "integer", "minimum": 0},
+            "empty_quanta_since_start": {"type": "integer", "minimum": 0},
+            "silent_s": {"description": "current run of exact-zero input at mark out, seconds", "type": "number", "minimum": 0},
+            "sound_s": {"description": "seconds of non-zero input since arming", "type": "number", "minimum": 0},
+            "input_channels": {"type": "integer", "minimum": 0},
+            "track_ready_state": {"type": ["string", "null"]},
+            "track_muted": {"type": ["boolean", "null"]},
+            "track_enabled": {"type": ["boolean", "null"]}
+          }
+        }
       }
     },
     "samplette": {

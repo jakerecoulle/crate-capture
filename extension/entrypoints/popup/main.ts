@@ -2,7 +2,7 @@
 // (Download WAV / Retry / Dismiss), service state (review counts, calibrating, stub warning), review list, settings.
 // It reads state from the service worker only; the worker is the one that talks to the service.
 import { checkDurability, durabilityWarning } from '../../lib/storage';
-import { alertsHtml, esc, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from './view';
+import { alertsHtml, esc, inputHtml, shortcutHtml, statusHtml, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from './view';
 
 const $ = (id: string) => document.getElementById(id)!;
 
@@ -20,10 +20,18 @@ function put(id: string, html: string) {
 }
 
 let settingsLoaded = false;
+// The shortcut actually bound to 'mark' ('' = none bound, undefined = not read yet). Never a default guess.
+let hotkey: string | undefined;
+async function readHotkey() {
+  const cs = await chrome.commands.getAll().catch(() => [] as chrome.commands.Command[]);
+  hotkey = cs.find((c) => c.name === 'mark')?.shortcut ?? '';
+  put('hotkey', `${shortcutHtml(hotkey)}${hotkey ? ' marks in, then out.' : ''}`);
+}
 let base = '';
 let askPersist = true; // F3 follow-up: request persist() once per popup open, estimate() per refresh
 
 async function refresh() {
+  await readHotkey(); // re-read: the user may have just set it in chrome://extensions/shortcuts
   const r = await send({ type: 'status' });
   if (!r?.ok) return;
   const st = r.status;
@@ -33,12 +41,11 @@ async function refresh() {
   askPersist = false;
   put('persist', warn ? `<div class="bad">${esc(warn)}</div>` : '');
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  put(
-    'armed',
-    st.armed
-      ? `Armed${st.tabId === tab?.id ? ' (this tab)' : ' (another tab)'}${st.inMark ? ', <b>in mark set</b>' : ''}${st.tabMuted ? ' (tab muted: still recorded)' : ''}`
-      : 'Not armed.',
-  );
+  put('status', statusHtml(st, tab?.id, hotkey, Date.now()));
+  put('armed', st.armed && st.tabMuted ? 'Tab muted: still recorded.' : '');
+  // F3b: live input health from the offscreen meter (status.input), with the background's audible check.
+  const ih = st.input ? { ...st.input, audible: r.inputHealth?.tabId === st.tabId ? r.inputHealth.audible : undefined } : undefined;
+  put('input', inputHtml(ih, !!st.armed));
   ($('arm') as HTMLButtonElement).textContent = st.armed && st.tabId === tab?.id ? 'Re-arm this tab' : 'Arm this tab';
   ($('last30') as HTMLButtonElement).disabled = !st.armed;
   put('last', lastCaptureHtml(r.lastCapture));
@@ -81,6 +88,14 @@ $('save').addEventListener('click', async () => {
 });
 
 // Delegated buttons inside rendered lists (dead letters, alert, retry now).
+// chrome:// URLs cannot be opened by a link from the popup; open the shortcuts page in a tab.
+document.body.addEventListener('click', (ev) => {
+  const a = (ev.target as HTMLElement).closest('a[data-act="shortcuts"]');
+  if (!a) return;
+  ev.preventDefault();
+  void chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
+});
+
 document.body.addEventListener('click', async (ev) => {
   const b = (ev.target as HTMLElement).closest('button[data-act]') as HTMLButtonElement | null;
   if (!b) return;
