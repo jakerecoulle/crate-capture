@@ -107,3 +107,4 @@
 - **Minor, F17 (review N1-N4):** path lookup is O(n) under the write lock; a missing clip.wav writes a stand-in sha; a merged row takes the newest dimension's source; `GET /v1/captures/{id}` is not in the Sec-Fetch-Site block.
 - **F12 assurance minors (Minor):** a beatless tone gets a yellow BPM (should it be red NO_BEATS?); SILENT_INPUT wording is odd on short clips; the service fires real macOS notifications during tests. Check those notifications are silent and opt-in, per the no-sound rule.
 - **F14 minor:** a crashed holder's unacked insert redelivers ~60 s after delivery (could be TTL + 5 s). Owner: F14/F6b author.
+- **M1 follow-up (Minor):** `bpm.warp_bpm` reports 170 while the markers are at 85 after an octave crop. Make the reported value match the markers.
