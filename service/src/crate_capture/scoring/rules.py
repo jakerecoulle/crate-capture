@@ -175,6 +175,12 @@ REASONS: dict[str, Reason] = dict(
         _r("BUFFER_UNREADABLE", "system", "red", "Captured audio unreadable: nothing was analyzed"),
         _r("INVALID_SIGNALS", "system", "red", "The signals contained NaN or infinity: nothing was scored"),
         _r("ALERT_FAILED", "system", "info", "The macOS notification could not be shown (level unchanged)"),
+        _r(
+            "AUDIT_WRONG_GREEN",
+            "system",
+            "red",
+            "A human review (audit, Needs review, /label) found a green wrong: alert, result unchanged",
+        ),
         _r("SYNC_FAILED", "system", "info", "A copy to the sync folder failed; retried later"),
         _r("SYNC_DIR_INVALID", "system", "info", "Sync folder missing or unusable; nothing copied"),
         _r("SYNC_SOURCE_MISSING", "system", "info", "A capture file left the library before sync"),

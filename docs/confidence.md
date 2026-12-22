@@ -174,6 +174,7 @@ then it is re-tuned on gold labels. Rule semantics are unchanged: green still ne
 | `BUFFER_UNREADABLE` | system | red | Captured audio unreadable: nothing was analyzed |
 | `INVALID_SIGNALS` | system | red | The signals contained NaN or infinity: nothing was scored |
 | `ALERT_FAILED` | system | info | The macOS notification could not be shown (level unchanged) |
+| `AUDIT_WRONG_GREEN` | system | red | A human review (audit, Needs review, /label) found a green wrong: alert, result unchanged |
 | `SYNC_FAILED` | system | info | A copy to the sync folder failed; retried later |
 | `SYNC_DIR_INVALID` | system | info | Sync folder missing or unusable; nothing copied |
 | `SYNC_SOURCE_MISSING` | system | info | A capture file left the library before sync |
