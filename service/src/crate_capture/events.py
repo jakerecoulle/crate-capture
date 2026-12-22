@@ -91,6 +91,8 @@ class EventHub:
 def insert_payload(result: dict, *, clip_path: str, clip_len_s: float, result_ref: str) -> dict:
     reasons: list[str] = []
     for dim in ("system", "bpm", "key", "downbeat"):
+        if dim == "key" and (result.get("key") or {}).get("enabled") is False:
+            continue  # M1: features.key off -> key reasons never reach the device
         for r in (result.get(dim) or {}).get("reasons", []):
             if r not in reasons:
                 reasons.append(r)

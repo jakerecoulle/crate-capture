@@ -8,11 +8,12 @@ from pathlib import Path
 
 import pytest
 from f12_helpers import app_client, capture, clicks, events_for, pipeline, post, run_capture, wait_final
+from unit.api.helpers import config_for
 
 from crate_capture import alerts, events
 from crate_capture.store import captures as cap
 
-FAIL_NAME = "?? BPM · ?? key !"
+FAIL_NAME = "?? BPM !"  # M1: features.key off (T17 name without the key part)
 
 
 def _good():
@@ -68,10 +69,20 @@ def notified(monkeypatch):
     ids=["T23-beat", "T24-key"],
 )
 def test_t23_t24_one_model_raises_never_green(home, args, dim, code):
-    with app_client(home, pipeline(models_args=args)) as c:
+    # key is checked with features.key on: the key path stays live behind the flag (M1)
+    with app_client(home, pipeline(models_args=args), cfg=config_for(home, features_key=True)) as c:
         meta, audio = _good()
         r = run_capture(c, meta, audio)["result"]
     assert r["level"] != "green" and code in r[dim]["reasons"]
+
+
+def test_m1_key_model_raises_key_off_bpm_decides(home):
+    """features.key off (MVP): a failing key model is recorded but never changes the clip."""
+    with app_client(home, pipeline(models_args={"raise_key": True})) as c:
+        meta, audio = _good()
+        r = run_capture(c, meta, audio)["result"]
+    assert r["key"]["enabled"] is False and "MODEL_FALLBACK" in r["key"]["reasons"]
+    assert r["level"] == "green" and "·" not in r["display"]["clip_name"]
 
 
 def test_t25_both_tempo_estimators_raise(home):

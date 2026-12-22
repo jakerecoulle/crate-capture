@@ -26,6 +26,13 @@
    16725558
   ],
   [
+   "set_clip_region",
+   "$clip",
+   {
+    "looping": 0
+   }
+  ],
+  [
    "set_clip_color",
    "$clip",
    16725558

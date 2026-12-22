@@ -14,7 +14,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
-import { LEVELS, LEVEL_RGB, COLOR_INDEX, sanitizeName, checkPath, validateRequest } from "./plan.mjs";
+import { LEVELS, LEVEL_RGB, COLOR_INDEX, sanitizeName, checkPath, validateRequest, isFlagged } from "./plan.mjs";
 
 export const UI_VERSION = "f14-1";
 export const DEFAULTS = Object.freeze({
@@ -107,11 +107,16 @@ const REASON_TEXT = {
 export function reasonText(code) {
   return REASON_TEXT[code] ? `${code} (${REASON_TEXT[code]})` : String(code);
 }
+// M1 (features.key = false): the service marks key `enabled: false`; the panel then never shows key
+// values, reasons or key buttons. An older result without the flag still shows key.
+export const keyOn = (result) => result?.key?.enabled !== false;
+
 // Every non-green dimension's reasons, BPM first (T21).
 export function reasonLines(result) {
   const out = [];
   if (!isObj(result)) return out;
   for (const dim of ["bpm", "key", "downbeat", "system"]) {
+    if (dim === "key" && !keyOn(result)) continue;
     const d = result[dim];
     if (!isObj(d)) continue;
     const rs = Array.isArray(d.reasons) ? d.reasons : [];
@@ -170,6 +175,14 @@ export function reviewBody(press, { capture_id = null, path = null, source, revi
   const bpm = result?.bpm?.value, key = result?.key?.value;
   const p = press ?? {};
   if (p.action === "skip") return { ok: false, error: "skip is not posted", skip: true };
+  if (p.dim === "key" && !keyOn(result)) return { ok: false, error: "key is off in this version" };
+  if (p.dim === "both" && !keyOn(result)) {
+    // BPM-only MVP: Confirm confirms the BPM; key stays "skip"
+    if (p.action !== "confirm") return { ok: false, error: "both dimensions can only be confirmed together" };
+    if (!isNum(bpm)) return { ok: false, error: "nothing to confirm: no BPM" };
+    body.bpm_verdict = "correct";
+    return { ok: true, body };
+  }
   if (p.dim === "both") {
     if (p.action !== "confirm") return { ok: false, error: "both dimensions can only be confirmed together" };
     if (!isNum(bpm) || !KEY_NAMES.includes(key)) return { ok: false, error: "nothing to confirm: a value is missing" };
@@ -316,7 +329,7 @@ export function checkResultForApply(result, { healthVersion = null } = {}) {
   const d = result.display;
   if (!isObj(d) || typeof d.clip_name !== "string" || !sanitizeName(d.clip_name)) return no("NO_NAME", "the result has no clip name");
   if (d.color_rgb !== LEVEL_RGB[result.level]) return no("COLOR_MISMATCH", `colour ${d.color_rgb} is not the ${result.level} colour`);
-  const flagged = /[?!]/.test(sanitizeName(d.clip_name));
+  const flagged = isFlagged(sanitizeName(d.clip_name));
   if (result.level === "green" && flagged) return no("NAME_FLAG_MISMATCH", "a green name with ? or !");
   if (result.level !== "green" && !flagged) return no("NAME_FLAG_MISMATCH", `a ${result.level} name without ?`);
   const w = result.warp;
@@ -343,7 +356,12 @@ export function failedExistingName(original) {
   return o ? sanitizeName(`? ${o}`) : "?";
 }
 // The tempo the clip name shows (name BPM == warp BPM); x2 and /2 apply to it, in the name and the label.
-export const overrideBase = (result) => (isNum(result?.bpm?.warp_bpm) ? result.bpm.warp_bpm : result?.bpm?.value);
+// M1 octave crop: the markers are written at region.octave.low, so x2 / /2 scale from that tempo.
+export const overrideBase = (result) => {
+  const low = result?.warp?.region?.octave?.low;
+  if (isNum(low)) return low;
+  return isNum(result?.bpm?.warp_bpm) ? result.bpm.warp_bpm : result?.bpm?.value;
+};
 export const realMarkerCount = (markers) => Math.max(0, (Array.isArray(markers) ? markers.length : 0) - 1);  // minus Live's tail
 
 // override = {bpm: "double"|"half"|null, key: "<Tonic> major|minor"|null}
@@ -363,6 +381,7 @@ export function planApply({ result, analyzed, override = null, confirmReplace = 
   } else if (ov) {
     if (ov.bpm && !["double", "half"].includes(ov.bpm)) return { ok: false, code: "BAD_OVERRIDE", message: "Apply can only take x2 or /2 of the tempo" };
     if (ov.key && !KEY_NAMES.includes(ov.key)) return { ok: false, code: "BAD_OVERRIDE", message: "unknown key" };
+    if (ov.key && !keyOn(result)) return { ok: false, code: "BAD_OVERRIDE", message: "key is off in this version" };
     const [bpmPart0, keyPart0 = "?? key"] = sanitizeName(result.display.clip_name).replace(/ [!?]$/, "").split(SEP);
     let bpmPart = bpmPart0, keyPart = keyPart0.replace(/ !$/, "");
     if (ov.bpm) {
@@ -376,7 +395,7 @@ export function planApply({ result, analyzed, override = null, confirmReplace = 
     if (ov.key) keyPart = shortKey(ov.key);
     // a user-corrected green was a wrong green: shown yellow, never green (R1); other levels keep theirs
     if (level === "green") level = "yellow";
-    name = `${bpmPart}${SEP}${keyPart}`;
+    name = keyOn(result) ? `${bpmPart}${SEP}${keyPart}` : bpmPart.replace(/ !$/, "");
     if (!name.includes("?")) name += " ?";
     if ((result.system?.level === "red") && !name.endsWith("!")) name += " !";
     name = sanitizeName(name);
@@ -468,7 +487,7 @@ export function render(s) {
       lines.push(`${r.display?.clip_name ?? ""} (${levelWords(r.level, cal)})`);
       lines.push(...reasonLines(r));
       if (r.bpm?.candidates?.length) lines.push(`BPM candidates: ${r.bpm.candidates.map(fmtBpm).join(", ")}`);
-      if (r.key?.candidates?.length) lines.push(`key candidates: ${r.key.candidates.join(", ")}`);
+      if (keyOn(r) && r.key?.candidates?.length) lines.push(`key candidates: ${r.key.candidates.join(", ")}`);
     } else lines.push("no result yet");
     if (isFailedInsert(item)) lines.push(`insert failed: ${item.last_error?.code ?? "INSERT_FAILED"} ${item.last_error?.message ?? ""}`.trim());
     if (tab === "audit") lines.push(cal.calibrating !== false ? "Confirm this green (1 in 5 greens are audited)." : "Audit: confirm this green.");
@@ -483,8 +502,9 @@ export function render(s) {
   const reviewable = !!item && (tab === "review" || tab === "audit") && !!rr;
   const observer = !!s.lease?.observer;
   out.push(["button", "bpm", off(reviewable && isNum(rr?.bpm?.value))]);
-  out.push(["button", "key", off(reviewable && KEY_NAMES.includes(rr?.key?.value))]);
-  out.push(["button", "confirm", off(reviewable && isNum(rr?.bpm?.value) && KEY_NAMES.includes(rr?.key?.value))]);
+  const kOn = keyOn(rr);
+  out.push(["button", "key", off(reviewable && kOn && KEY_NAMES.includes(rr?.key?.value))]);
+  out.push(["button", "confirm", off(reviewable && isNum(rr?.bpm?.value) && (!kOn || KEY_NAMES.includes(rr?.key?.value)))]);
   out.push(["button", "retry", off(!!item && isFailedInsert(item) && !observer)]);
   out.push(["button", "insert", off(tab === "inbox" && !!item && !observer)]);
   out.push(["button", "insert_all", off(tab === "inbox" && ib.length > 0 && !observer && !s.insertAll?.running)]);
@@ -502,10 +522,11 @@ export function render(s) {
   if (res) {
     if (a.analyzed?.name !== undefined && a.selectionMismatch) al.push(`result is for "${a.analyzed.name ?? a.analyzed.file_path}", not the selected clip`);
     al.push(`${res.display?.clip_name ?? "?"} (${levelWords(res.level, cal)})`);
-    al.push(`BPM ${fmtBpm(res.bpm?.value)} ${res.bpm?.level ?? "?"} | key ${res.key?.value ?? "??"} ${res.key?.level ?? "?"}`);
+    al.push(keyOn(res) ? `BPM ${fmtBpm(res.bpm?.value)} ${res.bpm?.level ?? "?"} | key ${res.key?.value ?? "??"} ${res.key?.level ?? "?"}`
+      : `BPM ${fmtBpm(res.bpm?.value)} ${res.bpm?.level ?? "?"}`);
     al.push(...reasonLines(res));
     if (res.bpm?.candidates?.length) al.push(`BPM candidates: ${res.bpm.candidates.map(fmtBpm).join(", ")}`);
-    if (res.key?.candidates?.length) al.push(`key candidates: ${res.key.candidates.join(", ")}`);
+    if (keyOn(res) && res.key?.candidates?.length) al.push(`key candidates: ${res.key.candidates.join(", ")}`);
     if (a.samplette) al.push(`Samplette: ${a.samplette}`);
     if (a.regionNote) al.push(a.regionNote);
     if (a.override?.bpm || a.override?.key) al.push(`your change: ${[a.override.bpm, a.override.key].filter(Boolean).join(", ")} (Apply saves it as a label)`);

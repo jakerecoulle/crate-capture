@@ -170,7 +170,8 @@ test("W05/A2 warp none: no set_warping, no marker ops", () => {
   const { request } = planInsert(ev(p));
   const names = request.ops.map((o) => o[0]);
   for (const n of ["set_warping", "remove_existing_warp_markers", "add_warp_marker"]) assert.ok(!names.includes(n), n);
-  assert.deepEqual(names, ["find_clip_by_path", "create_audio_track", "set_track_name", "create_audio_clip", "set_track_color", "set_clip_color", "set_clip_name", "readback"]);
+  assert.deepEqual(names, ["find_clip_by_path", "create_audio_track", "set_track_name", "create_audio_clip", "set_track_color", "set_clip_region", "set_clip_color", "set_clip_name", "readback"]);
+  assert.deepEqual(request.ops.find((o) => o[0] === "set_clip_region")[2], { looping: 0 });   // M1: never looped
 });
 test("W06 warp none with level green is rejected; W07 unknown warp.mode rejected", () => {
   const p = insertPayload({ clip_path: "/lib/r/clip.wav", level: "green", warp: { mode: "none" } });

@@ -210,6 +210,10 @@
           "items": {
             "$ref": "common.v1.json#/$defs/key_name"
           }
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "M1 features.key; false = computed but not used for level, name or UI"
         }
       }
     },
@@ -299,9 +303,22 @@
             }
           },
           "key": {
-            "properties": {
-              "level": {
-                "const": "green"
+            "description": "M1: a disabled key (features.key = false) does not count",
+            "if": {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            },
+            "else": {
+              "properties": {
+                "level": {
+                  "const": "green"
+                }
               }
             }
           },
@@ -346,13 +363,29 @@
           {
             "properties": {
               "key": {
-                "properties": {
-                  "level": {
-                    "const": "red"
+                "allOf": [
+                  {
+                    "properties": {
+                      "level": {
+                        "const": "red"
+                      }
+                    },
+                    "required": [
+                      "level"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "properties": {
+                        "enabled": {
+                          "const": false
+                        }
+                      },
+                      "required": [
+                        "enabled"
+                      ]
+                    }
                   }
-                },
-                "required": [
-                  "level"
                 ]
               }
             },

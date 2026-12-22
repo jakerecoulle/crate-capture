@@ -12,6 +12,13 @@ DASH = " – "  # U+2013 en dash with spaces
 NO_BPM = "?? BPM"
 NO_KEY = "?? key"
 FAILED_NEW_CLIP = f"{NO_BPM}{SEP}{NO_KEY} !"  # T17: a new capture whose analysis failed
+FAILED_NEW_CLIP_BPM_ONLY = f"{NO_BPM} !"  # M1 (features.key = false)
+
+
+def failed_new_clip_name(*, key_enabled: bool = True) -> str:
+    return FAILED_NEW_CLIP if key_enabled else FAILED_NEW_CLIP_BPM_ONLY
+
+
 _WS = re.compile(r"\s+")
 
 
@@ -42,6 +49,20 @@ def bpm_part(f: BpmFusion, *, bpm_green: bool, downbeat_green: bool, rel_tol: fl
     return part
 
 
+def octave_bpm_part(low: float, high: float, *, downbeat_green: bool, round_tol: float) -> str:
+    """M1 octave-only doubt: ``90 BPM (or 180)``; ``90 BPM? (or 180)`` if the downbeat is unsure too."""
+    q = "" if downbeat_green else "?"
+    return f"{fmt_bpm(low, round_tol)} BPM{q} (or {fmt_bpm(high, round_tol)})"
+
+
+OCTAVE_FLAG = re.compile(r"\(or \d+(\.\d)?\)")
+"""``(or 180)`` marks a non-green name as surely as ``?`` (M1 leader ruling)."""
+
+
+def is_flagged(name: str) -> bool:
+    return "?" in name or "!" in name or bool(OCTAVE_FLAG.search(name))
+
+
 def key_part(f: KeyFusion, *, key_green: bool) -> str:
     """``D min`` / ``D min / F maj?`` / ``D min?`` / ``?? key``."""
     if f.value is None:
@@ -53,10 +74,11 @@ def key_part(f: KeyFusion, *, key_green: bool) -> str:
     return f"{f.value.short}?"
 
 
-def clip_name(bpm: str, key: str, *, clip_green: bool, system_red: bool) -> str:
-    """Join the parts; a non-green clip always shows ``?``; a system red appends `` !``."""
-    name = f"{bpm}{SEP}{key}"
-    if not clip_green and "?" not in name:
+def clip_name(bpm: str, key: str | None, *, clip_green: bool, system_red: bool) -> str:
+    """Join the parts (``key=None``: BPM only, M1); a non-green clip always shows ``?``; a system red appends
+    `` !``."""
+    name = bpm if key is None else f"{bpm}{SEP}{key}"
+    if not clip_green and "?" not in name and not OCTAVE_FLAG.search(name):
         name += " ?"
     if system_red:
         name += " !"
