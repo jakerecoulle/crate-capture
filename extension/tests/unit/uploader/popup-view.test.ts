@@ -1,6 +1,6 @@
 // F9 popup view: dead letters with Download WAV + Retry, escaping (P12), calibrating (P20/P21), unknown != empty (P24).
 import { describe, expect, it } from 'vitest';
-import { ago, alertsHtml, elapsed, esc, inputHtml, shortcutHtml, statusHtml, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from '../../../entrypoints/popup/view';
+import { ago, alertsHtml, elapsed, esc, historyHtml, inputHtml, shortcutHtml, statusHtml, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from '../../../entrypoints/popup/view';
 import type { OutboxSummary } from '../../../lib/uploader';
 
 const XSS = '<img src=x onerror=alert(1)>';
@@ -143,13 +143,27 @@ describe('statusHtml (F3b: is it recording?)', () => {
   it('elapsed', () => expect([elapsed(0), elapsed(61_500), elapsed(-5)]).toEqual(['0:00', '1:01', '0:00']));
 });
 
-describe('lastCaptureHtml stale alert (F3b)', () => {
-  const last = { capture_id: 'a', state: 'done', seconds: 3, peak: 0, at: 0, alert: { code: 'SILENT_CAPTURE', message: 'silence' } };
-  it('current alert is red; stale alert is grey history', () => {
-    expect(lastCaptureHtml(last)).toContain('class="bad"');
-    const h = lastCaptureHtml({ ...last, alertStale: true });
+describe('lastCaptureHtml stale alert (F3b follow-up: no stale reds)', () => {
+  const now = new Date(2026, 11, 22, 9, 0).getTime();
+  const at = new Date(2026, 11, 21, 12, 5).getTime();
+  const last = { capture_id: 'a', state: 'done', seconds: 3, peak: 0, at, alert: { code: 'SILENT_CAPTURE', message: 'silence' } };
+  it('a current problem is red', () => expect(lastCaptureHtml(last, now)).toContain('class="bad"'));
+  it('a past capture problem is grey history with its time: "12:05 yesterday: silent"', () => {
+    const h = lastCaptureHtml({ ...last, alertStale: true }, now);
     expect(h).not.toContain('class="bad"');
-    expect(h).toMatch(/Earlier: that capture was SILENT_CAPTURE/);
+    expect(h).toMatch(/class="row muted">12:05 PM yesterday: silent|class="row muted">12:05 yesterday: silent/);
+  });
+});
+
+describe('historyHtml', () => {
+  const now = new Date(2026, 11, 22, 9, 0).getTime();
+  it('cleared alerts are grey, with time and reason, at most 3', () => {
+    const at = new Date(2026, 11, 21, 12, 5).getTime();
+    const h = historyHtml([{ code: 'CAPTURE_STREAM_ENDED', at, why: 'extension restarted' }, ...Array(5).fill({ code: 'X', at })], now);
+    expect(h).toMatch(/muted small">Earlier problems, cleared:<div>12:05( PM)? yesterday: capture stopped <span class="small">\(extension restarted\)/);
+    expect(h).not.toContain('class="bad"');
+    expect(h.match(/<div>/g)).toHaveLength(3);
+    expect(historyHtml([], now)).toBe('');
   });
 });
 

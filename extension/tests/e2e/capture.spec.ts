@@ -827,6 +827,53 @@ test('browser-wide --mute-audio: SILENT_CAPTURE iff the region peak is 0 (peak-o
   }
 });
 
+test('F3b follow-up: extension restart ends the session silently: no stale red (stream ended, last silent capture) @muted', async () => {
+  const { ctx, sw } = await launch(true, true); // --mute-audio: no sound
+  try {
+    const { page: p, tabId } = await open(ctx, sw, '/tone440');
+    expect((await cc(sw, 'arm', tabId)).ok).toBe(true);
+    await cc(sw, 'endTrack'); // what a reload does to the capture
+    await waitFor(async () => ((await badgeAndAlerts(sw)).alerts.includes('CAPTURE_STREAM_ENDED') ? true : undefined), 8000);
+    const msg: any = await sw.evaluate(async () => ((await chrome.storage.local.get('alerts')).alerts as any).CAPTURE_STREAM_ENDED.message);
+    expect(msg).not.toMatch(/⌥⇧S/); // the bound shortcut (or "set one"), never a hardcoded key
+    const bound = await sw.evaluate(async () => (await chrome.commands.getAll()).find((c) => c.name === 'mark')?.shortcut ?? '');
+    if (bound) expect(msg).toContain(`Re-arm with ${bound}.`);
+    else expect(msg).toMatch(/none set/);
+    // Yesterday's silent capture, as the user had it.
+    const at = Date.now() - 21 * 3600_000;
+    await sw.evaluate(
+      (t) => chrome.storage.local.set({ lastCapture: { capture_id: 'x', state: 'done', seconds: 3, peak: 0, marked_with: 'hotkey', at: t, alert: { code: 'SILENT_CAPTURE', message: 'silence' } } }),
+      at,
+    );
+    // Extension restart: the offscreen document is gone and the worker starts fresh.
+    await sw.evaluate(() => chrome.offscreen.closeDocument());
+    const cdp = await ctx.newCDPSession(p);
+    await cdp.send('ServiceWorker.enable');
+    await cdp.send('ServiceWorker.stopAllWorkers');
+    const popup = await ctx.newPage();
+    const woke = ctx.waitForEvent('serviceworker', { timeout: 10_000 }).catch(() => undefined);
+    await popup.goto(`chrome-extension://${EXT_ID}/popup.html`);
+    const sw2 = (await woke) ?? ctx.serviceWorkers()[0];
+    const st = await waitFor(async () => {
+      const a = await badgeAndAlerts(sw2).catch(() => undefined);
+      return a && !a.alerts.includes('CAPTURE_STREAM_ENDED') && a.badge !== 'ERR' && a.badge !== 'SIL' ? a : undefined;
+    }, 10_000);
+    expect(st.alerts).toEqual([]);
+    const hist = (await sw2.evaluate(async () => (await chrome.storage.local.get('alertHistory')).alertHistory)) as any[];
+    expect(hist[0]).toMatchObject({ code: 'CAPTURE_STREAM_ENDED' });
+    const last: any = await sw2.evaluate(async () => (await chrome.storage.local.get('lastCapture')).lastCapture);
+    expect(last.alertStale).toBe(true);
+    // The popup: no red box, the past problems are grey history with their time.
+    await popup.reload();
+    await expect(popup.locator('#status')).toContainText('Not armed');
+    await expect(popup.locator('.bad')).toHaveCount(0);
+    await expect(popup.locator('#last')).toContainText(/yesterday: silent|: silent/);
+    await expect(popup.locator('#history')).toContainText('capture stopped');
+  } finally {
+    await ctx.close();
+  }
+});
+
 test('service worker killed while armed with an in mark: state survives in the offscreen doc (F3-U45)', async () => {
   const { ctx, sw } = await launch();
   try {

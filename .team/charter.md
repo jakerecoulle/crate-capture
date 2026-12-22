@@ -75,3 +75,6 @@ R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
   - **Key is out of the MVP.** It is not shown, not in the name, and doesn't affect the clip colour. Key decisions so far (~10% limit, wait for labels) and the F18a results are kept for later.
   - **Parked:** F10b (Samplette song info), F15 (installer polish), F17c (rate-based alert), F18a (library bench), and labelling-queue import.
   - **On the critical path:** F12 (merge), F14 (merge, then the Live run), F3b follow-up (no stale reds), and the new **M1: grid-fit + BPM-only**.
+- 2026-12-22: PR #113 (F3b stale reds) was reviewed by the leader rather than a peer: it's small (~245 lines), UI-only, and only capture-source alerts are moved to history, so R1 holds. Merged.
+- 2026-12-22: **User decision: rekordbox key = reference truth** (for dance music), replacing user labelling. Scored against it, our key 🟢 is wrong 22% of the time (208/946; Tech House 37%, Deep House 12%; mostly a fifth off). GTZAN covers Samplette-style genres. User labelling is dropped from the plan.
+- 2026-12-22: F14 merges on mock-LOM evidence (review APPROVE, assurance SHIP: takeover 20–35 ms, crash 25 s). The Live-run condition in its quality check moves to one combined F14+M1 Live run in a new empty set, which gates handing the MVP to the user. Minor logged: a crashed holder's unacked insert redelivers about 60 s later.
