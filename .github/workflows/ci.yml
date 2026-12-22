@@ -7,8 +7,9 @@ on:
   pull_request:
     # labeled/unlabeled: adding the leader's `golden-signoff` label re-runs the golden gate and ci-ok (F11)
     types: [opened, synchronize, reopened, labeled, unlabeled]
-  push:
-    branches: [main]
+    # Budget ($10/month, 2026-12-22): notes and docs alone never start a run.
+    paths-ignore: ['.team/**', 'docs/**', '**/*.md']
+  # No push-to-main runs (budget): every change reaches main through a PR that already ran CI.
   workflow_dispatch:
 
 permissions:
@@ -17,7 +18,7 @@ permissions:
 concurrency:
   # Cancel superseded runs of the same PR; never cancel runs on main.
   group: ci-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 env:
   # Raise only on purpose: a mass skip (missing import, typo'd marker) must not go green (J05).
