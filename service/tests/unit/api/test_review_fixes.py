@@ -11,11 +11,11 @@ from fastapi.testclient import TestClient
 
 from crate_capture import contracts, events
 from crate_capture.app import AlreadyRunning, create_app
-from crate_capture.pipeline_stub import StubPipeline
 from crate_capture.scoring import REASONS
 from crate_capture.store import captures as cap
 
 from .helpers import BASE, Device, IdlePipeline, config_for, make_client, post_ok, wait_state
+from .stub_pipeline import StubPipeline
 
 
 def _cdir(home: Path, cid: str) -> Path:
@@ -100,6 +100,15 @@ def test_s1_ingest_reasons_are_set_at_ingest(home):
     assert json.loads(got[silent]) == ["SILENT_CAPTURE"] and json.loads(got[loud]) == []
     assert cap.ingest_reasons({"capture_health": {"peak": 0}}) == ["SILENT_CAPTURE"]
     assert cap.ingest_reasons({"capture_health": {"peak": None}}) == []
+    # F3b: silent region + dead input at mark out → CAPTURE_NO_INPUT as well
+    dead = {"no_input": True, "reason": "SILENT", "silent_s": 114.0, "sound_s": 0, "empty_quanta": 0}
+    both = ["SILENT_CAPTURE", "CAPTURE_NO_INPUT"]
+    assert cap.ingest_reasons({"capture_health": {"peak": 0, "input": dead}}) == both
+    live = {**dead, "no_input": False, "reason": None, "silent_s": 1.0}
+    assert cap.ingest_reasons({"capture_health": {"peak": 0, "input": live}}) == ["SILENT_CAPTURE"]
+    # review B2: audio in the region is never flagged, whatever the meter said
+    empty = {"no_input": True, "reason": "EMPTY_INPUT", "silent_s": 4, "sound_s": 3, "empty_quanta": 40}
+    assert cap.ingest_reasons({"capture_health": {"peak": 0.4, "input": empty}}) == []
 
 
 def test_s3_alert_failed_is_one_row_with_a_count(client):

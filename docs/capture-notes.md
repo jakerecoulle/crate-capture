@@ -6,8 +6,8 @@ How the Chrome extension captures audio, and what the S3 spike and F3 measured. 
 
 | Action | How |
 |---|---|
-| Arm a tab | Press **⌥⇧S** in the tab (arms it and marks in), or toolbar icon → **Arm this tab** |
-| Mark in / out | **⌥⇧S** (Chrome must be focused) |
+| Arm a tab | Press **⌃⇧S** in the tab (arms it and marks in), or toolbar icon → **Arm this tab** |
+| Mark in / out | **⌃⇧S** (Chrome must be focused) |
 | Mark from any app | **⌘⇧9** (Ctrl+Shift+9 on Windows/Linux). Only works on an already armed tab: global shortcuts cannot grant tab capture |
 | Save the last 30 s | Popup → **Save last 30 s**, or bind "Save the last 30 seconds" at `chrome://extensions/shortcuts` |
 | Get the WAV | Popup → **Download WAV** (the marked region, byte-exact) |
@@ -39,12 +39,13 @@ Measured (Chromium 161, built-in output): applied latency 32 ms; the region then
 
 | Code | When | What the user sees |
 |---|---|---|
-| `STORAGE_QUOTA` / `CAPTURE_SAVE_FAILED` | the IndexedDB write fails at mark out | red `ERR` badge, notification, red popup line; the in mark is kept, so ⌥⇧S again retries while the audio is still in the ring |
+| `STORAGE_QUOTA` / `CAPTURE_SAVE_FAILED` | the IndexedDB write fails at mark out | red `ERR` badge, notification, red popup line; the in mark is kept, so ⌃⇧S again retries while the audio is still in the ring |
 | `CAPTURE_STREAM_ENDED` | the capture track ends, or the ring frame stops advancing (or stops answering: each query times out after 1 s) for 3 s | red `ERR` badge, notification; the tab is disarmed |
 | `CAPTURE_STALLED` | a ring query (mark: 1 s, whole-ring read: 5 s) times out, or the capture is stopped while a mark is pending | red `ERR` badge, notification; the in mark is kept; later marks are never blocked, and re-arming restores marking |
 | `SERVICE_UNREACHABLE`, dead letters | see the uploader section below | |
 | `CAPTURE_NOT_RUNNING` | arming: the audio did not start within 5 s | arming fails with that error |
-| `CAPTURE_FAILED` | any other error in a hotkey command | red `ERR` badge, notification |
+| `CAPTURE_NO_INPUT` (F3b) | while armed, before any mark: the worklet input has had no channels for 3 s (always red), or exact digital silence for 3 s while Chrome reports sound in the armed tab, or in another tab when the armed tab has played nothing since arming (a paused sample is not an alert). Judged on the current run only: one empty block never goes red | red `ERR` badge, notification, red popup line plus the live `Input:` diagnostics (silence, sound since arming, track state, empty blocks); cleared when audio arrives, on re-arm, or on disarm. The meter is also recorded in `capture_health.input`; the service adds `CAPTURE_NO_INPUT` only when the region's peak is 0 and the input was dead at mark out |
+| `CAPTURE_FAILED` | any other error in a hotkey command, and (F3b) ⌃⇧S on a tab that cannot be captured: the armed tab stays armed | red `ERR` badge, notification |
 
 A second press less than 100 ms after the in mark is ignored (double press). Marks run strictly one at a time (`lib/mark-controller.ts`). Every ring query has a timeout, and disarming rejects all pending queries (`lib/ring-client.ts`). Re-arming a tab releases its current capture first.
 
@@ -63,7 +64,7 @@ Code: `lib/uploader.ts`, `lib/api.ts`, `lib/alerts.ts`, `lib/badge.ts`, `lib/ale
 | `OUTBOX_FAILED` | 3 consecutive drain runs fail (IndexedDB errors) | a drain run succeeds |
 | `ALERT_FAILED` | a desktop notification cannot be shown; logged as `ALERT_FAILED`; the badge and popup still show the alert | the next notification is shown |
 | dead letter (the service's `error.code`, or `AUDIO_MISSING`) | a final rejection | **Retry** succeeds (Dismiss from badge only removes it from the badge) |
-| capture codes above (`STORAGE_QUOTA`, `CAPTURE_*`) | see the table above | a re-arm or a good capture |
+| capture codes above (`STORAGE_QUOTA`, `CAPTURE_*`) | see the table above | a re-arm or a good capture; an extension start with no capture session (reload, update, browser restart) moves them to grey history with their time, silently. A past capture's `SILENT_CAPTURE` becomes grey history on re-arm, restart, or once sound reaches the recorder. Messages name the bound shortcut, or say how to set one |
 
 **Badge order** (highest first):
 
@@ -118,6 +119,6 @@ cd extension && npm ci && npx playwright install chromium
 npm test                                  # vitest
 npm run e2e                               # wxt build + Playwright (12 tests; @local-only skipped unless CI_AUDIO_EXACT=1)
 CI_AUDIO_EXACT=1 npx playwright test      # everything, see docs/test-local.md
-node scripts/hotkey-probe.mjs 120         # manual: press ⌥⇧S in the window
+node scripts/hotkey-probe.mjs 120         # manual: press ⌃⇧S in the window
 S3_NO_HOST=1 npx wxt build && node scripts/lna-probe.mjs .output-nohost/chrome-mv3
 ```

@@ -299,8 +299,10 @@ TABLE: list[tuple[str, dict, dict, str, str, set[str]]] = [
             "INSERT_FAILED",
             "WARP_FAILED",
             "SILENT_CAPTURE",
+            "CAPTURE_NO_INPUT",
             "ANALYZER_UNAVAILABLE",
             "UNSAVED_CLIP",
+            "AUDIT_WRONG_GREEN",
         )
     ],
     ("S02 CAPTURE_DROPOUTS", {"health__dropped_quanta": 1}, {}, "system", "yellow", {"CAPTURE_DROPOUTS"}),
@@ -323,6 +325,7 @@ TABLE: list[tuple[str, dict, dict, str, str, set[str]]] = [
             ("REGION_CLAMPED", "yellow"),
             ("CLIP_TOO_SHORT", "red"),
             ("BUFFER_UNREADABLE", "red"),
+            ("UNSUPPORTED_AUDIO", "red"),  # F12 (wave 3 A6)
         )
     ],
     ("S03 ALERT_FAILED info", {}, {"system_reasons": ("ALERT_FAILED",)}, "system", "green", {"ALERT_FAILED"}),

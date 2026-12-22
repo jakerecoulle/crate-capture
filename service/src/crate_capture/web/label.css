@@ -1,0 +1,17 @@
+body { font: 15px/1.4 -apple-system, system-ui, sans-serif; margin: 1rem auto; max-width: 52rem; padding: 0 1rem; }
+h1 { font-size: 1.3rem; margin: 0; }
+h2 { font-size: 1.15rem; margin: 0.5rem 0; }
+.row { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin: 0.35rem 0; }
+button { font: inherit; padding: 0.3rem 0.7rem; border: 1px solid #888; border-radius: 4px; background: #f4f4f4; cursor: pointer; }
+button[aria-pressed="true"] { background: #1d5fd1; color: #fff; border-color: #1d5fd1; }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #f5a623; outline-offset: 1px; }
+fieldset { border: 1px solid #ccc; border-radius: 6px; margin: 0.6rem 0; }
+.level { font-weight: 700; padding: 0.1rem 0.4rem; border-radius: 3px; border: 2px solid; }
+.level.red { border-color: #ff3636; }
+.level.yellow { border-color: #e0c600; }
+.level.green { border-color: #3dc300; }
+.warn, #notice { color: #a00; font-weight: 600; }
+.answer output { font-weight: 600; }
+#save { font-weight: 700; }
+#calibrating { font-size: 0.85em; border: 1px dashed #888; padding: 0 0.3rem; }

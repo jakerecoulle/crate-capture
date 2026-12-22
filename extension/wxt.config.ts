@@ -13,16 +13,18 @@ export default defineConfig({
     description: 'Capture the playing sample (lossless) and send it to the local crate-capture service.',
     key: 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxOV23ok582xemdVQa/C3W+BRqDOR93OwCuzHNb5nb+yF8VI/c083Z7EKkr8yiNbywRMGjt7LPAq/6+QaDSu7hZ/Rfk4xDG/8OPr5T/AbOjdKQL6eNaVa+yM+eWZJ6FZME5wzZWsEahkW+8UUbCr9itr+F7oTrDCxJWeYDwxMEcv1u0Yx3TP1xbllq9mdOYhi3YwTjAkCt8RIzW3X2+AVZo0LWoqu/CVjt8n2MULwxnPQHXSaBr5N1kdSjaY42fVfa8nPUOUPwm9YVpmDvxprvjm23tvsFMiWzh1SRJQOQ1ng0gWhasZNepoAZp1iBgoi0zFTR5W7OKsKP8Dl/XoWLQIDAQAB',
     // unlimitedStorage: the outbox holds up to ~50 MB per capture and must never be evicted (R9).
-    permissions: ['tabCapture', 'offscreen', 'downloads', 'storage', 'unlimitedStorage', 'alarms', 'notifications'],
+    // tabs (F3b review B1): the popup and alerts name the armed tab (title + host).
+    permissions: ['tabs', 'tabCapture', 'offscreen', 'downloads', 'storage', 'unlimitedStorage', 'alarms', 'notifications'],
     // Required (S3): without it the POST to the local service fails as CORS.
     host_permissions: noHost ? [] : ['http://127.0.0.1/*'],
     icons: { 128: '/icon-128.png' },
-    action: { default_title: 'crate-capture: Arm this tab (⌥⇧S marks in / out)' },
+    action: { default_title: 'crate-capture: Arm this tab (⌃⇧S marks in / out)' },
     commands: {
       // Named (non-global) command: pressing it grants tab capture for the active tab, so the
-      // hotkey alone arms an unarmed tab (user probe, 2026-12-20). Mac shows ⌥⇧S.
+      // hotkey alone arms an unarmed tab (user probe, 2026-12-20). Mac shows ⌃⇧S.
       mark: {
-        suggested_key: { default: 'Alt+Shift+S', mac: 'Alt+Shift+S' },
+        // F3b: Chrome on Mac refused Option (⌥) shortcuts for the user; MacCtrl is the Control key (⌃).
+        suggested_key: { default: 'Ctrl+Shift+S', mac: 'MacCtrl+Shift+S' },
         description: 'Mark in / out (arms the tab on first press)',
       },
       // Global commands work when Chrome is not focused but cannot grant tab capture:

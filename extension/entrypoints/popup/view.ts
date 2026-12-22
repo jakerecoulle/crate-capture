@@ -3,6 +3,8 @@
 import type { ServiceStatus, ReviewItem } from '../../lib/api';
 import type { OutboxSummary } from '../../lib/uploader';
 import { explain } from '../../lib/uploader';
+import { noSound, RECEIVING_MAX_SILENT_S } from '../../lib/input-guard';
+import { whenText } from '../../lib/stale';
 
 export function esc(s: unknown): string {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -24,20 +26,105 @@ export interface LastCaptureView {
   at: number;
   error?: { code: string; message: string };
   alert?: { code: string; message: string };
+  alertStale?: boolean;
 }
 
 function dbfs(peak: number) {
   return peak > 0 ? `${(20 * Math.log10(peak)).toFixed(1)} dBFS` : 'silence';
 }
 
-export function lastCaptureHtml(last: LastCaptureView | undefined): string {
+const PAST: Record<string, string> = { SILENT_CAPTURE: 'silent', CAPTURE_STREAM_ENDED: 'capture stopped', CAPTURE_NO_INPUT: 'no sound reached the recorder' };
+
+export function lastCaptureHtml(last: LastCaptureView | undefined, now = Date.now()): string {
   if (!last) return 'No capture yet.';
   const state =
     last.state === 'done' ? '<span class="ok">sent</span>' : last.state === 'dead' ? '<b>not sent</b>' : 'waiting to send';
-  let html = `Last capture ${esc(time(last.at))}: ${Number(last.seconds).toFixed(1)} s, peak ${esc(dbfs(last.peak))}, ${state}.`;
-  if (last.alert) html += `<div class="bad">${esc(last.alert.code)}: ${esc(last.alert.message)}</div>`;
+  let html = `Last capture ${esc(whenText(last.at, now))}: ${Number(last.seconds).toFixed(1)} s, peak ${esc(dbfs(last.peak))}, ${state}.`;
+  // F3b follow-up: once its capture session is over (re-arm, restart, healthy input since), a past capture's
+  // problem is grey history with its time, never the big red box.
+  if (last.alert && last.alertStale) html += `<div class="row muted">${esc(whenText(last.at, now))}: ${esc(PAST[last.alert.code] ?? last.alert.code)}</div>`;
+  else if (last.alert) html += `<div class="bad">${esc(last.alert.code)}: ${esc(last.alert.message)}</div>`;
   if (last.error) html += `<div class="row">${esc(last.error.code)}: ${esc(last.error.message)}</div>`;
   return html;
+}
+
+/** m:ss */
+export function elapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/**
+ * F3b (user: "it doesn't inform me when it's recording"): the big status line at the top of the popup.
+ * Recording (in mark set) / Armed / Not armed, naming the armed tab (review B1).
+ */
+/** The bound mark shortcut, or a link to set one (re-review: never show a key that does nothing). */
+export function shortcutHtml(hotkey: string | null | undefined): string {
+  if (hotkey === undefined) return '…';
+  if (!hotkey) return `<a href="#" data-act="shortcuts" class="setkey">No shortcut set: click here to set one</a>`;
+  return `<kbd>${esc(hotkey)}</kbd>`;
+}
+
+/**
+ * hotkey: the shortcut bound to 'mark' (chrome.commands.getAll), '' when none is bound, undefined while loading.
+ * input: the live input health; no input (or nothing heard since arming) shows the warning, never Recording.
+ */
+export function statusHtml(
+  st:
+    | { armed?: boolean; tabId?: number; inMark?: { at: number }; tab?: { label: string }; input?: { no_input?: boolean; sound_s?: number } }
+    | undefined,
+  activeTabId: number | undefined,
+  hotkey: string | null | undefined,
+  now: number,
+): string {
+  const key = shortcutHtml(hotkey);
+  const press = (what: string) => (hotkey ? `press ${key} ${what}` : key);
+  if (!st?.armed) return `<div class="status off">Not armed<div class="small">${press('on the tab that plays')}</div></div>`;
+  const where = esc(st.tab?.label ?? `tab ${st.tabId}`);
+  const other = activeTabId !== undefined && st.tabId !== activeTabId ? ' <span class="small">(not this tab)</span>' : '';
+  const dead = noSound(st.input);
+  const time = st.inMark ? ` <span class="time">${elapsed(now - st.inMark.at)}</span>` : '';
+  if (dead) {
+    return `<div class="status nosound">⚠ No sound reaching the recorder${time}<div class="small">Armed: ${where}${other}. Play the sample in this tab; if it is playing, re-arm it${hotkey ? ` (${key})` : ''}.</div></div>`;
+  }
+  if (st.inMark) {
+    return `<div class="status rec">● Recording: ${where}${other}${time}<div class="small">${press('again to save')}</div></div>`;
+  }
+  return `<div class="status armed">Armed: ${where}${other}<div class="small">${press('to mark')}</div></div>`;
+}
+
+/** F3b diagnostics: what the armed tab's capture input is receiving (the worklet meter + the track). */
+export function inputHtml(
+  h:
+    | {
+        no_input?: boolean;
+        reason?: string | null;
+        silent_s?: number;
+        sound_s?: number;
+        empty_quanta?: number;
+        track_ready_state?: string | null;
+        track_muted?: boolean | null;
+        audible?: { armedTab: boolean; otherTabs: number };
+      }
+    | undefined,
+  armed: boolean,
+): string {
+  if (!armed || !h || h.silent_s === undefined) return '';
+  const track = `track ${esc(h.track_ready_state ?? '?')}${h.track_muted ? ', <b>muted</b>' : ''}, ${Number(h.empty_quanta ?? 0)} empty blocks`;
+  const heard = `${Number(h.sound_s ?? 0).toFixed(1)} s of sound since arming`;
+  if (h.silent_s < RECEIVING_MAX_SILENT_S && !h.no_input) return `Input: <span class="ok">receiving audio</span> (${heard}; ${track}).`;
+  const cls = h.no_input && (h.reason === 'EMPTY_INPUT' || h.audible?.armedTab || (h.audible?.otherTabs ?? 0) > 0) ? 'bad' : 'muted';
+  return `Input: <span class="${cls}">silent for ${Number(h.silent_s).toFixed(1)} s</span> (${heard}; ${track}).`;
+}
+
+/** Cleared problems (grey history with their time): "12:05 yesterday: capture stopped". */
+export function historyHtml(list: { code: string; at: number; why?: string }[] | undefined, now = Date.now()): string {
+  if (!list?.length) return '';
+  const rows = list
+    .slice(0, 3)
+    .map((h) => `<div>${esc(whenText(h.at, now))}: ${esc(PAST[h.code] ?? h.code)}${h.why ? ` <span class="small">(${esc(h.why)})</span>` : ''}</div>`)
+    .join('');
+  return `<div class="row muted small">Earlier problems, cleared:${rows}</div>`;
 }
 
 /** Every active alert condition. Dismiss only silences the notification; the alert stays until fixed. */

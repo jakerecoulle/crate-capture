@@ -1,6 +1,6 @@
 // F9 popup view: dead letters with Download WAV + Retry, escaping (P12), calibrating (P20/P21), unknown != empty (P24).
 import { describe, expect, it } from 'vitest';
-import { ago, alertsHtml, esc, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from '../../../entrypoints/popup/view';
+import { ago, alertsHtml, elapsed, esc, historyHtml, inputHtml, shortcutHtml, statusHtml, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from '../../../entrypoints/popup/view';
 import type { OutboxSummary } from '../../../lib/uploader';
 
 const XSS = '<img src=x onerror=alert(1)>';
@@ -107,5 +107,90 @@ describe('service line', () => {
   it('F9-P24 review list unavailable is not "empty"', () => {
     expect(reviewsHtml({ ok: false, error: 'x' }, '')).toMatch(/unreachable/);
     expect(reviewsHtml({ ok: true, items: [] }, '')).toMatch(/empty/);
+  });
+});
+
+describe('inputHtml (F3b diagnostics)', () => {
+  const base = { no_input: false, reason: null, silent_s: 0, sound_s: 12.3, empty_quanta: 0, track_ready_state: 'live', track_muted: false };
+  it('nothing when not armed or no data', () => {
+    expect(inputHtml(base, false)).toBe('');
+    expect(inputHtml(undefined, true)).toBe('');
+  });
+  it('receiving audio', () => {
+    expect(inputHtml(base, true)).toMatch(/receiving audio.*12\.3 s of sound since arming.*track live, 0 empty blocks/);
+  });
+  it('silent while the armed tab plays is red; silent with nothing playing is grey', () => {
+    const dead = { ...base, no_input: true, reason: 'SILENT', silent_s: 114, sound_s: 0 };
+    expect(inputHtml({ ...dead, audible: { armedTab: true, otherTabs: 0 } }, true)).toMatch(/class="bad">silent for 114\.0 s/);
+    expect(inputHtml({ ...dead, audible: { armedTab: false, otherTabs: 0 } }, true)).toMatch(/class="muted">silent for 114\.0 s/);
+  });
+  it('a muted track is shown and the state is escaped', () => {
+    expect(inputHtml({ ...base, silent_s: 1, track_muted: true, track_ready_state: '<x>' }, true)).toMatch(/track &lt;x&gt;, <b>muted<\/b>/);
+  });
+});
+
+describe('statusHtml (F3b: is it recording?)', () => {
+  const tab = { label: '"Book Of Verse" (samplette.io)' };
+  it('not armed', () => expect(statusHtml({ armed: false }, 1, '⌃⇧S', 0)).toMatch(/Not armed.*⌃⇧S/));
+  it('armed names the tab (review B1) and says when it is not this tab', () => {
+    expect(statusHtml({ armed: true, tabId: 5, tab }, 5, '⌃⇧S', 0)).toMatch(/Armed: &quot;Book Of Verse&quot; \(samplette.io\)<div class="small">press <kbd>⌃⇧S<\/kbd> to mark/);
+    expect(statusHtml({ armed: true, tabId: 5, tab }, 6, '⌃⇧S', 0)).toMatch(/not this tab/);
+  });
+  it('recording with elapsed time since the in mark', () => {
+    expect(statusHtml({ armed: true, tabId: 5, tab, inMark: { at: 1000 } }, 5, '⌃⇧S', 1000 + 75_000)).toMatch(/● Recording: .*samplette.io.*1:15/);
+  });
+  it('escapes the title', () => expect(statusHtml({ armed: true, tabId: 5, tab: { label: XSS } }, 5, 'k', 0)).not.toContain('<img'));
+  it('elapsed', () => expect([elapsed(0), elapsed(61_500), elapsed(-5)]).toEqual(['0:00', '1:01', '0:00']));
+});
+
+describe('lastCaptureHtml stale alert (F3b follow-up: no stale reds)', () => {
+  const now = new Date(2026, 11, 22, 9, 0).getTime();
+  const at = new Date(2026, 11, 21, 12, 5).getTime();
+  const last = { capture_id: 'a', state: 'done', seconds: 3, peak: 0, at, alert: { code: 'SILENT_CAPTURE', message: 'silence' } };
+  it('a current problem is red', () => expect(lastCaptureHtml(last, now)).toContain('class="bad"'));
+  it('a past capture problem is grey history with its time: "12:05 yesterday: silent"', () => {
+    const h = lastCaptureHtml({ ...last, alertStale: true }, now);
+    expect(h).not.toContain('class="bad"');
+    expect(h).toMatch(/class="row muted">12:05 PM yesterday: silent|class="row muted">12:05 yesterday: silent/);
+  });
+});
+
+describe('historyHtml', () => {
+  const now = new Date(2026, 11, 22, 9, 0).getTime();
+  it('cleared alerts are grey, with time and reason, at most 3', () => {
+    const at = new Date(2026, 11, 21, 12, 5).getTime();
+    const h = historyHtml([{ code: 'CAPTURE_STREAM_ENDED', at, why: 'extension restarted' }, ...Array(5).fill({ code: 'X', at })], now);
+    expect(h).toMatch(/muted small">Earlier problems, cleared:<div>12:05( PM)? yesterday: capture stopped <span class="small">\(extension restarted\)/);
+    expect(h).not.toContain('class="bad"');
+    expect(h.match(/<div>/g)).toHaveLength(3);
+    expect(historyHtml([], now)).toBe('');
+  });
+});
+
+describe('re-review should-fixes', () => {
+  const tab = { label: '"Book Of Verse" (samplette.io)' };
+  it('1: no input → "⚠ No sound reaching the recorder", never "● Recording"; Recording once audio flows', () => {
+    const rec = { armed: true, tabId: 5, tab, inMark: { at: 0 } };
+    const dead = statusHtml({ ...rec, input: { no_input: true, sound_s: 0 } }, 5, '⌃⇧S', 5000);
+    expect(dead).toContain('⚠ No sound reaching the recorder');
+    expect(dead).not.toContain('Recording');
+    const never = statusHtml({ ...rec, input: { no_input: false, sound_s: 0 } }, 5, '⌃⇧S', 5000); // nothing heard yet
+    expect(never).toContain('⚠ No sound reaching the recorder');
+    const armedDead = statusHtml({ armed: true, tabId: 5, tab, input: { no_input: true, sound_s: 0 } }, 5, '⌃⇧S', 0);
+    expect(armedDead).toContain('⚠ No sound reaching the recorder');
+    const live = statusHtml({ ...rec, input: { no_input: false, sound_s: 4.2 } }, 5, '⌃⇧S', 5000);
+    expect(live).toMatch(/● Recording: .*0:05/);
+  });
+  it('2: the bound shortcut is shown; none bound → link to set one, and no key anywhere', () => {
+    expect(shortcutHtml('⌃⇧S')).toBe('<kbd>⌃⇧S</kbd>');
+    expect(shortcutHtml(undefined)).toBe('…');
+    const unbound = shortcutHtml('');
+    expect(unbound).toMatch(/data-act="shortcuts".*No shortcut set: click here to set one/);
+    for (const st of [{ armed: false }, { armed: true, tabId: 5, tab }, { armed: true, tabId: 5, tab, inMark: { at: 0 } }]) {
+      const h = statusHtml(st, 5, '', 0);
+      expect(h).toContain('No shortcut set: click here to set one');
+      expect(h).not.toMatch(/⌃|⌥|⌘|Shift|press/);
+    }
+    expect(statusHtml({ armed: true, tabId: 5, tab }, 5, 'Ctrl+Shift+M', 0)).toContain('press <kbd>Ctrl+Shift+M</kbd> to mark');
   });
 });

@@ -97,6 +97,26 @@ Red, yellow or informational codes from capture health and the pipeline; see the
 never raise it (wave 2 rulings A2–A8). NaN or infinity anywhere
 in the signals gives a red `INVALID_SIGNALS` result (named like a failed analysis), even with validation off.
 
+### Pipeline failures (F12)
+
+The analysis runs in a child process; the service scores its signals. Each capture gets up to 3 attempts
+(counted before the work starts, so a service crash mid-job also uses one). Then it is inserted red, unwarped,
+named `?? BPM · ?? key !`, and an alert is raised:
+
+- `ANALYSIS_FAILED`: the child crashed, hung (120 s), or sent a reply that failed validation 3 times; or the
+  capture metadata does not describe its audio (no retry).
+- `ANALYZER_UNAVAILABLE`: the models could not load (missing or corrupt weights), alerted within about
+  10 s. Fix the models (`crate-capture fetch-models`). Ruling A4 says such a capture then needs `redeliver`,
+  but `redeliver` re-sends the stored red result; it does not re-analyse. Re-analysis is the follow-up
+  command of ruling A5.
+- `BUFFER_UNREADABLE`: the stored buffer cannot be read; finalised at once.
+- `SILENT_CAPTURE`, `SILENT_INPUT`, `CLIP_TOO_SHORT`: the models are never run; the result is red.
+
+`POST /v1/analyze` (a clip already in Live) reads WAV, AIFF and FLAC only; any other file gets
+415 `UNSUPPORTED_AUDIO` and a message the device shows. If the child fails on the file, the answer is a red
+`ANALYZER_UNAVAILABLE` result: no warp, and the device only prefixes the clip's current name with `? `.
+A `PEAK_MISMATCH` note (meta peak vs sample peak) is written to `analysis-<n>.json` and the log only.
+
 ## Names
 
 `{bpm} · {key}`, e.g. `85 BPM · D min` (green), `174 BPM? (87) · C maj` (BPM yellow, runner-up in brackets),
@@ -155,24 +175,27 @@ then it is re-tuned on gold labels. Rule semantics are unchanged: green still ne
 | `KEY_FAILED` | key | red | No key from either estimator |
 | `DOWNBEAT_UNRELIABLE` | downbeat | yellow | Downbeats too few or irregular: beat 0 = first beat, name gets ? |
 | `ANALYSIS_FAILED` | system | red | Analysis failed 3 times; inserted unwarped as ?? BPM · ?? key ! |
-| `ANALYZER_UNAVAILABLE` | system | red | Analysis of an existing Live clip failed; clip only gets a ? prefix |
+| `ANALYZER_UNAVAILABLE` | system | red | The analysis models could not load (3 tries), or analysis of an existing Live clip failed (clip only gets a ? prefix). Fix the models, then re-analyse (follow-up command) |
 | `REGION_SPANS_TRACKS` | system | red | The marked region crosses a track change |
 | `SILENT_INPUT` | system | red | Under 1 s of non-silent audio in the segment |
 | `SILENT_CAPTURE` | system | red | The capture is digital silence (muted tab or peak 0); never analysed |
+| `CAPTURE_NO_INPUT` | system | red | Silent region and a dead capture input (no audio from the tab): not the music |
 | `UNSAVED_CLIP` | system | red | The Live clip has no file path (not saved) |
 | `INSERT_FAILED` | system | red | The device could not insert the clip |
 | `WARP_FAILED` | system | red | The device could not write the warp markers |
 | `CAPTURE_DROPOUTS` | system | yellow | The capture dropped audio quanta |
 | `TIMELINE_MISSING` | system | yellow | No track timeline: segmentation used silence only |
 | `WARP_FALLBACK` | system | yellow | Clip was trimmed to the anchor (clip_mode=aligned) |
-| `META_INCOMPLETE` | system | yellow | Capture metadata incomplete (no buffer_start_frame: 0 assumed) |
+| `META_INCOMPLETE` | system | yellow | Capture metadata incomplete: no buffer_start_frame (0 assumed), a Samplette title that no timeline entry confirms (not used), or no reliable track name at all (A15) |
 | `TRACK_BOUNDARY_NEAR` | system | yellow | The region is within 250 ms of a track change |
-| `REGION_HAS_GAP` | system | yellow | Silence in the region, >1.0 s at an edge, or <50% active |
+| `REGION_HAS_GAP` | system | yellow | Silence gap inside the region, silence over 1.0 s at a region edge, or under 50% of the region active |
 | `REGION_CLAMPED` | system | yellow | The region start was clamped to the oldest buffered audio |
-| `CLIP_TOO_SHORT` | system | red | Under 1.0 s of active audio in the marked region |
+| `CLIP_TOO_SHORT` | system | red | Marked region under 1.0 s, or under 1.0 s of active audio in it; never analysed |
+| `UNSUPPORTED_AUDIO` | system | red | The file is not WAV, AIFF or FLAC, or cannot be decoded: nothing was analyzed (/analyze 415) |
 | `BUFFER_UNREADABLE` | system | red | Captured audio unreadable: nothing was analyzed |
 | `INVALID_SIGNALS` | system | red | The signals contained NaN or infinity: nothing was scored |
 | `ALERT_FAILED` | system | info | The macOS notification could not be shown (level unchanged) |
+| `AUDIT_WRONG_GREEN` | system | red | A human review (audit, Needs review, /label) found a green wrong: alert, result unchanged |
 | `SYNC_FAILED` | system | info | A copy to the sync folder failed; retried later |
 | `SYNC_DIR_INVALID` | system | info | Sync folder missing or unusable; nothing copied |
 | `SYNC_SOURCE_MISSING` | system | info | A capture file left the library before sync |
