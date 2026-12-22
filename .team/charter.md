@@ -71,3 +71,7 @@ R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
 - 2026-12-21: F17's quality BLOCK was the user doc only. The leader read the rewritten docs/labeling.md (3c123df): one screen, 3 steps, a button table, no codes. Accepted as PASS. Merge waits on assurance plus green CI.
 - 2026-12-21: The user shared rekordbox XML (2,810 tracks) and allowed Dropbox reads (read-only). Measured: rekordbox and store tags agree on BPM 96% and on key only 49% (15% fifth, 4% relative). Neither is gold, so both are used only as prefill and as a disagreement signal. Track lists and paths stay out of git, in ~/Music/crate-capture/bench/.
 - 2026-12-22: Yesterday's local make-test failure after the F3b merge didn't reproduce (1505 passed). It was likely load flake (f6 c03 / t40) while many agents ran. F3b merged.
+- 2026-12-22: **User scope change (MVP pivot).** The MVP is: capture → BPM + downbeat → clip cropped to whole bars starting at the first downbeat, looped and warped to the open set's tempo → inserted into Live, named with BPM only.
+  - **Key is out of the MVP.** It is not shown, not in the name, and doesn't affect the clip colour. Key decisions so far (~10% limit, wait for labels) and the F18a results are kept for later.
+  - **Parked:** F10b (Samplette song info), F15 (installer polish), F17c (rate-based alert), F18a (library bench), and labelling-queue import.
+  - **On the critical path:** F12 (merge), F14 (merge, then the Live run), F3b follow-up (no stale reds), and the new **M1: grid-fit + BPM-only**.
