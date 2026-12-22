@@ -3,7 +3,7 @@
 Date 2026-12-21. Branch team/f14-device-ui merged with origin/main (F6b included). Tester: assurance.
 Setup: real service (`crate-capture serve`, stub pipeline) with a temp HOME on port 47896 (never 47823); F14 Node brain (real `createBrain`, real `ui.mjs`, real `lom.js`) over the mock LOM (`FakeLive`); production poll defaults (25 s polls, 5 s observer check). No Ableton Live, no Ableton folders touched.
 
-## Verdict: NO SHIP (one Major: scenario 5; the rest passes)
+## Verdict: SHIP (re-test 2026-12-22 on ba463ab; first run was NO SHIP on C1)
 
 ## Suites
 | Suite | Result |
@@ -32,6 +32,26 @@ Setup: real service (`crate-capture serve`, stub pipeline) with a temp HOME on p
 
 ## Live-only checks left for the leader
 L14a-c load; L15/L16 Apply and idempotence; L17 4-minute file and region units; L18 drop; L19 MIDI and unsaved clip; L20 more than 2 markers prompt and Cmd-Z; L21-L23 lists, audit and Inbox; L24 Node killed; L26/L27 guardrails and disk safety; L28 legend button; L29 lease with the real device (also look at C1). Button enable states are printed only, not wired.
+
+## Re-test 2026-12-22 (ba463ab, merged locally with current main, not pushed)
+Real service on a temp HOME, port 47896, stub pipeline; real brains over the mock LOM; no Live, no sound from the test.
+| # | Case | Result | Evidence |
+|---|---|---|---|
+| 5 stop | `stop()` release, 10 runs (production 25 s polls) | PASS | 20, 21, 23, 23, 24, 25, 26, 31, 32, 35 ms (was 46 s); one more run in the full script: 33 ms |
+| 5 crash | SIGKILL holder, TTL 30 s, 10 runs | PASS | 25.04 s x7, 25.05 s x3 (was 60 s); < TTL + 2 s |
+| 1 | Red capture, track and clip | PASS | track `Art - Song One`, clip `?? BPM ...`, state `inserted` |
+| 2 | Apply and label paths | not re-run | mock service only; unit tests pass (Apply code unchanged) |
+| 3 | Observer insert disabled | PASS | both calls return `another set holds the inserter lease` |
+| 4 | Ack-window crash, redelivery | PASS | tracks 5 -> 5, one clip, `redelivery:true`, ack `duplicate`, state `inserted` |
+| 6 | Orphan renamed, recoloured, never deleted | PASS | `? capture failed` 0xFF3636, 0 deletes |
+| 7 | Legend | PASS | `ui_panel` legend test passes |
+| C2 | `ttl_s` in poll responses | PASS | every poll carried `ttl_s` 30 |
+| C4 | Track colour via mock LOM | PASS | track colour 16725558 (red) on the red insert; orphan red |
+Suites: device node tests 286 pass, 2 skipped (the takeover tests need a service venv in the worktree; run by hand above); service pytest 1740 pass.
+New observations:
+- **C5 Minor:** with takeover now at 25 s, the new holder waits for `inflight_timeout_s` (60 s after delivery) before it gets a redelivery of an unacked insert (F6b design). Nothing is lost; the capture lands about 60 s after the crash.
+- **C6 Minor (tester setup):** the service hands the brain a realpath; a fake LOM must register both paths when HOME is under /var. Not a product bug.
+- Test note: the macOS notification ("osascript") fires from the service on each capture; the test cannot disable it.
 
 ## Developer response (2026-12-21)
 - **C1 fixed.** Service: an observer poll returns at once when the lease is free (`lease_free: true`), parked
