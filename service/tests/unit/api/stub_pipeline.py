@@ -1,4 +1,5 @@
-"""Stub pipeline (F6). F12 deletes this module and plugs ``pipeline.py`` into ``create_app(pipeline=...)``.
+"""F6 stub pipeline, kept as a TEST helper after F12 replaced it with ``crate_capture.pipeline``: the F6
+API/event tests use it so they need no analysis child. Not used by the service.
 
 Every capture becomes a red insert with no analysis: ``failure_result("ANALYZER_UNAVAILABLE")`` named
 ``?? BPM · ?? key !`` (T17 shape), ``warp.mode = none``, ``clip.wav`` = the exact user region.
@@ -21,15 +22,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import events
-from .config import fault
-from .library import AudioMismatch, UnsupportedAudio, wav_info
-from .logging import get_logger
-from .scoring import ScoreContext, TrackInfo, failure_result
-from .store import captures as cap
+from crate_capture import events
+from crate_capture.config import fault
+from crate_capture.library import AudioMismatch, UnsupportedAudio, wav_info
+from crate_capture.logging import get_logger
+from crate_capture.scoring import ScoreContext, TrackInfo, failure_result
+from crate_capture.store import captures as cap
 
 if TYPE_CHECKING:
-    from .app import AppContext
+    from crate_capture.app import AppContext
 
 log = get_logger("pipeline_stub")
 

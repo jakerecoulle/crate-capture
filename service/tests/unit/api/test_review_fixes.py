@@ -11,11 +11,11 @@ from fastapi.testclient import TestClient
 
 from crate_capture import contracts, events
 from crate_capture.app import AlreadyRunning, create_app
-from crate_capture.pipeline_stub import StubPipeline
 from crate_capture.scoring import REASONS
 from crate_capture.store import captures as cap
 
 from .helpers import BASE, Device, IdlePipeline, config_for, make_client, post_ok, wait_state
+from .stub_pipeline import StubPipeline
 
 
 def _cdir(home: Path, cid: str) -> Path:

@@ -151,8 +151,11 @@ def config_for(home: Path, **overrides: object) -> Config:
 def make_client(
     home: Path, *, clock=None, pipeline=None, cfg: Config | None = None, **kw
 ) -> Iterator[TestClient]:
+    from .stub_pipeline import StubPipeline
+
     cfg = cfg or config_for(home)
-    app = create_app(cfg, clock=clock, pipeline=pipeline, **kw)
+    # F6 tests run on the stub (no analysis child); F12 tests pass AnalysisPipeline explicitly.
+    app = create_app(cfg, clock=clock, pipeline=pipeline if pipeline is not None else StubPipeline(), **kw)
     with TestClient(app, base_url=BASE, raise_server_exceptions=False) as c:
         yield c
 

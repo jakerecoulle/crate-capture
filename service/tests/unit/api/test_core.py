@@ -16,11 +16,11 @@ from crate_capture import contracts, events
 from crate_capture.app import create_app
 from crate_capture.config import ConfigError, load_config
 from crate_capture.logging import JsonFormatter, setup_logging
-from crate_capture.pipeline_stub import MAX_ATTEMPTS, track_info
 from crate_capture.store import captures as cap
 from crate_capture.store.db import Store
 
 from .helpers import Device, IdlePipeline, config_for, make_client, meta_for, post_ok, wait_state, wav
+from .stub_pipeline import MAX_ATTEMPTS, track_info
 
 SRC = Path(__file__).resolve().parents[3] / "src" / "crate_capture"
 
@@ -229,7 +229,7 @@ def test_s08_cut_failure_retries_then_analysis_failed(home, monkeypatch):
         raise OSError("injected cut failure")
 
     monkeypatch.setattr(AppContext, "cut_clip", boom)
-    from crate_capture.pipeline_stub import StubPipeline
+    from .stub_pipeline import StubPipeline
 
     with make_client(home, pipeline=StubPipeline(retry_delay_s=0.01)) as c:
         cid, _, _ = post_ok(c)
@@ -362,7 +362,7 @@ def test_cli_rejects_unknown(capsys):
 def test_create_app_defaults(home):
     cfg = config_for(home)
     app = create_app(cfg)
-    assert app.state.ctx.pipeline.name == "stub"
+    assert app.state.ctx.pipeline.name == "real"  # F12 replaced the stub (X01)
     app.state.ctx.store.close()
 
 

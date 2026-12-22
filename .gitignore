@@ -19,3 +19,8 @@ service/models/cache/
 device/lom.js
 device/selftest-results.log
 /CrateCapture-Chrome/
+# test state must never land in the repo (F12 review B1): SQLite DBs and stray pytest fixture homes
+service/**/*.db
+service/**/*.sqlite
+service/**/*.sqlite3
+service/<pytest_fixture*
