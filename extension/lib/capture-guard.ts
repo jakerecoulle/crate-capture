@@ -103,7 +103,7 @@ export function failureMessage(f: Pick<CaptureFailure, 'error' | 'marked_with'>)
   const retry =
     f.marked_with === 'last30'
       ? 'Press "Save last 30 s" again to retry.'
-      : 'Your in mark is kept: press ⌃⇧S again to retry while the audio is still in the last 3 minutes.';
+      : 'Your in mark is kept: press {shortcut} again to retry while the audio is still in the last 3 minutes.';
   return `Capture NOT saved (${f.error}). ${retry}`;
 }
 

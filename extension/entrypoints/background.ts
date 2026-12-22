@@ -17,6 +17,7 @@ import { SERVICE_UNREACHABLE } from '../lib/upload-health';
 import { DEFAULT_SERVICE, listReviews, POLL_UNREACHABLE_AFTER, pollService, STATUS_UNAVAILABLE_AFTER, validServiceBase, type ServiceStatus } from '../lib/api';
 import * as A from '../lib/alerts';
 import type { AlertCode } from '../lib/alert-codes';
+import { endCaptureSession, fillShortcut, shortcutText, type HistoryEntry } from '../lib/stale';
 import { noInputAlert, noSound, tabLabel, type InputHealth } from '../lib/input-guard';
 
 const STATUS_UNAVAILABLE: AlertCode = 'STATUS_UNAVAILABLE';
@@ -124,10 +125,36 @@ export default defineBackground(() => {
     return st;
   }
 
-  /** The user's current shortcut for 'mark' as Chrome shows it (e.g. ⌃⇧S), for messages. */
-  async function hotkey(): Promise<string> {
+  /** The shortcut bound to 'mark' as Chrome shows it (e.g. ⌃⇧S), '' when none is bound. */
+  async function boundShortcut(): Promise<string> {
     const c = (await chrome.commands.getAll().catch(() => [] as chrome.commands.Command[])).find((x) => x.name === 'mark');
-    return c?.shortcut || 'the mark shortcut';
+    return c?.shortcut ?? '';
+  }
+
+  /** For messages: the bound shortcut, or how to set one (never a key that does nothing). */
+  async function hotkey(): Promise<string> {
+    return shortcutText(await boundShortcut());
+  }
+
+  /**
+   * F3b follow-up: a worker start with no offscreen document means the extension was reloaded/updated or the
+   * browser restarted: nothing is armed and the old capture session is gone. Its alerts (e.g. the
+   * CAPTURE_STREAM_ENDED that a reload causes by design) move to grey history silently, and the last
+   * capture's SILENT_CAPTURE becomes history. Never red for something that is not true now.
+   */
+  async function startupCleanup() {
+    if (await hasOffscreen()) return; // the worker was only restarted; the capture session is still alive
+    const cleared = await withAlerts(async (set) => {
+      const hist = (await chrome.storage.local.get('alertHistory')).alertHistory as HistoryEntry[] | undefined;
+      const r = endCaptureSession(set, hist, Date.now(), 'extension restarted: capture session ended');
+      await chrome.storage.local.set({ alertHistory: r.history });
+      return { set: r.set, out: r.cleared };
+    });
+    for (const code of cleared) await chrome.notifications.clear(`alert-${code}`).catch(() => undefined);
+    await markSilentStale();
+    await chrome.storage.local.remove('inputHealth');
+    if (cleared.length) await log('info', 'startup: stale capture alerts moved to history', { cleared });
+    await renderBadge();
   }
 
   // ---- badge: the only writer (test-plan R15). Renders are serialized so the last state wins. ----
@@ -196,7 +223,8 @@ export default defineBackground(() => {
   }
 
   /** Hold a condition. The notification goes out once, when it becomes active. */
-  async function raise(code: string, message: string, source: A.AlertSource) {
+  async function raise(code: string, rawMessage: string, source: A.AlertSource) {
+    const message = fillShortcut(rawMessage, await boundShortcut());
     const notifyNow = await withAlerts(async (set) => {
       const r = A.raise(set, code, message, source, Date.now());
       return { set: r.set, out: r.notify };
@@ -304,6 +332,7 @@ export default defineBackground(() => {
       await chrome.storage.local.set({ durability: info.durability ?? null, inputHealth: { tabId, at: Date.now(), ...(info.input ?? {}) } });
       if (info.durability && !info.durability.durable) await log('warn', 'outbox storage is not durable', info.durability);
       await clearCaptureAlert();
+      await markSilentStale(); // a new capture session: the last capture's problem is history
       await renderBadge();
       await log('info', `armed via ${via}`, { tabId, ms: Date.now() - t0, sampleRate: info.sampleRate, muted: !!tab.mutedInfo?.muted });
       return { ok: true, ...info, ms: Date.now() - t0 };
@@ -441,7 +470,7 @@ export default defineBackground(() => {
   async function needArmed(what: string) {
     const st = await status();
     if (st.armed) return true;
-    await notify('not-armed', 'crate-capture: no tab armed', `${what}: press ⌃⇧S in the Samplette tab first.`);
+    await notify('not-armed', 'crate-capture: no tab armed', `${what}: press ${await hotkey()} in the Samplette tab first.`);
     return false;
   }
 
@@ -594,8 +623,11 @@ export default defineBackground(() => {
   });
   // Every worker start (browser start, alarm, message, after a kill): alarms, pending uploads, badge.
   void ensureAlarms();
-  void drain();
-  void poll();
+  const started = startupCleanup().catch((e) => log('error', 'startup cleanup failed', { error: String(e) }));
+  void started.then(() => {
+    void drain();
+    void poll();
+  });
 
   chrome.commands.onCommand.addListener(async (command, tab) => {
     try {
@@ -651,7 +683,7 @@ export default defineBackground(() => {
           return onInputHealth(Number(msg.tabId), msg.health as InputHealth);
         case 'stream-ended':
           // M4: the offscreen doc already stopped the capture; tell the user loudly.
-          await raiseAlert('CAPTURE_STREAM_ENDED', `Tab capture stopped (${msg.reason}). Re-arm with ⌃⇧S.`);
+          await raiseAlert('CAPTURE_STREAM_ENDED', `Tab capture stopped (${msg.reason}). Re-arm with {shortcut}.`);
           return { ok: true };
         case 'arm':
           return arm(msg.tabId, 'popup');
@@ -669,7 +701,7 @@ export default defineBackground(() => {
         case 'download':
           return download(msg.capture_id, !!msg.whole);
         case 'status': {
-          const g = await chrome.storage.local.get(['lastCapture', 'lastAlert', 'alerts', 'durability', 'serviceStatus', 'inputHealth']);
+          const g = await chrome.storage.local.get(['lastCapture', 'lastAlert', 'alerts', 'durability', 'serviceStatus', 'inputHealth', 'alertHistory']);
           return {
             ok: true,
             status: await status(),
@@ -678,6 +710,7 @@ export default defineBackground(() => {
             alerts: A.active(g.alerts as A.AlertSet | undefined),
             durability: g.durability,
             inputHealth: g.inputHealth,
+            alertHistory: g.alertHistory,
             service: g.serviceStatus,
             outbox: await uploader.summary(),
             badge: lastBadge,

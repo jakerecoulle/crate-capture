@@ -64,7 +64,7 @@ Code: `lib/uploader.ts`, `lib/api.ts`, `lib/alerts.ts`, `lib/badge.ts`, `lib/ale
 | `OUTBOX_FAILED` | 3 consecutive drain runs fail (IndexedDB errors) | a drain run succeeds |
 | `ALERT_FAILED` | a desktop notification cannot be shown; logged as `ALERT_FAILED`; the badge and popup still show the alert | the next notification is shown |
 | dead letter (the service's `error.code`, or `AUDIO_MISSING`) | a final rejection | **Retry** succeeds (Dismiss from badge only removes it from the badge) |
-| capture codes above (`STORAGE_QUOTA`, `CAPTURE_*`) | see the table above | a re-arm or a good capture |
+| capture codes above (`STORAGE_QUOTA`, `CAPTURE_*`) | see the table above | a re-arm or a good capture; an extension start with no capture session (reload, update, browser restart) moves them to grey history with their time, silently. A past capture's `SILENT_CAPTURE` becomes grey history on re-arm, restart, or once sound reaches the recorder. Messages name the bound shortcut, or say how to set one |
 
 **Badge order** (highest first):
 

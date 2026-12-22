@@ -4,6 +4,7 @@ import type { ServiceStatus, ReviewItem } from '../../lib/api';
 import type { OutboxSummary } from '../../lib/uploader';
 import { explain } from '../../lib/uploader';
 import { noSound, RECEIVING_MAX_SILENT_S } from '../../lib/input-guard';
+import { whenText } from '../../lib/stale';
 
 export function esc(s: unknown): string {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -32,13 +33,16 @@ function dbfs(peak: number) {
   return peak > 0 ? `${(20 * Math.log10(peak)).toFixed(1)} dBFS` : 'silence';
 }
 
-export function lastCaptureHtml(last: LastCaptureView | undefined): string {
+const PAST: Record<string, string> = { SILENT_CAPTURE: 'silent', CAPTURE_STREAM_ENDED: 'capture stopped', CAPTURE_NO_INPUT: 'no sound reached the recorder' };
+
+export function lastCaptureHtml(last: LastCaptureView | undefined, now = Date.now()): string {
   if (!last) return 'No capture yet.';
   const state =
     last.state === 'done' ? '<span class="ok">sent</span>' : last.state === 'dead' ? '<b>not sent</b>' : 'waiting to send';
-  let html = `Last capture ${esc(time(last.at))}: ${Number(last.seconds).toFixed(1)} s, peak ${esc(dbfs(last.peak))}, ${state}.`;
-  // F3b: once the cause is gone (healthy input since), the alert is history, not the current state.
-  if (last.alert && last.alertStale) html += `<div class="row muted">Earlier: that capture was ${esc(last.alert.code)} (audio is coming in now).</div>`;
+  let html = `Last capture ${esc(whenText(last.at, now))}: ${Number(last.seconds).toFixed(1)} s, peak ${esc(dbfs(last.peak))}, ${state}.`;
+  // F3b follow-up: once its capture session is over (re-arm, restart, healthy input since), a past capture's
+  // problem is grey history with its time, never the big red box.
+  if (last.alert && last.alertStale) html += `<div class="row muted">${esc(whenText(last.at, now))}: ${esc(PAST[last.alert.code] ?? last.alert.code)}</div>`;
   else if (last.alert) html += `<div class="bad">${esc(last.alert.code)}: ${esc(last.alert.message)}</div>`;
   if (last.error) html += `<div class="row">${esc(last.error.code)}: ${esc(last.error.message)}</div>`;
   return html;
@@ -111,6 +115,16 @@ export function inputHtml(
   if (h.silent_s < RECEIVING_MAX_SILENT_S && !h.no_input) return `Input: <span class="ok">receiving audio</span> (${heard}; ${track}).`;
   const cls = h.no_input && (h.reason === 'EMPTY_INPUT' || h.audible?.armedTab || (h.audible?.otherTabs ?? 0) > 0) ? 'bad' : 'muted';
   return `Input: <span class="${cls}">silent for ${Number(h.silent_s).toFixed(1)} s</span> (${heard}; ${track}).`;
+}
+
+/** Cleared problems (grey history with their time): "12:05 yesterday: capture stopped". */
+export function historyHtml(list: { code: string; at: number; why?: string }[] | undefined, now = Date.now()): string {
+  if (!list?.length) return '';
+  const rows = list
+    .slice(0, 3)
+    .map((h) => `<div>${esc(whenText(h.at, now))}: ${esc(PAST[h.code] ?? h.code)}${h.why ? ` <span class="small">(${esc(h.why)})</span>` : ''}</div>`)
+    .join('');
+  return `<div class="row muted small">Earlier problems, cleared:${rows}</div>`;
 }
 
 /** Every active alert condition. Dismiss only silences the notification; the alert stays until fixed. */
