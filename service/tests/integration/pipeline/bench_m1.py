@@ -31,8 +31,8 @@ def bench(pipe, label: str) -> None:
     home = Path(tempfile.mkdtemp(prefix="m1bench"))
     app = create_app(config_for(home, port=PORT, features_key=False), pipeline=pipe)
     print(f"\n### {label}\n")
-    cols = ["case", "level", "name", "reasons", "loop", "bars", "start err ms", "beat-phase err ms", "loop-end err ms"]
-    cols += ["max bar-line err ms", "s"]
+    cols = ["case", "level", "name", "reasons", "loop", "bars"]
+    cols += ["start err ms", "beat-phase err ms", "loop-end err ms", "max bar-line err ms", "s"]
     print("| " + " | ".join(cols) + " |")
     print("|---|---|---|---|---|---|---|---|---|---|")
     with TestClient(app, base_url=BASE, raise_server_exceptions=False) as c:
@@ -66,7 +66,8 @@ def bench(pipe, label: str) -> None:
 
             worst = max(lines) if lines[0] is not None else None
             why = ",".join(p["reasons"]) or "-"
-            row = [case.name, p["level"], f"`{p['clip_name']}`", why, reg.get("looping"), reg.get("bars", "-")]
+            row = [case.name, p["level"], f"`{p['clip_name']}`", why]
+            row += [reg.get("looping"), reg.get("bars", "-")]
             row += [f(start), f(phase), f(end), f(worst), f"{dt:.1f}"]
             print("| " + " | ".join(str(x) for x in row) + " |")
 

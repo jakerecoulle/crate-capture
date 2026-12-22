@@ -261,7 +261,7 @@ def _score(signals: dict, ctx: ScoreContext, th: Thresholds, *, validate: bool) 
             beats_per_bar=bpb,
             prefer_pow2=ctx.prefer_pow2,
         )
-    elif can_fit and ctx.octave_crop and octave_only(bpm_d):
+    elif can_fit and ctx.octave_crop and octave_only(bpm_d) and octave_pair(bf, th.bpm.rel_tol):
         low, high = octave_pair(bf, th.bpm.rel_tol)
         octave = (low, high)
         crop = grid_fit(

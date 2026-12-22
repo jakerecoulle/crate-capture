@@ -49,3 +49,20 @@ test("key off: Apply x2 gives a BPM-only name, never a key part", () => {
   const k = planApply({ result: r, analyzed: SEL, id: "a2", override: { key: "C major" } });
   assert.equal(k.ok, false);
 });
+
+test("M1 octave crop: Apply x2 / /2 name and grid agree (base = region.octave.low)", () => {
+  const fx = JSON.parse(fs.readFileSync(path.resolve(here, "../lom/m1_events.json"), "utf8")).click_90.payload;
+  const r = keyOff(load("result.t3-yellow-octave.json"));
+  r.warp = structuredClone(fx.warp);            // markers at 90 (the lower octave)
+  r.bpm = { ...r.bpm, warp_bpm: 180, value: 180 };   // the upper reading was the fused value
+  r.display.clip_name = "90 BPM (or 180)";
+  for (const [ov, want] of [["double", 180], ["half", 45]]) {
+    const p = planApply({ result: r, analyzed: SEL, id: ov, override: { bpm: ov } });
+    assert.ok(p.ok, JSON.stringify(p));
+    assert.ok(p.name.startsWith(`${want} BPM`), p.name);
+    const mk = p.request.ops.filter((o) => o[0] === "add_warp_marker");
+    const a = mk[0], b = mk[mk.length - 1];
+    const eff = 60 * (b[2] - a[2]) / (b[3] - a[3]);
+    assert.ok(Math.abs(eff / want - 1) < 1e-4, `${ov}: grid ${eff} vs name ${want}`);
+  }
+});

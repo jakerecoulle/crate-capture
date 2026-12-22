@@ -156,15 +156,15 @@ export function validateRegion(w) {
     if (Math.abs(r.start_beat - first.beat_time) > REGION_TOL_BEATS) return bad("a loop starts at the first marker (the downbeat)");
     if (!Number.isInteger(r.bars) || r.bars < 1 || ![3, 4].includes(r.beats_per_bar)) return bad("a loop needs bars >= 1 and beats_per_bar 3|4");
     if (Math.abs(r.end_beat - r.bars * r.beats_per_bar) > REGION_TOL_BEATS) return bad("end_beat is not bars x beats_per_bar");
-    if (r.octave !== undefined) {
-      const o = r.octave;
-      if (!isObj(o) || !isNum(o.low) || !(o.low > 0) || !isNum(o.high) || Math.abs(o.high - 2 * o.low) > 1e-6) {
-        return bad("octave needs low > 0 and high = 2 x low");
-      }
-      if (r.bars % 2 !== 0) return bad("an octave-doubt crop needs an even bar count");
-    }
+    if (r.octave !== undefined && r.bars % 2 !== 0) return bad("an octave-doubt crop needs an even bar count");
   } else if (r.start_beat > first.beat_time + REGION_TOL_BEATS) {
     return bad("an uncropped clip must start at or before the first marker (nothing cut)");
+  }
+  if (r.octave !== undefined) {
+    const o = r.octave;
+    if (!isObj(o) || !isNum(o.low) || !(o.low > 0) || !isNum(o.high) || Math.abs(o.high - 2 * o.low) > 1e-6) {
+      return bad("octave needs low > 0 and high = 2 x low");
+    }
   }
   return null;
 }

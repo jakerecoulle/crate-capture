@@ -356,7 +356,12 @@ export function failedExistingName(original) {
   return o ? sanitizeName(`? ${o}`) : "?";
 }
 // The tempo the clip name shows (name BPM == warp BPM); x2 and /2 apply to it, in the name and the label.
-export const overrideBase = (result) => (isNum(result?.bpm?.warp_bpm) ? result.bpm.warp_bpm : result?.bpm?.value);
+// M1 octave crop: the markers are written at region.octave.low, so x2 / /2 scale from that tempo.
+export const overrideBase = (result) => {
+  const low = result?.warp?.region?.octave?.low;
+  if (isNum(low)) return low;
+  return isNum(result?.bpm?.warp_bpm) ? result.bpm.warp_bpm : result?.bpm?.value;
+};
 export const realMarkerCount = (markers) => Math.max(0, (Array.isArray(markers) ? markers.length : 0) - 1);  // minus Live's tail
 
 // override = {bpm: "double"|"half"|null, key: "<Tonic> major|minor"|null}

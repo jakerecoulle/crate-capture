@@ -154,17 +154,22 @@ def octave_only(bpm_dim) -> bool:  # noqa: ANN001 - a rules.DimensionResult
     return bpm_dim.level == "yellow" and bool(bpm_dim.reasons) and set(bpm_dim.reasons) <= OCTAVE_ONLY
 
 
-def octave_pair(f, rel_tol: float) -> tuple[float, float]:  # noqa: ANN001 - a fuse.BpmFusion
-    """(lower, upper) octave of the shown tempo: its octave candidate, else its double."""
+def octave_pair(f, rel_tol: float) -> tuple[float, float] | None:  # noqa: ANN001 - a fuse.BpmFusion
+    """(lower, upper) octave, both EXACT multiples of the beat-grid tempo ``W = m·A`` (review B1): the other
+    estimator only says which way the octave doubt points (above or below W), never the tempo itself.
+
+    ``None`` (no crop) if any candidate is neither the same as W nor an octave of it within ``rel_tol``.
+    """
     from .agree import bpm_rel
 
     w = f.warp_bpm
-    alt = None
-    if not f.shown_in_band:
-        alt = next((c for c in f.candidates if bpm_rel(c, w, rel_tol) == "octave"), None)
-    if alt is None:
-        alt = 2 * w
-    low = min(w, alt)
+    if not w or not f.a:
+        return None
+    rels = [(c, bpm_rel(c, w, rel_tol)) for c in f.candidates]
+    if any(r not in ("same", "octave") for _, r in rels):
+        return None
+    alt = None if f.shown_in_band else next((c for c, r in rels if r == "octave"), None)
+    low = w if alt is None or alt > w else w / 2  # x1 or x0.5 of the grid, never the candidate's value
     return round(low, 6), round(2 * low, 6)
 
 
@@ -206,4 +211,6 @@ def with_region(
         "start_beat": round(min(0.0, _beat_at_sample_zero(markers)), _ROUND),
         "end_beat": markers[-1]["beat_time"],
     }
+    if octave is not None:  # uncut, but the device still warps at the octave nearest the set (review S7)
+        out["region"]["octave"] = {"low": octave[0], "high": octave[1]}
     return out

@@ -79,3 +79,13 @@
   showed key.
 - Names: `120 BPM`, `120 BPM?`, `90 BPM (or 180)`, `90 BPM? (or 180)`, `?? BPM !`. `(or N)` counts as the flag in
   both the service and the device.
+
+## Author response (2026-12-22)
+1. **Fixed.** `octave_pair` returns exact ×1 / ×0.5 of the beat-grid tempo `m·A`. Beat This' least-squares slope is used, not the median IBI, which spec §4.2 forbids because of the +2.9% frame bias. The other estimator only picks the direction. If any candidate is not `same`/`octave` to the grid within 2%, there is no crop. Tests: `test_octave_crop_uses_the_grid_half_not_the_other_estimator` (ES 83.5/84/85/86/86.6, loop end ≤ 5 ms, name `85 BPM (or 170)`) and `test_octave_candidate_more_than_tolerance_off_is_not_cropped`.
+2. **Fixed.** `ui.overrideBase` uses `warp.region.octave.low`, which is the tempo the markers carry. Test: `M1 octave crop: Apply x2 / /2 name and grid agree` (×2 → 180, ÷2 → 45).
+3. **Fixed.** bench_m1.py lines are wrapped; ruff check/format are clean.
+4. **Argued (leader call).** The leader's M1 spec says "Use beats_per_bar from the downbeat result, or 4 if it isn't green", so an unsure downbeat crops on purpose and is flagged `?`. Left as is for the leader to confirm after the Live run.
+5. **Fixed (score level).** `test_downbeat_near_the_clip_end` covers 0.9 bar (uncut) and 1 bar (crops 1). The octave case with one lower bar is covered at score level. There is no FakeLive test for it yet.
+6. **Deferred to a follow-up.** A golden pass under the service context is a gate change and needs a quality/leader decision.
+7. **Fixed.** An uncut octave clip carries `region.octave` too, so the device still warps at the octave nearest the set. Test: `test_octave_doubt_too_short_to_crop_still_carries_the_octave`.
+8. **Argued.** Apply edits only name/colour/warp of a user's own clip (§5 guardrail). It never crops a clip the user owns. Out of scope for M1.

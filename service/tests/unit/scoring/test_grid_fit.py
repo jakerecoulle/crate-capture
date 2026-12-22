@@ -318,3 +318,47 @@ def test_m1_property_octave_crop_only_on_octave_only_doubt(s, length):
             assert reg["bars"] % 2 == 0 and "octave" in reg
             assert "(or " in r["display"]["clip_name"]
         assert _beat_to_s(r["warp"]["markers"], reg["end_beat"]) <= length + 1e-6
+
+
+# --- review B1/B2: the octave crop tempo is always the beat grid (x1 / x0.5), never the other estimator ----
+
+
+@pytest.mark.parametrize("t_es", [83.5, 84.0, 85.0, 86.0, 86.6])
+def test_octave_crop_uses_the_grid_half_not_the_other_estimator(t_es):
+    """BT 170 (grid), ES a few % off its half: the loop is built on 85 = 170/2, loop end within 5 ms."""
+    anchor, length = 0.412, 40.0
+    r = run(sig(t_bt=170.0, t_es=t_es), clip_len_s=length, octave_crop=True, key_enabled=False)
+    assert r["bpm"]["reasons"] == ["EST_OCTAVE"], r["bpm"]
+    reg = r["warp"]["region"]
+    assert reg["octave"] == {"low": 85.0, "high": 170.0}
+    assert reg["looping"] is True and reg["bars"] % 2 == 0
+    mk = r["warp"]["markers"]
+    true_end = anchor + reg["bars"] * 4 * 60 / 85.0  # the grid Beat This measured, read at the lower octave
+    assert abs(_beat_to_s(mk, reg["end_beat"]) - true_end) <= 0.005
+    eff = 60 * (mk[-1]["beat_time"] - mk[0]["beat_time"]) / (mk[-1]["sample_time"] - mk[0]["sample_time"])
+    assert abs(eff - 85.0) < 1e-3
+    assert r["display"]["clip_name"].startswith("85 BPM") and "(or 170)" in r["display"]["clip_name"]
+
+
+def test_octave_candidate_more_than_tolerance_off_is_not_cropped():
+    # ES 80 vs BT 170: 170/80 = 2.125, more than 2 % off the octave -> not an octave-only doubt, never looped
+    r = run(sig(t_bt=170.0, t_es=80.0), clip_len_s=40.0, octave_crop=True, key_enabled=False)
+    assert r["warp"]["region"]["looping"] is False
+
+
+def test_octave_doubt_too_short_to_crop_still_carries_the_octave():
+    r = run(sig(t_bt=90.0, t_es=90.0), clip_len_s=0.412 + 1.5 * 4 * 60 / 90, octave_crop=True)
+    reg = r["warp"]["region"]
+    assert reg["looping"] is False and reg["octave"] == {"low": 90.0, "high": 180.0}
+
+
+@pytest.mark.parametrize(("bars_after", "looped", "bars"), [(0.9, False, None), (1.0005, True, 1)])
+def test_downbeat_near_the_clip_end(bars_after, looped, bars):
+    bpm = 120.01
+    r = run(sig(), clip_len_s=0.412 + bars_after * 4 * 60 / bpm)
+    reg = r["warp"]["region"]
+    assert reg["looping"] is looped
+    if looped:
+        assert reg["bars"] == bars
+    else:
+        assert reg["start_beat"] < 0  # uncut: from the file start

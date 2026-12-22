@@ -39,9 +39,9 @@ cd service && uv run --frozen python tests/integration/pipeline/bench_m1.py --re
 ## Full local suite (CI is blocked by the GitHub billing limit; not retried)
 | Suite | Result |
 |---|---|
-| service `pytest -m "not slow and not mac"` | **1896 passed**, 0 failed (35 deselected) |
+| service `pytest -m "not slow and not mac"` | **1905 passed**, 0 failed (35 deselected; after review fixes) |
 | service `ruff check` + `ruff format --check` | clean (147 files) |
-| device `node --test` (all) | **309 passed**, 0 failed |
+| device `node --test` (all) | **310 passed**, 0 failed |
 | extension `vitest run` | **383 passed**, 2 skipped (26 files) |
 | `make golden` | G1–G7 PASS (provisional; the pure scorer keeps key on and octave_crop off) |
 
