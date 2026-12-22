@@ -16,6 +16,7 @@
 //   find_clip_by_path path | create_audio_track | set_track_name $track s | set_track_color $track rgb |
 //   create_audio_clip $track 0 path | set_warping $clip 1 | remove_existing_warp_markers $clip |
 //   add_warp_marker $clip beat sec | set_clip_color $clip rgb | set_clip_name $clip s |
+//   set_clip_region $clip {looping, start_beat?, end_beat?} (insert only, M1 grid fit) |
 //   readback {level} | flag_orphan_track name (mode cleanup only)
 // In mode "apply" the only ref is $selected_clip (the clip in Live's detail view) and
 // create_*/find_* are not allowed (F14 Apply). An apply request must carry
@@ -39,9 +40,10 @@ inlets = 1;
 outlets = 1;
 
 var ENGINE = (typeof jsarguments !== "undefined" && jsarguments.length > 1) ? String(jsarguments[1]) : "unknown";
-var VERSION = "f2-2";
+var VERSION = "m1-1";
 var TOL_S = 0.002;          // marker sample_time tolerance (2 ms)
 var TOL_BEAT = 1e-6;        // marker beat_time tolerance
+var TOL_REGION = 1e-4;      // loop/start/end marker tolerance in beats (0.03 ms at 174 BPM)
 var WARP_RETRY_MS = 100;    // re-read warping every 100 ms ...
 var WARP_RETRIES = 10;      // ... for up to 1 s
 var RECONCILE_ROUNDS = 6;
@@ -162,6 +164,7 @@ var OPS = {
     add_warp_marker:              { args: ["clip", "num", "num"] },
     set_clip_color:               { args: ["clip", "num"] },
     set_clip_name:                { args: ["clip", "str"] },
+    set_clip_region:              { args: ["clip", "obj"], insertOnly: true },
     readback:                     { args: ["obj"] },
     flag_orphan_track:            { args: ["str"], cleanupOnly: true }
 };
@@ -213,7 +216,20 @@ function validate(req) {
         }
         if (op[0] === "find_clip_by_path" && mode === "insert" && path0 === null) { path0 = op[1]; }
         if (op[0] === "create_audio_clip" && path0 !== null && op[3] !== path0) { return "create_audio_clip path differs from find_clip_by_path"; }
+        if (op[0] === "set_clip_region") {
+            var rg = op[2], hasS = rg.start_beat !== undefined, hasE = rg.end_beat !== undefined;
+            if (rg.looping !== 0 && rg.looping !== 1) { return "op " + i + " set_clip_region looping must be 0 or 1"; }
+            if (hasS !== hasE) { return "op " + i + " set_clip_region start_beat and end_beat go together"; }
+            if (hasS && !(typeof rg.start_beat === "number" && isFinite(rg.start_beat) && typeof rg.end_beat === "number" &&
+                isFinite(rg.end_beat) && rg.end_beat > rg.start_beat)) {
+                return "op " + i + " set_clip_region needs finite start_beat < end_beat";
+            }
+            if (rg.looping === 1 && !hasS) { return "op " + i + " set_clip_region: a loop needs start_beat and end_beat"; }
+            if (hasS && !counts.add_warp_marker) { return "op " + i + " set_clip_region with beats needs the warp markers first"; }
+            if (counts.set_clip_region > 1) { return "at most one set_clip_region"; }
+        }
         if (op[0] === "add_warp_marker") {
+            if (counts.set_clip_region) { return "op " + i + " add_warp_marker after set_clip_region"; }
             if (!counts.set_warping || !counts.remove_existing_warp_markers) {
                 return "op " + i + " add_warp_marker needs set_warping and remove_existing_warp_markers before it";
             }
@@ -247,12 +263,31 @@ function Exec(req, done) {
     this.warpingSet = false; this.warpTries = 0;
     this.replace = false;      // remove_existing_warp_markers ran on this clip
     this.planned = [];
+    this.region = null;        // set_clip_region argument (M1)
     this.reconcileDue = false;
     this.rounds = 0;
     this.status = null;
 }
 
 function api(path) { return new LiveAPI(path); }
+
+var REGION_PROPS = ["looping", "loop_start", "loop_end", "start_marker", "end_marker"];
+// Live refuses a start >= end, so set the pair in an order that never crosses the current values.
+function setPair(ex, c, lo, hi, a, b) {
+    if (b > num(c.get(lo))) { mutSet(ex, "clip", c, hi, b); mutSet(ex, "clip", c, lo, a); }
+    else { mutSet(ex, "clip", c, lo, a); mutSet(ex, "clip", c, hi, b); }
+}
+function applyRegion(ex) {
+    var r = ex.region, c = clipObj(ex);
+    mutSet(ex, "clip", c, "looping", r.looping);
+    if (r.start_beat === undefined) { return; }
+    if (r.looping === 1) { setPair(ex, c, "loop_start", "loop_end", r.start_beat, r.end_beat); }
+    setPair(ex, c, "start_marker", "end_marker", r.start_beat, r.end_beat);
+}
+function readRegion(c) {
+    return { looping: num(c.get("looping")), loop_start: num(c.get("loop_start")), loop_end: num(c.get("loop_end")),
+        start_marker: num(c.get("start_marker")), end_marker: num(c.get("end_marker")) };
+}
 
 // Every Live mutation goes through mutCall/mutSet. role is what the caller believes
 // the object is; the guard checks it against the ids this op list owns.
@@ -269,6 +304,8 @@ function guard(ex, role, obj, kind, name, args) {
             ok = id === ex.trackId && ex.trackOwned;   // our own new track: level colour, or red when it failed
         } else if (name === "color" || name === "warping") {
             ok = role === "clip" && id === ex.clipId && ex.clipOwned;
+        } else if (REGION_PROPS.indexOf(name) >= 0) {
+            ok = role === "clip" && id === ex.clipId && ex.clipOwned && ex.mode === "insert";   // M1: new clips only
         }
     }
     if (!ok) { fail("GUARDRAIL", "refused " + kind + " " + name + " on " + role + " id " + id); }
@@ -469,6 +506,7 @@ var HANDLERS = {
         ex.colorIndexSet = num(c.get("color_index"));
     },
     set_clip_name: function (ex, op) { mutSet(ex, "clip", clipObj(ex), "name", op[2]); ex.clipName = op[2]; },
+    set_clip_region: function (ex, op) { ex.region = op[2]; applyRegion(ex); },
     flag_orphan_track: function (ex, op) {
         var ids = trackIds(), found = -1;
         for (var t = ids.length - 1; t >= 0 && found < 0; t--) {
@@ -494,9 +532,10 @@ var HANDLERS = {
     readback: function (ex, op) {
         ex.level = op[1].level;
         var rb = readback(ex);
-        if (!rb.ok && rb.markerFail && ex.planned.length) {
-            log("markers off after reconcile; retry once :: " + fmtMarkers(rb.warp_markers));
-            reconcile(ex);
+        if (!rb.ok && rb.markerFail && (ex.planned.length || ex.region)) {
+            log("markers/region off; retry once :: " + fmtMarkers(rb.warp_markers));
+            if (ex.planned.length) { reconcile(ex); }
+            if (ex.region) { applyRegion(ex); }
             rb = readback(ex);
         }
         ex.rb = rb;
@@ -515,6 +554,7 @@ function readback(ex) {
         warping: num(c.get("warping")),
         warp_markers: readMarkers(c),
         file_path: joinStr(c.get("file_path")),
+        region: ex.region ? readRegion(c) : null,
         checks: [], failed: [], extra_markers: [], ok: true, markerFail: false
     };
     function chk(name, ok, detail, isMarker) {
@@ -540,6 +580,20 @@ function readback(ex) {
                 rb.extra_markers.length ? "EXTRA_MARKER " + fmtMarkers(rb.extra_markers) : rb.warp_markers.length + " == " + ex.planned.length, true);
         }
     }
+    if (ex.region) {
+        // M1: the crop (or the uncut full file) is part of the warp; a miss is WARP_FAILED (loud, red)
+        var g = rb.region, w = ex.region;
+        chk("looping", g.looping === w.looping, g.looping + " want " + w.looping, true);
+        if (w.start_beat !== undefined) {
+            var near = function (v, want) { return Math.abs(v - want) <= TOL_REGION; };
+            chk("start_marker", near(g.start_marker, w.start_beat), g.start_marker + " want " + w.start_beat, true);
+            chk("end_marker", near(g.end_marker, w.end_beat), g.end_marker + " want " + w.end_beat, true);
+            if (w.looping === 1) {
+                chk("loop_start", near(g.loop_start, w.start_beat), g.loop_start + " want " + w.start_beat, true);
+                chk("loop_end", near(g.loop_end, w.end_beat), g.loop_end + " want " + w.end_beat, true);
+            }
+        }
+    }
     return rb;
 }
 
@@ -552,6 +606,7 @@ function expectFromOps(ex) {
         if (op[0] === "set_warping") { ex.warpingSet = true; }
         if (op[0] === "add_warp_marker") { ex.planned.push({ beat_time: op[2], sample_time: op[3] }); }
         if (op[0] === "set_clip_color") { ex.color = op[2]; }
+        if (op[0] === "set_clip_region") { ex.region = op[2]; }
         if (op[0] === "readback") { ex.level = op[1].level; }
     }
 }
@@ -618,7 +673,7 @@ function finish(ex) {
     if (ex.rb) {
         var rb = ex.rb;
         res.readback = { track_name: rb.track_name, clip_name: rb.clip_name, color: rb.color, color_index: rb.color_index,
-            warping: rb.warping, warp_markers: rb.warp_markers, file_path: rb.file_path, checks: rb.checks,
+            warping: rb.warping, warp_markers: rb.warp_markers, file_path: rb.file_path, region: rb.region, checks: rb.checks,
             extra_markers: rb.extra_markers, tail_marker: rb.tail_marker || null };
         if (ex.found) { res.readback.location = { track: ex.found.track, slot: ex.found.slot }; }
     } else if (ex.trackOwned) {

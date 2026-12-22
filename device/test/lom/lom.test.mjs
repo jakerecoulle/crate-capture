@@ -40,7 +40,7 @@ test("U01 every whitelisted op is accepted by validate", () => {
   const lom = loadLom(newFake());
   assert.deepEqual(Object.keys(lom.ctx.OPS).sort(), ["add_warp_marker", "create_audio_clip", "create_audio_track",
     "find_clip_by_path", "flag_orphan_track", "readback", "remove_existing_warp_markers", "set_clip_color", "set_clip_name",
-    "set_track_color", "set_track_name", "set_warping"]);
+    "set_clip_region", "set_track_color", "set_track_name", "set_warping"]);
   assert.equal(lom.ctx.validate({ ops: insertOps(P120) }), null);
 });
 

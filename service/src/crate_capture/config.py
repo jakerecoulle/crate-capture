@@ -58,6 +58,9 @@ class Config:
     extension_id: str = EXTENSION_ID
     sync_dir: Path | None = None
     sync_retry_s: float = 300.0
+    features_key: bool = False
+    """``[features] key`` in config.toml (M1 MVP pivot, 2026-12-22): key is out of the MVP. Off: key is not in
+    the clip level, the name or the device UI. The key code paths stay and turn back on with ``key = true``."""
 
     @property
     def host(self) -> str:
@@ -79,7 +82,7 @@ class Config:
 _TUNABLE = {
     f.name
     for f in fields(Config)
-    if f.name not in ("state_dir", "library_dir", "log_dir", "sync_dir", "extension_id")
+    if f.name not in ("state_dir", "library_dir", "log_dir", "sync_dir", "extension_id", "features_key")
 }
 
 
@@ -114,6 +117,23 @@ def _path(value: object, key: str, home: Path) -> Path:
     return p
 
 
+FEATURES = {"key": "features_key"}
+
+
+def _features(value: object, path: Path) -> dict[str, bool]:
+    """``[features]``: on/off switches (booleans only)."""
+    if not isinstance(value, dict):
+        raise ConfigError(f"{path}: [features] must be a table")
+    out: dict[str, bool] = {}
+    for k, v in value.items():
+        if k not in FEATURES:
+            raise ConfigError(f"{path}: unknown feature {k!r}")
+        if not isinstance(v, bool):
+            raise ConfigError(f"{path}: features.{k} must be true or false")
+        out[FEATURES[k]] = v
+    return out
+
+
 def load_config(env: Mapping[str, str] = os.environ) -> Config:
     home = _home(env)
     state = (
@@ -136,6 +156,8 @@ def load_config(env: Mapping[str, str] = os.environ) -> Config:
         for key, value in data.items():
             if key in ("library_dir", "log_dir", "sync_dir"):
                 changes[key] = _path(value, key, home)
+            elif key == "features":
+                changes.update(_features(value, path))
             elif key in _TUNABLE:
                 default = getattr(cfg, key)
                 if isinstance(value, bool) or not isinstance(value, int | float):

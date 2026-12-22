@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 NO_WARP: dict = {"mode": "none"}
 _ROUND = 6  # 1 µs; readback tolerance is 2 ms
@@ -86,3 +87,87 @@ def warp_for(
     else:
         markers = grid_markers(a=a, m=m, anchor_s=anchor_s, clip_len_s=clip_len_s)
     return {"mode": "markers", "clip_mode": "region", "markers": markers}
+
+
+# --- M1 grid fit: crop to whole bars from the first downbeat --------------------------------------------
+
+_FIT_EPS_S = 1e-6  # a region that is whole bars to the microsecond still counts as that many bars
+
+
+def pow2_floor(k: int) -> int:
+    """Largest power of two <= ``k`` (``k >= 1``)."""
+    return 1 << (int(k).bit_length() - 1)
+
+
+@dataclass(frozen=True)
+class GridFit:
+    bars: int
+    beats_per_bar: int
+    end_beat: float
+    """Loop/end marker, in the clip's beat time (beat 0 = the anchor)."""
+    end_s: float
+    """Where ``end_beat`` sits in ``clip.wav`` (seconds)."""
+
+
+def grid_fit(
+    *, warp_bpm: float, anchor_s: float, clip_len_s: float, beats_per_bar: int, prefer_pow2: bool = True
+) -> GridFit | None:
+    """Whole bars from the anchor that fit in the audio. ``None`` if not even one bar fits.
+
+    ``kmax = floor((clip_len − anchor) / bar)``; with ``prefer_pow2`` the count is the largest power of two
+    ``<= kmax`` (1, 2, 4, 8, 16, ...), else ``kmax``. The end never passes the end of the audio.
+    """
+    if not (warp_bpm > 0) or beats_per_bar < 1 or not (clip_len_s > anchor_s >= 0):
+        return None
+    bar_s = beats_per_bar * 60.0 / warp_bpm
+    kmax = math.floor((clip_len_s - anchor_s + _FIT_EPS_S) / bar_s)
+    if kmax < 1:
+        return None
+    bars = pow2_floor(kmax) if prefer_pow2 else kmax
+    end_s = min(anchor_s + bars * bar_s, clip_len_s)
+    return GridFit(bars=bars, beats_per_bar=beats_per_bar, end_beat=float(bars * beats_per_bar), end_s=end_s)
+
+
+def _beat_at_sample_zero(markers: Sequence[dict]) -> float:
+    """The beat time of the file's first sample, extrapolated along the first warp segment (<= first beat)."""
+    m0, m1 = markers[0], markers[1]
+    slope = (m1["beat_time"] - m0["beat_time"]) / (m1["sample_time"] - m0["sample_time"])
+    return m0["beat_time"] - m0["sample_time"] * slope
+
+
+def with_region(warp: dict, *, crop: GridFit | None, warp_bpm: float | None) -> dict:
+    """Add ``warp.region`` (M1). ``crop`` is only passed when BPM is green (R1: never cut on a doubtful grid).
+
+    - crop: markers ``(0, anchor)``, ``(end_beat, end_s)`` and the clip-end marker; looping on, start 0,
+      end ``end_beat``.
+    - no crop, markers: looping off, the full file (start = beat of sample 0, end = last marker).
+    - no warp: looping off only (Live's own unwarped start/end cover the file).
+    """
+    out = dict(warp)
+    if out.get("mode") != "markers":
+        out["region"] = {"looping": False, "cropped": False}
+        return out
+    markers = [dict(x) for x in out["markers"]]
+    if crop is not None and warp_bpm:
+        last = markers[-1]
+        gap = max(MIN_GAP_BEATS * 60.0 / warp_bpm, MIN_GAP_S)
+        mid = _marker(crop.end_beat, crop.end_s)
+        if last["sample_time"] - mid["sample_time"] >= gap and mid["beat_time"] > markers[0]["beat_time"]:
+            markers = [markers[0], mid, *markers[1:]]
+        out["markers"] = markers
+        out["region"] = {
+            "looping": True,
+            "cropped": True,
+            "start_beat": 0.0,
+            "end_beat": round(crop.end_beat, _ROUND),
+            "bars": crop.bars,
+            "beats_per_bar": crop.beats_per_bar,
+        }
+        return out
+    out["region"] = {
+        "looping": False,
+        "cropped": False,
+        "start_beat": round(min(0.0, _beat_at_sample_zero(markers)), _ROUND),
+        "end_beat": markers[-1]["beat_time"],
+    }
+    return out

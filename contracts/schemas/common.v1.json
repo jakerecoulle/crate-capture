@@ -102,6 +102,65 @@
           "items": {
             "$ref": "#/$defs/warp_marker"
           }
+        },
+        "region": {
+          "description": "M1 grid fit. looping=true only for a BPM-green clip: start_beat 0 (the first downbeat) to end_beat = bars*beats_per_bar. Otherwise looping=false and (with markers) the full file: start_beat = beat of sample 0, end_beat = last marker. Beats are the clip's warped beat time.",
+          "type": "object",
+          "required": [
+            "looping",
+            "cropped"
+          ],
+          "properties": {
+            "looping": {
+              "type": "boolean"
+            },
+            "cropped": {
+              "type": "boolean"
+            },
+            "start_beat": {
+              "type": "number"
+            },
+            "end_beat": {
+              "type": "number"
+            },
+            "bars": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "beats_per_bar": {
+              "enum": [
+                3,
+                4
+              ]
+            }
+          },
+          "if": {
+            "properties": {
+              "looping": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "start_beat",
+              "end_beat",
+              "bars",
+              "beats_per_bar"
+            ],
+            "properties": {
+              "cropped": {
+                "const": true
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "cropped": {
+                "const": false
+              }
+            }
+          }
         }
       },
       "if": {

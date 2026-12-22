@@ -13,7 +13,7 @@ from .. import __version__, contracts
 from .audit import is_audit
 from .fuse import BpmFusion, KeyFusion, fuse_bpm, fuse_key
 from .keys import Key, parse_key
-from .naming import FAILED_NEW_CLIP, bpm_part, clip_name, failed_existing_clip_name, key_part, track_name
+from .naming import bpm_part, clip_name, failed_existing_clip_name, failed_new_clip_name, key_part, track_name
 from .rules import (
     CALLER_SYSTEM_REASONS,
     REASONS,
@@ -25,7 +25,7 @@ from .rules import (
     worst,
 )
 from .thresholds import Thresholds
-from .warp import NO_WARP, warp_for
+from .warp import NO_WARP, grid_fit, warp_for, with_region
 
 COLORS: dict[str, int] = {"green": 0x3DC300, "yellow": 0xFFE600, "red": 0xFF3636}
 """docs/contract.md colours. Live snaps them to its palette (F2 records the indices)."""
@@ -54,6 +54,14 @@ class ScoreContext:
     segment: Mapping[str, Any] | None = None
     analyzer_version: Mapping[str, Any] = field(default_factory=dict)
     include_signals: bool = True
+    key_enabled: bool = True
+    """``features.key`` (M1). Off: key is still computed and reported (``key.enabled = false``) but never in the
+    clip level, the name or the payload reasons. The pure default stays on (golden gate); the service passes
+    its config value (MVP: off)."""
+    crop: bool = True
+    """M1 grid fit: crop a BPM-green clip to whole bars from the first downbeat, looped."""
+    prefer_pow2: bool = True
+    """M1: the bar count is rounded down to a power of two (1, 2, 4, 8, 16, ...)."""
 
 
 def _check_finite(obj: Any, path: str = "signals") -> None:
@@ -220,7 +228,23 @@ def _score(signals: dict, ctx: ScoreContext, th: Thresholds, *, validate: bool) 
     sys_codes += list(ctx.system_reasons)
     sys_d = system_level(sys_codes)
 
-    level = worst(bpm_d.level, key_d.level, db_d.level, sys_d.level)
+    if ctx.key_enabled:
+        level = worst(bpm_d.level, key_d.level, db_d.level, sys_d.level)
+    else:
+        level = worst(bpm_d.level, db_d.level, sys_d.level)
+
+    # M1 grid fit: only a green BPM is cropped and looped (R1: never cut on a doubtful grid)
+    crop = None
+    if ctx.crop and bpm_d.level == "green" and warp["mode"] == "markers" and anchor is not None:
+        bpb = sig["downbeat"].get("beats_per_bar") if db_green else None
+        crop = grid_fit(
+            warp_bpm=bf.warp_bpm,
+            anchor_s=anchor,
+            clip_len_s=ctx.clip_len_s,
+            beats_per_bar=bpb if isinstance(bpb, int) and bpb in (3, 4) else 4,
+            prefer_pow2=ctx.prefer_pow2,
+        )
+    warp = with_region(warp, crop=crop, warp_bpm=bf.warp_bpm)
 
     # names
     bp = bpm_part(
@@ -230,7 +254,7 @@ def _score(signals: dict, ctx: ScoreContext, th: Thresholds, *, validate: bool) 
         rel_tol=th.bpm.rel_tol,
         round_tol=th.naming.round_tol,
     )
-    kp = key_part(kf, key_green=key_d.level == "green")
+    kp = key_part(kf, key_green=key_d.level == "green") if ctx.key_enabled else None
     name = clip_name(bp, kp, clip_green=level == "green", system_red=sys_d.level == "red")
 
     calibrating = th.calibrating
@@ -240,7 +264,7 @@ def _score(signals: dict, ctx: ScoreContext, th: Thresholds, *, validate: bool) 
         "analyzer_version": _analyzer_version(ctx, th),
         "segment": dict(ctx.segment) if ctx.segment is not None else None,
         "bpm": _bpm_dict(bf, bpm_d),
-        "key": _key_dict(kf, key_d),
+        "key": {**_key_dict(kf, key_d), "enabled": ctx.key_enabled},
         "downbeat": {**db_d.as_dict(), "anchor_s": None if anchor is None else round(anchor, 6)},
         "system": sys_d.as_dict(),
         "level": level,
@@ -284,7 +308,11 @@ def failure_result(
         raise ValueError(f"failure_result needs a red system reason, got {reason!r}")
     _check_caller_reasons(tuple(ctx.system_reasons))
     sys_d = system_level([reason, *ctx.system_reasons])
-    name = FAILED_NEW_CLIP if original_clip_name is None else failed_existing_clip_name(original_clip_name)
+    name = (
+        failed_new_clip_name(key_enabled=ctx.key_enabled)
+        if original_clip_name is None
+        else failed_existing_clip_name(original_clip_name)
+    )
     t = ctx.track
     return {
         "schema": "result/1",
@@ -306,6 +334,7 @@ def failure_result(
             "candidates": [],
             "level": "red",
             "reasons": ["KEY_FAILED"],
+            "enabled": ctx.key_enabled,
         },
         "downbeat": {"level": "yellow", "reasons": ["DOWNBEAT_UNRELIABLE"], "anchor_s": None},
         "system": sys_d.as_dict(),
@@ -323,6 +352,6 @@ def failure_result(
             "clip_name": name,
             "color_rgb": COLORS["red"],
         },
-        "warp": dict(NO_WARP),
+        "warp": with_region(dict(NO_WARP), crop=None, warp_bpm=None),
         "signals": None,
     }

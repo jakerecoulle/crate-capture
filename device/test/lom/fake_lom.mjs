@@ -13,6 +13,8 @@
 //   * add_warp_marker accepts form B (one JSON string) in both engines; form A (object) only in v8
 //   * sample_time is in seconds
 //   * colors snap to a palette index
+//   * M1: looping, loop_start/loop_end and start_marker/end_marker (beats). A set that would make
+//     start >= end is ignored (order matters); `refuseRegion` ignores every region set
 // It is NOT ground truth for Live. The in-Live SELFTEST is.
 import fs from "node:fs";
 import path from "node:path";
@@ -40,14 +42,20 @@ function snapWith(palette, rgb) {
   return best;
 }
 
+const REGION_PAIRS = {
+  looping: ["looping", true], loop_start: ["loop_end", true], loop_end: ["loop_start", false],
+  start_marker: ["end_marker", true], end_marker: ["start_marker", false],
+};
+
 export class FakeLive {
   constructor({
     engine = "v8", files = {}, tempo = 120, slots = 8, minMarkers = 2,
     warpingDelayMs = 0, warpingNever = false, existingTracks = 2, autoBeats = 32,
     refuseRemove = false, palette = PALETTE, failAdds = 0, nameMaxLen = Infinity,
+    refuseRegion = false, initialLooping = 1,
   } = {}) {
     Object.assign(this, { engine, files, tempo, slots, minMarkers, warpingDelayMs, warpingNever, autoBeats,
-      refuseRemove, palette, failAdds, nameMaxLen });
+      refuseRemove, palette, failAdds, nameMaxLen, refuseRegion, initialLooping });
     this.nextId = 100;
     this.objs = new Map();
     this.tracks = [];
@@ -80,6 +88,7 @@ export class FakeLive {
       kind: "clip", name: path.basename(p, path.extname(p)), color: 0x878787, color_index: 20,
       file_path: p, warping: 0, sample_rate: f.sampleRate ?? 44100, length: len, is_audio_clip: 1,
       guessSpb: spb,
+      looping: this.initialLooping, loop_start: 0, loop_end: B, start_marker: 0, end_marker: B,
       markers: [
         { beat_time: 0, sample_time: 0 },
         { beat_time: B, sample_time: len },
@@ -179,6 +188,13 @@ export class FakeLive {
           const [idx, rgb] = snapWith(fake.palette, v); o.color = rgb; o.color_index = idx; return;
         }
         if ((o.kind === "clip" || o.kind === "track") && prop === "name") { o.name = String(v).slice(0, fake.nameMaxLen); return; }
+        if (o.kind === "clip" && REGION_PAIRS[prop]) {
+          if (fake.refuseRegion) return;
+          if (prop === "looping") { o.looping = v ? 1 : 0; return; }
+          const x = Number(v), [other, isLow] = REGION_PAIRS[prop];
+          if (isLow ? !(x < o[other]) : !(x > o[other])) return;   // Live keeps start < end
+          o[prop] = x; return;
+        }
         throw new Error("set " + prop + " on " + o.kind + " is not modelled");
       }
       call(fn, ...args) {

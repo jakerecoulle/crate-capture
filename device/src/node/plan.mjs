@@ -93,7 +93,7 @@ export function validateInsert(ev) {
   if (w.mode === "none") {
     if (Array.isArray(w.markers) && w.markers.length) return { code: "INVALID_EVENT", message: "warp.mode none with markers" };
     if (p.level === "green") return { code: "INVALID_EVENT", message: "warp.mode none can never be green" };
-    return null;
+    return validateRegion(w);
   }
   if (w.mode !== "markers") return { code: "INVALID_EVENT", message: `unknown warp.mode ${JSON.stringify(w.mode)}` };
   if (w.clip_mode !== undefined && w.clip_mode !== "region" && w.clip_mode !== "aligned") {
@@ -124,7 +124,47 @@ export function validateInsert(ev) {
     return { code: "WARP_PLAN_INVALID",
       message: `last marker at ${last.sample_time} s, clip ends at ${p.clip_len_s} s (must match within 2 ms)` };
   }
+  return validateRegion(w);
+}
+
+// M1 grid fit: warp.region (optional; an older service sends none and the clip keeps Live's region).
+// looping=true is a crop to whole bars: start 0 (the first downbeat, a planned marker) to end_beat, which
+// must sit inside the audio. looping=false with beats is the full file. Returns null or {code, message}.
+export const REGION_TOL_BEATS = 1e-4;
+export function validateRegion(w) {
+  const r = w.region;
+  if (r === undefined) return null;
+  const bad = (message) => ({ code: "INVALID_EVENT", message: `warp.region: ${message}` });
+  if (!isObj(r)) return bad("not an object");
+  if (typeof r.looping !== "boolean" || typeof r.cropped !== "boolean") return bad("looping and cropped must be booleans");
+  if (r.looping !== r.cropped) return bad("only a crop loops");
+  const hasS = r.start_beat !== undefined, hasE = r.end_beat !== undefined;
+  if (hasS !== hasE) return bad("start_beat and end_beat go together");
+  if (w.mode === "none") {
+    if (r.looping || hasS) return bad("an unwarped clip is never cropped");
+    return null;
+  }
+  if (!hasS) return r.looping ? bad("a loop needs start_beat and end_beat") : null;
+  if (!isNum(r.start_beat) || !isNum(r.end_beat) || !(r.end_beat > r.start_beat)) return bad("needs finite start_beat < end_beat");
+  const ms = w.markers, first = ms[0], last = ms[ms.length - 1];
+  if (r.end_beat > last.beat_time + REGION_TOL_BEATS) return bad(`end_beat ${r.end_beat} is past the audio (${last.beat_time})`);
+  if (r.looping) {
+    if (Math.abs(r.start_beat - first.beat_time) > REGION_TOL_BEATS) return bad("a loop starts at the first marker (the downbeat)");
+    if (!Number.isInteger(r.bars) || r.bars < 1 || ![3, 4].includes(r.beats_per_bar)) return bad("a loop needs bars >= 1 and beats_per_bar 3|4");
+    if (Math.abs(r.end_beat - r.bars * r.beats_per_bar) > REGION_TOL_BEATS) return bad("end_beat is not bars x beats_per_bar");
+  } else if (r.start_beat > first.beat_time + REGION_TOL_BEATS) {
+    return bad("an uncropped clip must start at or before the first marker (nothing cut)");
+  }
   return null;
+}
+
+// The set_clip_region op argument for a validated warp, or null (no region in the event).
+export function regionOpArg(w) {
+  const r = w.region;
+  if (!isObj(r)) return null;
+  const arg = { looping: r.looping ? 1 : 0 };
+  if (r.start_beat !== undefined) { arg.start_beat = r.start_beat; arg.end_beat = r.end_beat; }
+  return arg;
 }
 
 // Build the insert request. `opts.clipPath` replaces payload.clip_path (main passes the realpath, A6);
@@ -147,6 +187,8 @@ export function planInsert(ev, opts = {}) {
     ops.push(["set_warping", "$clip", 1], ["remove_existing_warp_markers", "$clip"]);
     for (const m of p.warp.markers) ops.push(["add_warp_marker", "$clip", m.beat_time, m.sample_time]);
   }
+  const region = regionOpArg(p.warp);
+  if (region) ops.push(["set_clip_region", "$clip", region]);
   ops.push(
     ["set_clip_color", "$clip", LEVEL_RGB[p.level]],
     ["set_clip_name", "$clip", sanitizeName(p.clip_name)],

@@ -12,6 +12,11 @@ DASH = " – "  # U+2013 en dash with spaces
 NO_BPM = "?? BPM"
 NO_KEY = "?? key"
 FAILED_NEW_CLIP = f"{NO_BPM}{SEP}{NO_KEY} !"  # T17: a new capture whose analysis failed
+FAILED_NEW_CLIP_BPM_ONLY = f"{NO_BPM} !"  # M1 (features.key = false)
+
+
+def failed_new_clip_name(*, key_enabled: bool = True) -> str:
+    return FAILED_NEW_CLIP if key_enabled else FAILED_NEW_CLIP_BPM_ONLY
 _WS = re.compile(r"\s+")
 
 
@@ -53,9 +58,10 @@ def key_part(f: KeyFusion, *, key_green: bool) -> str:
     return f"{f.value.short}?"
 
 
-def clip_name(bpm: str, key: str, *, clip_green: bool, system_red: bool) -> str:
-    """Join the parts; a non-green clip always shows ``?``; a system red appends `` !``."""
-    name = f"{bpm}{SEP}{key}"
+def clip_name(bpm: str, key: str | None, *, clip_green: bool, system_red: bool) -> str:
+    """Join the parts (``key=None``: BPM only, M1); a non-green clip always shows ``?``; a system red appends
+    `` !``."""
+    name = bpm if key is None else f"{bpm}{SEP}{key}"
     if not clip_green and "?" not in name:
         name += " ?"
     if system_red:
