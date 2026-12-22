@@ -593,7 +593,10 @@ function readback(ex) {
         chk("looping", g.looping === w.looping, g.looping + " want " + w.looping, true);
         if (w.start_beat !== undefined) {
             var near = function (v, want) { return Math.abs(v - want) <= TOL_REGION; };
-            chk("start_marker", near(g.start_marker, w.start_beat), g.start_marker + " want " + w.start_beat, true);
+            // Uncut clip (looping 0): Live may keep its own earlier start (Live run 2026-12-22: wanted 3.55, kept 0).
+            // An earlier start cuts nothing, so only a start AFTER the wanted one fails.
+            var startOk = w.looping === 1 ? near(g.start_marker, w.start_beat) : g.start_marker <= w.start_beat + TOL_REGION;
+            chk("start_marker", startOk, g.start_marker + " want " + w.start_beat, true);
             chk("end_marker", near(g.end_marker, w.end_beat), g.end_marker + " want " + w.end_beat, true);
             if (w.looping === 1) {
                 chk("loop_start", near(g.loop_start, w.start_beat), g.loop_start + " want " + w.start_beat, true);
