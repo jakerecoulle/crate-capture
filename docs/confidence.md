@@ -179,6 +179,7 @@ then it is re-tuned on gold labels. Rule semantics are unchanged: green still ne
 | `REGION_SPANS_TRACKS` | system | red | The marked region crosses a track change |
 | `SILENT_INPUT` | system | red | Under 1 s of non-silent audio in the segment |
 | `SILENT_CAPTURE` | system | red | The capture is digital silence (muted tab or peak 0); never analysed |
+| `CAPTURE_NO_INPUT` | system | red | Silent region and a dead capture input (no audio from the tab): not the music |
 | `UNSAVED_CLIP` | system | red | The Live clip has no file path (not saved) |
 | `INSERT_FAILED` | system | red | The device could not insert the clip |
 | `WARP_FAILED` | system | red | The device could not write the warp markers |
@@ -194,6 +195,7 @@ then it is re-tuned on gold labels. Rule semantics are unchanged: green still ne
 | `BUFFER_UNREADABLE` | system | red | Captured audio unreadable: nothing was analyzed |
 | `INVALID_SIGNALS` | system | red | The signals contained NaN or infinity: nothing was scored |
 | `ALERT_FAILED` | system | info | The macOS notification could not be shown (level unchanged) |
+| `AUDIT_WRONG_GREEN` | system | red | A human review (audit, Needs review, /label) found a green wrong: alert, result unchanged |
 | `SYNC_FAILED` | system | info | A copy to the sync folder failed; retried later |
 | `SYNC_DIR_INVALID` | system | info | Sync folder missing or unusable; nothing copied |
 | `SYNC_SOURCE_MISSING` | system | info | A capture file left the library before sync |

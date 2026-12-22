@@ -299,8 +299,10 @@ TABLE: list[tuple[str, dict, dict, str, str, set[str]]] = [
             "INSERT_FAILED",
             "WARP_FAILED",
             "SILENT_CAPTURE",
+            "CAPTURE_NO_INPUT",
             "ANALYZER_UNAVAILABLE",
             "UNSAVED_CLIP",
+            "AUDIT_WRONG_GREEN",
         )
     ],
     ("S02 CAPTURE_DROPOUTS", {"health__dropped_quanta": 1}, {}, "system", "yellow", {"CAPTURE_DROPOUTS"}),

@@ -2,21 +2,17 @@
 
 from __future__ import annotations
 
-import json
 import time
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from .. import __version__, alerts, events, sync
+from .. import __version__, alerts, events, reviews, sync
 from ..app import AppContext, error_response
 from ..config import ConfigError, check_library_path
 from ..store.captures import NON_FINAL, STATES, iso
 
 router = APIRouter(prefix="/v1")
-
-_WRONG_BPM = ("wrong", "double", "half")
-_WRONG_KEY = ("wrong", "relative")
 
 
 def _ctx(request: Request) -> AppContext:
@@ -139,10 +135,7 @@ def status(request: Request) -> dict:
                 " WHERE needs_review=1 AND level IN ('red','yellow') GROUP BY level"
             ).fetchall()
         )
-        audits = [json.loads(b) for (b,) in conn.execute("SELECT body FROM reviews WHERE source='audit'")]
-    wrong_green = sum(
-        1 for b in audits if b.get("bpm_verdict") in _WRONG_BPM or b.get("key_verdict") in _WRONG_KEY
-    )
+        audit = reviews.audit_stats(conn)  # F17: per capture; wrong_green from any human review
     warnings = _warnings(ctx)
     return {
         "counts": counts,
@@ -163,7 +156,7 @@ def status(request: Request) -> dict:
             }
             for r in errs
         ],
-        "audit": {"n": len(audits), "wrong_green": wrong_green},
+        "audit": audit,
         "needs_review": {"red": review.get("red", 0), "yellow": review.get("yellow", 0)},
         "pipeline": ctx.pipeline.name,
         "warnings": warnings,

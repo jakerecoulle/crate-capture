@@ -13,7 +13,8 @@
     "true_bpm": {"type": "number", "exclusiveMinimum": 0},
     "key_verdict": {"enum": ["correct", "wrong", "relative", "skip"]},
     "true_key": {"$ref": "common.v1.json#/$defs/key_name"},
-    "downbeat_ok": {"type": "boolean"}
+    "downbeat_ok": {"type": "boolean"},
+    "atonal": {"type": "boolean", "description": "F17: the clip has no key (labelled 'none'); needs key_verdict wrong and no true_key"}
   },
   "anyOf": [
     {"required": ["capture_id"], "properties": {"capture_id": {"type": "string"}}},

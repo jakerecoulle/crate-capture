@@ -24,7 +24,7 @@ from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import __version__, alerts, events, sync
+from . import __version__, alerts, events, sync, web
 from .config import Config, load_config
 from .library import Library
 from .logging import get_logger
@@ -175,17 +175,11 @@ class _Guard:
         resp = None
         if host not in self.cfg.allowed_hosts:
             resp = error_response(421, "MISDIRECTED", f"Host {host!r} not accepted", False)
-        elif scope["path"].startswith("/v1/events") and headers.get("sec-fetch-site") in (
-            "cross-site",
-            "same-site",
-        ):
-            # review N3: a web page's no-cors GET (<img src=...>) carries no Origin; browsers add Sec-Fetch-*.
-            # The device (Node) sends none, the extension never calls /events.
-            resp = error_response(403, "FORBIDDEN_ORIGIN", "cross-site request to the event log", False)
         else:
-            origin = headers.get("origin")
-            if origin is not None and origin not in self.cfg.allowed_origins:
-                resp = error_response(403, "FORBIDDEN_ORIGIN", f"Origin {origin!r} not allowed", False)
+            # Origin allow-list + Sec-Fetch-Site (review N3, F17): rules in crate_capture/web/__init__.py.
+            denied = web.guard(self.cfg, scope["method"], scope["path"], headers)
+            if denied:
+                resp = error_response(403, "FORBIDDEN_ORIGIN", denied, False)
         if resp is not None:
             await resp(scope, receive, send)
             return

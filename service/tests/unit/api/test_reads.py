@@ -136,8 +136,9 @@ def test_g09_dismiss(client):
     _err(client.post(f"/v1/captures/{cid}/redeliver", json={"force": True}), 409, "BAD_STATE")
 
 
-def test_g10_f17_routes_not_claimed(client):
-    assert client.post("/v1/reviews", json={}).status_code in (404, 405)
+def test_g10_f17_routes_claimed_by_f17(client):
+    # F17 landed: /v1/reviews validates; /v1/label (without /queue) is still no route.
+    _err(client.post("/v1/reviews", json={}), 400, "INVALID_REVIEW")
     assert client.get("/v1/label").status_code == 404
 
 
