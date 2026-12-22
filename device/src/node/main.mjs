@@ -7,7 +7,8 @@
 //   * a pending ack blocks every poll until it lands (A9); a 4xx-rejected ack is permanent for that
 //     event: never re-run in Live, repeats only re-POST the stored ack with backoff 1 s .. 60 s (B1)
 //   * stale (or missing stale, A7) -> ack inboxed, no Live call
-//   * lease "observer" -> never run ops; poll as observer; take over when /status shows the holder silent
+//   * lease "observer" -> never run ops; poll as observer; take over when the poll says lease_free (the
+//     service wakes parked observers on release and at TTL expiry), or when /status shows the holder silent
 //   * the lease identity is a random id per Node boot; device-id is only a log label (B2)
 //   * service errors -> backoff 1, 2, 5, 10 s; status dot: ok | observer | service down | error
 // Max messages (when max-api is present):
@@ -20,7 +21,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createClient, DEFAULT_BASE, ServiceError } from "./client.mjs";
-import { planInsert, validateEnvelope, validateInsert, validateRequest, uiSummary, COLOR_INDEX, TOL_S } from "./plan.mjs";
+import { planInsert, validateEnvelope, validateInsert, validateRequest, uiSummary, sanitizeName, COLOR_INDEX, TOL_S } from "./plan.mjs";
 
 export const VERSION = "f8-2";
 export const STATUS = Object.freeze({ STARTING: "starting", OK: "ok", OBSERVER: "observer", DOWN: "service down",
@@ -31,8 +32,8 @@ export const DEFAULTS = Object.freeze({
   opTimeoutMs: 15000,            // §5: 15 s per op list
   backoffMs: [1000, 2000, 5000, 10000],
   rejectBackoffMs: [1000, 60000],// B1: first repeat after 1 s, doubling, capped at 60 s
-  observerCheckMs: 30000,        // how often an observer looks at /status for a silent holder
-  holderSilenceS: 60,            // §3.3: a holder silent > 60 s loses the lease
+  observerCheckMs: 5000,         // how often an observer looks at /status for a silent holder (F6b)
+  holderSilenceS: 60,            // fallback lease TTL (§3.3); the TTL the service reports (poll ttl_s, /status ttl_s) wins
   ackTimeoutMs: 10000,
   errorMessageMax: 500,
   hungResetMs: 60000,            // S6: a request this overdue while lom.js answers pings is given up
@@ -209,6 +210,7 @@ export function createBrain({
   let execChain = Promise.resolve();// S5: inserts and Apply share one lock
   let execBusy = false;
   let lastPing = 0;
+  let leaseTtlS = null;             // F6b: from the poll response (ttl_s), never hard-coded
   const counters = { polls: 0, poll_errors: 0, acks: {}, ack_errors: 0, ack_rejected: 0, ops_sent: 0 };
 
   // `sink` (the Max outlets) always gets every call; `ui` is the replaceable F14 hook set.
@@ -342,6 +344,7 @@ export function createBrain({
     }
     const plan = planInsert(ev, { clipPath: real, attempt: `${bootNonce}.${++attempt}` });
     if (!plan.ok) return fail(plan.error.code, plan.error.message);
+    if (ev.redelivery === true) await checkBeforeRedelivery(ev);
     counters.ops_sent++;
     const res = (await exclusive(() => lom.exec(plan.request, cfg.opTimeoutMs))) ?? { status: undefined };
     if (res.timed_out) {
@@ -364,6 +367,23 @@ export function createBrain({
     const err = res.error && typeof res.error.code === "string" && /^[A-Z][A-Z0-9_]+$/.test(res.error.code)
       ? res.error : { code: "OP_FAILED", message: `lom.js status ${JSON.stringify(res.status)} ${JSON.stringify(res.error ?? null)}` };
     return fail(err.code, err.message ?? "", rb ? { readback: rb } : {});
+  }
+
+  // F6b: a redelivered insert may have been started by an earlier lease holder. find_clip_by_path (the first
+  // insert op) already catches a finished clip (duplicate) or a failed one (PREVIOUS_INSERT_FAILED). Here the
+  // empty track an interrupted holder may have left is flagged first (rename + red, never deleted, ruling A4).
+  async function checkBeforeRedelivery(ev) {
+    const name = sanitizeName(ev.payload.track_name);
+    const res = await exclusive(() => lom.exec({ id: `pre${ev.seq}.${bootNonce}.${++attempt}`, mode: "cleanup",
+      ops: [["flag_orphan_track", name]] }, cfg.opTimeoutMs));
+    if (res?.status === "cleaned") {
+      if (res.orphan?.flagged) {
+        log("WARN", `seq ${ev.seq} redelivery: an empty track "${name}" from an earlier attempt was flagged "? capture failed"`);
+        emit("onWarning", { code: "ORPHAN_FLAGGED", seq: ev.seq, capture_id: ev.capture_id, track_name: name });
+      }
+    } else {
+      log("WARN", `seq ${ev.seq} redelivery check: ${res?.error?.code ?? res?.status}; inserting anyway (find_clip_by_path still dedupes)`);
+    }
   }
 
   // B1: a repeat of a rejected seq. Returns "skip" (not yet due) or the deliverAck() result.
@@ -462,7 +482,8 @@ export function createBrain({
     try {
       const s = await client.status({ signal: abort.signal });
       const h = s?.inserter;
-      if (!h || h.instance === instance || !(h.last_seen_s <= cfg.holderSilenceS)) {
+      const ttl = typeof h?.ttl_s === "number" && h.ttl_s > 0 ? h.ttl_s : leaseTtlS ?? cfg.holderSilenceS;
+      if (!h || h.instance === instance || !(h.last_seen_s <= ttl)) {
         log("INFO", `taking the inserter lease (holder ${h ? h.instance + " silent " + h.last_seen_s + " s" : "none"})`);
         mode = "inserter";
       }
@@ -501,11 +522,19 @@ export function createBrain({
         }
         backoffIdx = 0;
         quick = false;
+        if (typeof res.ttl_s === "number" && res.ttl_s > 0) leaseTtlS = res.ttl_s;   // F6b: the lease TTL from the service
         if (hung) setStatus(STATUS.ERROR, "Live executor not responding: reload the device");
         else if (res.lease === "inserter") setStatus(STATUS.OK);
         else {
           if (role === "inserter") { mode = "observer"; lastStatusCheck = now(); }
           setStatus(STATUS.OBSERVER);
+          // F14 C1: the service ends a parked observer poll as soon as the lease is free (release or TTL
+          // expiry) and says so: take over on the next poll, not at the next /status check.
+          if (res.lease_free === true && !hung && mode === "observer") {
+            log("INFO", "taking the inserter lease (the service reports it free)");
+            mode = "inserter";
+            quick = true;   // that first inserter poll returns at once, so the status dot turns ok now
+          }
         }
         if (healthDue) await refreshHealth();
         await handleBatch(res);
@@ -539,6 +568,16 @@ export function createBrain({
       running = false;
       abort?.abort();
       await loopPromise;
+      // F6b: release AFTER the poll is aborted, so a parked poll cannot renew it. Never throws:
+      // if the service is down the TTL frees the lease.
+      if (mode === "inserter" && typeof client.releaseLease === "function") {
+        try { await client.releaseLease(instance); log("INFO", "inserter lease released"); }
+        catch (e) { log("WARN", `lease release failed (the TTL frees it): ${e?.message ?? e}`); }
+      }
+    },
+    // best effort from the crash handler: fire-and-forget, never throws
+    releaseLeaseNow() {
+      try { client.releaseLease?.(instance)?.catch?.(() => {}); } catch { /* TTL frees it */ }
     },
     // F14 hook. Replaces the previous handlers; returns an unregister function. Handlers are called
     // fire-and-forget: a throw or a never-settling promise cannot block or stop the loop.
@@ -558,7 +597,7 @@ export function createBrain({
       return exclusive(() => lom.exec(req, cfg.opTimeoutMs));
     },
     state: () => ({ status, mode, afterInserter, afterObserver, pendingAck: pendingAck && { seq: pendingAck.seq, status: pendingAck.body.status },
-      rejected: [...rejected.keys()], hung: lom.hung?.() ?? false, busy: execBusy, libraryRoot,
+      rejected: [...rejected.keys()], hung: lom.hung?.() ?? false, busy: execBusy, libraryRoot, leaseTtlS,
       counters: JSON.parse(JSON.stringify(counters)) }),
   };
 }
@@ -578,14 +617,15 @@ function isMain() {
   try { return process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; }
 }
 
-async function startInMax() {
+export async function startInMax() {
   let Max;
   try { Max = (await import("max-api")).default; } catch {
     console.error("main.mjs runs inside Node for Max ([node.script main.mjs]); max-api is not available here");
     process.exit(2);
   }
   const post = (level, msg) => { if (level !== "DEBUG") Max.post(`[crate-capture ${level}] ${msg}`); };
-  installCrashHandlers(process, { post, onFatal: () => Max.outlet("status", STATUS.STOPPED) });
+  let brainRef = null;
+  installCrashHandlers(process, { post, onFatal: () => { brainRef?.releaseLeaseNow(); Max.outlet("status", STATUS.STOPPED); } });
   post("INFO", `boot ${VERSION} node ${process.version} pid ${process.pid}`);   // A15
   const { instance, label } = bootIdentity();
   Max.outlet("instance", instance, label);
@@ -597,6 +637,8 @@ async function startInMax() {
   const brain = createBrain({ client: createClient({ baseUrl: process.env.CRATE_CAPTURE_URL || DEFAULT_BASE }), lom, instance, label, log: post, sink });
   // F14 (ui.mjs, same Node process) reads the brain from this global and calls registerUi().
   globalThis.crateCaptureBrain = brain;
+  brainRef = brain;
+  try { (await import("./ui.mjs")).attachToMax({ Max, brain, post }); } catch (e) { post("ERROR", `panel (F14) not loaded: ${e?.stack ?? e}`); }
   Max.addHandler("/lom/result", (...a) => lom.onResult(a.join(" ")));
   Max.addHandler("/lom/log", (...a) => lom.onLog(a.join(" ")));
   Max.addHandler("retry", (id) => brain.retry(String(id)).catch((e) => post("ERROR", `retry ${id}: ${e.message}`)));

@@ -48,6 +48,11 @@
             "$FIXTURES/click_120bpm_lead0.25s.wav"
           ],
           [
+            "set_track_color",
+            "$track",
+            4047616
+          ],
+          [
             "set_warping",
             "$clip",
             1
@@ -132,6 +137,11 @@
             "$track",
             0,
             "$FIXTURES/click_93bpm_lead0.5s.wav"
+          ],
+          [
+            "set_track_color",
+            "$track",
+            16770560
           ],
           [
             "set_warping",
@@ -342,6 +352,11 @@
             "$track",
             0,
             "$FIXTURES/click_100bpm_lead0s.wav"
+          ],
+          [
+            "set_track_color",
+            "$track",
+            16725558
           ],
           [
             "set_warping",

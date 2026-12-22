@@ -85,8 +85,8 @@ test("manifest op lists match the F8 golden shape and spec 4.5 markers", () => {
   assert.match(r.clip_name, / !$/);
   for (const f of MANIFEST.fixtures) {
     const names = f.request.ops.map((o) => o[0]);
-    assert.deepEqual(names.slice(0, 6), ["find_clip_by_path", "create_audio_track", "set_track_name", "create_audio_clip",
-      "set_warping", "remove_existing_warp_markers"]);
+    assert.deepEqual(names.slice(0, 7), ["find_clip_by_path", "create_audio_track", "set_track_name", "create_audio_clip",
+      "set_track_color", "set_warping", "remove_existing_warp_markers"]);
     assert.deepEqual(names.slice(-3), ["set_clip_color", "set_clip_name", "readback"]);
   }
 });
