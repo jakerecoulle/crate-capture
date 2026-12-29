@@ -88,3 +88,5 @@ R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
 - 2026-12-29 Relay design: .team/v2/design/relay.md (Cloudflare Workers+DO, PWA, QR, E2E). D8 revised.
 - 2026-12-29 USER: no Web Store at first; share with friends whose Claude builds/sets it up -> SETUP.md for agents (D11).
 - 2026-12-29 USER approved UX mockups (D10).
+- 2026-12-29 USER: Team Live dashboard ships in build-team skill, public repo jakerecoulle/claude-skills (generic, no local paths).
+- 2026-12-29 USER: Team Live adds GitHub issues/tickets per agent + team message board.

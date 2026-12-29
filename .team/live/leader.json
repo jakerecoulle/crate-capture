@@ -1,0 +1,52 @@
+{
+  "updated": "2026-12-29T16:00:00-05:00",
+  "project": "Crate Capture v2 \u2014 Drop it in Live",
+  "phase": "Team Live shipped \u00b7 v2 build waiting for user go-ahead",
+  "phases": [
+    {
+      "name": "Brief",
+      "state": "done"
+    },
+    {
+      "name": "Architecture debate",
+      "state": "done"
+    },
+    {
+      "name": "Mockups",
+      "state": "done"
+    },
+    {
+      "name": "Relay design",
+      "state": "done"
+    },
+    {
+      "name": "Spikes in Live",
+      "state": "next"
+    },
+    {
+      "name": "Build iteration 1",
+      "state": "todo"
+    },
+    {
+      "name": "Review + assurance",
+      "state": "todo"
+    },
+    {
+      "name": "Phone (iteration 2)",
+      "state": "later"
+    }
+  ],
+  "waiting_on_user": [
+    "Go-ahead to build iteration 1"
+  ],
+  "roles": {
+    "a5998e2a1794aab64": "Pragmatist architect",
+    "af57efeb71d611df2": "Robustness architect",
+    "a6084bd643e38ce7d": "Skeptic architect",
+    "a3ff788e0871c9051": "Designer",
+    "a9b3dbe49f410f8c4": "Developer (M1, stopped)",
+    "a4c1522e66ae15427": {
+      "role": "Developer (Team Live dashboard)"
+    }
+  }
+}
