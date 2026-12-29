@@ -49,3 +49,23 @@ If `record_mode == 1` and the transport is playing, the insert waits (state `wai
 2. `GET /v2/drops/{id}` while the drop is in flight returns `202 {id, state:"placing"|"waiting_for_recording"}`. An unknown id returns `404 {id, code:"NOT_FOUND", message, fix}`.
 3. A duplicate (the file is already in the set, found by `find_arrangement_clip_by_path`) returns `200 {id, state:"duplicate", track_number, track_name, bar, ...same fields as placed}`. A retried POST of an id the device already finished returns the stored body unchanged (§1 idempotency).
 4. The POST 200 body adds an optional `arranger_visible: bool` when the LOM can read it.
+
+### Error codes (leader ruling 2026-12-29)
+Every error body is `{id, code, message, fix}`. The extension shows an unknown code by its `message`.
+
+| Code | HTTP | message | fix |
+|---|---|---|---|
+| `SILENT` | 422 | That was silent — nothing was added to Live. | Check the tab is playing, then record again. |
+| `DISK` | 507 | Couldn't save the audio on this Mac (disk full?). | Free some disk space, then Retry. |
+| `LIVE_BUSY` | 503 | Live didn't answer. | Close any open dialog in Live, then Retry. |
+| `WARP_STUCK` | 500 | Placed, but Live warped it. | Turn Warp off in the clip. (Body also has `track_number`, `track_name`, `bar`.) |
+| `CLIP_CREATE_FAILED` | 500 | Live couldn't place the clip: `<detail>`. | The empty track is flagged "? capture failed"; delete it, then Retry. |
+| `TRACKS_CHANGED` | 500 | Something unexpected changed in your set. | Check Undo in Live. |
+| **Added by Dev B (pending leader ack):** | | | |
+| `BAD_REQUEST` | 400 | Missing or bad `X-Drop-Id` / headers. | Update the extension. |
+| `FORBIDDEN` | 403 | Wrong `Host` or `Origin`. | Only the Crate Capture extension can send. |
+| `NOT_FOUND` | 404 | Unknown drop id (GET only). | Send the drop again. |
+| `TOO_LARGE` | 413 | The body is over 200 MB. | Record a shorter clip. |
+| `TOO_LONG` | 413 | Longer than 5:00 — nothing was added. | Record a shorter clip. |
+| `BAD_AUDIO` | 415 | Couldn't read that audio. | Record again; if it repeats, report it. |
+| `LIVE_ERROR` | 500 | Live refused the insert: `<detail>`. | Retry; if it repeats, report it. |
