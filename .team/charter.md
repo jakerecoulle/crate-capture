@@ -84,3 +84,5 @@ R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
 - 2026-12-22 USER: scrap beat-grid crop/warp. MVP = trim head/tail silence, no warp/crop/loop, name = BPM only. Grid-fit kept behind a flag (off).
 - 2026-12-29 USER PIVOT v2: capture -> unwarped audio on new Arrangement track at playhead; looks cool + simple status; one-shot build; design phone upload (iteration 2) in now. Brief: .team/v2/brief.md
 - 2026-12-29 v2 design synthesized: .team/v2/design/implementation.md (base = pragmatist rev2; D1-D10). Relay default pending user.
+- 2026-12-29 USER: must work for other people; sync folders rejected. Phone = cloud relay + PWA + QR pairing (relay.md pending). D8 superseded.
+- 2026-12-29 Relay design: .team/v2/design/relay.md (Cloudflare Workers+DO, PWA, QR, E2E). D8 revised.

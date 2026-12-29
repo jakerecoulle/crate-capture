@@ -12,7 +12,7 @@
 | D5 | Drops more than 10 min old wait for a "Drop in" click. | Last week's memo never lands in tonight's set. |
 | D6 | Max length 5:00. Trim head and tail below −60 dBFS with 50 ms of pad. A fully silent clip inserts nothing and gives a loud message. | R1. |
 | D7 | On a failed insert, flag our own empty track and never delete. | Safety, matching F14. |
-| D8 | Iteration 2 is a **folder source**: the inbox is a path, so Dropbox and iCloud both work and R2 stays the escape hatch. **The default provider waits for the user's decision.** | Free, no new account. |
+| D8 | (revised) Iteration 2 = cloud relay per `relay.md`: Cloudflare Workers + one Durable Object per Mac, phone PWA, QR pairing, E2E encryption. Iteration 1 ships NO cloud code, only the source-agnostic `ingest()`. Accounts, Web Store and domain wait for the user. | User: must work for other people; sync folders rejected. |
 | D9 | Spikes S1–S5 (`draft-skeptic.md` §4) run FIRST in a new empty set (muted, never saved). If S1 fails, re-plan before building. | The biggest unknown is the Live 12.4.17 API behaviour. |
 | D10 | UI is the popup per `mockups.html` (dark hardware, amber accent). | The designer's draft; the user can redirect. |
 

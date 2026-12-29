@@ -138,12 +138,20 @@ figcaption b{color:var(--paper);font-weight:600}
 .frame.hero5{grid-column:span 1}
 
 /* ---------- phone ---------- */
-.phones{display:flex;gap:40px;justify-content:center;flex-wrap:wrap;align-items:flex-start}
+.phones{display:flex;gap:24px;justify-content:center;flex-wrap:wrap;align-items:flex-start;margin-top:48px}
+.pairrow{display:flex;gap:28px;justify-content:center;align-items:center;flex-wrap:wrap}
+.scanarrow{width:120px}
+.qrscreen{display:flex;gap:14px;align-items:center}
+.qr{width:96px;height:96px;flex:none;background:#ECE9E2;border-radius:6px;padding:6px}
+.url{font-size:11px;color:var(--silk);text-align:center;background:#1F2228;border-radius:8px;padding:4px}
+.studio{font-size:12px;color:var(--silk)}
+.queued{margin-top:16px;font-size:12px;color:var(--paper);background:#1F2228;border-radius:10px;padding:8px 10px}
+.btn.sm{margin-left:auto;white-space:nowrap;padding:7px 10px;font-size:12px;display:flex;gap:6px;align-items:center}
 .phone{width:230px;height:470px;border-radius:40px;padding:10px;background:linear-gradient(160deg,#3A3E46,#1C1F24);
   box-shadow:0 30px 60px -20px rgba(0,0,0,.8), inset 0 0 0 1px rgba(255,255,255,.08)}
 .phone .glass{height:100%;border-radius:31px;background:var(--recess);position:relative;overflow:hidden;padding:44px 18px 18px;display:flex;flex-direction:column}
 .phone .notch{position:absolute;top:10px;left:50%;transform:translateX(-50%);width:76px;height:22px;border-radius:12px;background:#000}
-.phone .say{font-family:var(--round);font-weight:700;font-size:22px;line-height:1.1}
+.phone .say{font-family:var(--round);font-weight:700;font-size:19px;line-height:1.1}
 .phone .sub{font-size:13px;color:var(--silk);margin-top:6px}
 .phone .grow{flex:1;display:grid;place-items:center}
 .bigrec{width:110px;height:110px;border-radius:50%;display:grid;place-items:center;
@@ -232,7 +240,8 @@ footer{margin-top:96px;color:var(--dim);font-size:13px}
         </div>
         <div class="controls">
           <button class="rec" aria-label="Record"><i></i></button>
-          <div class="hint">Record this tab<br><kbd>⌥⇧R</kbd></div>
+          <div class="hint">Record tab<br><kbd>⌥⇧R</kbd></div>
+          <button class="btn sm"><svg width="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y=".5" width="7" height="11" rx="1.5" fill="none" stroke="#ECE9E2"/><path d="M5 9.5h2" stroke="#ECE9E2"/></svg>Pair phone</button>
         </div>
       </div>
       <figcaption><b>Idle</b> · Live connected</figcaption>
@@ -471,43 +480,79 @@ footer{margin-top:96px;color:var(--dim);font-size:13px}
 <!-- ================= PHONE ================= -->
 <section>
   <h2>Next: from your phone</h2>
-  <p class="lede">Hum an idea on the bus. It's waiting in your set when you sit down.</p>
+  <p class="lede">No app store, no sync folder. Pair once with a QR code, then record from anywhere.</p>
+
+  <div class="pairrow">
+    <figure class="state">
+      <div class="unit screws">
+        <div class="top"><span class="brand">Crate Capture</span><span><span class="led"></span>Live 12</span></div>
+        <div class="screen qrscreen">
+          <svg class="qr" data-qr viewBox="0 0 25 25" aria-label="QR code"></svg>
+          <div><div class="say">Pair your phone</div><div class="sub">Point your camera here.</div></div>
+        </div>
+        <div class="controls"><button class="btn">Done</button></div>
+      </div>
+      <figcaption><b>Pair once</b> · from the popup or the device</figcaption>
+    </figure>
+    <svg class="scanarrow" viewBox="0 0 120 40" aria-hidden="true"><path d="M4 20H108" stroke="#FFB21E" stroke-width="2.5" class="flowdash"/><path d="M104 12l10 8-10 8" fill="none" stroke="#FFB21E" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><text x="56" y="10" text-anchor="middle" font-size="11" fill="#8B909A" font-family="system-ui">scan</text></svg>
+    <div>
+      <div class="phone"><div class="glass"><span class="notch"></span>
+        <div class="url">crate.capture/pair</div>
+        <div class="grow"><div class="sent-ring"><svg viewBox="0 0 52 52"><path d="M12 27l9 9 19-20" stroke="#FFB21E" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div>
+        <div class="say" style="text-align:center">Paired with<br>Studio Mac</div>
+        <div class="sub" style="text-align:center">Add to Home Screen for one-tap recording.</div>
+        <button class="btn go" style="margin-top:16px">Start recording</button>
+      </div></div>
+      <figcaption><b>Paired</b> · opens in the browser, no install</figcaption>
+    </div>
+  </div>
+
   <div class="phones">
     <div>
       <div class="phone"><div class="glass"><span class="notch"></span>
-        <div class="say">Crate Capture</div>
-        <div class="sub">Studio · Live 12 online <span class="led" style="margin-left:4px"></span></div>
+        <div class="studio"><span class="led"></span>Studio Mac</div>
         <div class="grow"><div class="bigrec"><i></i></div></div>
         <div class="timer" style="text-align:center;font-size:26px">00:21<small>.6</small></div>
-        <div class="wave" data-bars="28" style="height:36px"></div>
-        <div class="share"><div class="ic"><svg width="18" viewBox="0 0 18 18"><path d="M9 12V2M5 6l4-4 4 4M3 10v5h12v-5" stroke="#2A1C00" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div style="font-size:12px;color:var(--silk)">Or share any audio<br>to Crate Capture</div></div>
+        <div class="meter live" data-meter="14" style="margin-top:10px"></div>
+        <button class="btn" style="margin-top:14px;width:100%">Upload a file</button>
       </div></div>
-      <figcaption><b>Record</b> a memo, or share a file</figcaption>
+      <figcaption><b>Record</b> · or upload a file</figcaption>
     </div>
     <div>
       <div class="phone"><div class="glass"><span class="notch"></span>
-        <div class="grow"><div class="sent-ring"><svg viewBox="0 0 52 52"><path d="M12 27l9 9 19-20" stroke="#FFB21E" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div>
-        <div class="say" style="text-align:center">Sent to your studio</div>
-        <div class="sub" style="text-align:center">Lands in Live the moment it's open.</div>
-        <div style="height:40px"></div>
-      </div></div>
-      <figcaption><b>Sent</b> · queues if Live is closed</figcaption>
-    </div>
-    <div>
-      <div class="phone"><div class="glass"><span class="notch"></span>
-        <div class="toast"><div class="ic"><svg width="14" viewBox="0 0 14 14"><path d="M2 7l3 3 7-7" stroke="#2A1C00" stroke-width="2.4" fill="none" stroke-linecap="round"/></svg></div><div><b>In Live</b><br><span style="color:var(--silk)">Track 8 · bar 49</span></div></div>
-        <div style="height:70px"></div>
-        <div class="say">Bus idea</div>
+        <div class="studio"><span class="led"></span>Studio Mac</div>
+        <div class="grow"><div class="packet" style="position:static;transform:scale(2.4)"><b></b><b></b><b></b></div></div>
+        <div class="say">Sending…</div>
         <div class="sub">0:21 · voice memo</div>
-        <div class="mini" style="margin-top:20px">
+        <div class="track"><i></i></div>
+        <div style="height:24px"></div>
+      </div></div>
+      <figcaption><b>Sending</b></figcaption>
+    </div>
+    <div>
+      <div class="phone"><div class="glass"><span class="notch"></span>
+        <div class="studio"><span class="led"></span>Studio Mac</div>
+        <div class="grow"><div class="sent-ring"><svg viewBox="0 0 52 52"><path d="M12 27l9 9 19-20" stroke="#FFB21E" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div>
+        <div class="say">On track 8 · bar 41</div>
+        <div class="sub">In Live on Studio Mac</div>
+        <div class="mini" style="margin-top:14px">
           <div class="row"><span class="clip" style="left:4%;width:40%;background:#6FA8DC"></span></div>
           <div class="row"><span class="clip" style="left:10%;width:70%;background:#C27BA0"></span></div>
-          <div class="row"><span class="clip" style="left:30%;width:50%;background:#E0855F"></span></div>
           <div class="row new"><span class="clip"></span></div>
           <span class="ph"></span>
         </div>
       </div></div>
       <figcaption><b>Landed</b> · same words as the extension</figcaption>
+    </div>
+    <div>
+      <div class="phone"><div class="glass"><span class="notch"></span>
+        <div class="studio"><span class="led off"></span>Studio Mac</div>
+        <div class="grow"><svg width="84" viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="38" fill="none" stroke="#3A3E46" stroke-width="3" stroke-dasharray="6 6"/><path d="M30 46a12 12 0 0 1 24 0M24 38a20 20 0 0 1 36 0" fill="none" stroke="#8B909A" stroke-width="3" stroke-linecap="round"/><circle cx="42" cy="54" r="3.5" fill="#FFB21E"/></svg></div>
+        <div class="say">Your studio is offline</div>
+        <div class="sub">It'll drop in when Live opens.</div>
+        <div class="queued"><span class="led blink"></span>1 take waiting · 0:21</div>
+      </div></div>
+      <figcaption><b>Offline</b> · held safely, sent later</figcaption>
     </div>
   </div>
 </section>
@@ -559,7 +604,8 @@ footer{margin-top:96px;color:var(--dim);font-size:13px}
           <rect width="210" height="16" rx="4" fill="#33343A"/>
           <circle cx="9" cy="8" r="3.5" fill="#FFB21E"/>
           <text x="18" y="11.5" font-size="9" fill="#ECE9E2" font-family="system-ui" font-weight="700">Crate Capture</text>
-          <rect x="10" y="26" width="190" height="40" rx="4" fill="#14161A"/>
+          <rect x="10" y="26" width="128" height="40" rx="4" fill="#14161A"/>
+          <rect x="144" y="26" width="56" height="40" rx="4" fill="#3A3F48" stroke="#4A4F58"/><g fill="#ECE9E2"><rect x="152" y="32" width="4" height="4"/><rect x="160" y="32" width="4" height="4"/><rect x="152" y="40" width="4" height="4"/><rect x="164" y="38" width="3" height="3"/><rect x="158" y="36" width="2" height="2"/></g><text x="172" y="42" font-size="8.5" fill="#ECE9E2" font-family="system-ui" font-weight="700">Pair</text><text x="172" y="52" font-size="8.5" fill="#ECE9E2" font-family="system-ui" font-weight="700">phone</text>
           <circle cx="24" cy="46" r="5" fill="#FFB21E" style="animation:flash 2s ease-in-out infinite"/>
           <text x="36" y="43" font-size="11" fill="#ECE9E2" font-family="ui-rounded,system-ui" font-weight="700">Listening</text>
           <text x="36" y="57" font-size="9" fill="#8B909A" font-family="system-ui">Chrome + phone</text>
@@ -580,6 +626,7 @@ footer{margin-top:96px;color:var(--dim);font-size:13px}
         <li><b>One line.</b> Where the last capture went.</li>
         <li><b>A short flash</b> when a track lands. No pop-ups, no sound.</li>
         <li><b>Never touches</b> your tracks, clips or saves.</li>
+        <li><b>Pair phone</b> shows a QR code. Scan once, done.</li>
         <li>Lives on any track. Drop it once, then forget it.</li>
       </ul>
     </div>
@@ -601,6 +648,13 @@ document.querySelectorAll('[data-meter]').forEach(m=>{
   const n=+m.dataset.meter;for(let i=0;i<n;i++){const b=document.createElement('b');
     if(i<9)b.className='on';if(i===n-1)b.className='hot';b.style.animationDelay=(i*60)+'ms';m.appendChild(b);}
 });
+// fake QR (decorative)
+document.querySelectorAll('[data-qr]').forEach(q=>{const N='http://www.w3.org/2000/svg';let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+  const finder=(x,y)=>{[[0,7],[1,5],[2,3]].forEach(([o,w],k)=>{const r=document.createElementNS(N,'rect');r.setAttribute('x',x+o);r.setAttribute('y',y+o);r.setAttribute('width',w);r.setAttribute('height',w);r.setAttribute('fill',k%2?'#ECE9E2':'#14161A');q.appendChild(r);});};
+  const inF=(x,y)=>(x<8&&y<8)||(x>16&&y<8)||(x<8&&y>16);
+  for(let y=0;y<25;y++)for(let x=0;x<25;x++){if(inF(x,y)||rnd()<.5)continue;const r=document.createElementNS(N,'rect');r.setAttribute('x',x);r.setAttribute('y',y);r.setAttribute('width',1);r.setAttribute('height',1);r.setAttribute('fill','#14161A');q.appendChild(r);}
+  finder(0,0);finder(18,0);finder(0,18);
+  const c=document.createElementNS(N,'rect');c.setAttribute('x',10);c.setAttribute('y',10);c.setAttribute('width',5);c.setAttribute('height',5);c.setAttribute('rx',1);c.setAttribute('fill','#FFB21E');q.appendChild(c);});
 // storyboard frame 3 wave
 const g=document.getElementById('sb-wave');
 for(let i=0;i<30;i++){const h=4+Math.abs(Math.sin(i*1.3)*16);const r=document.createElementNS('http://www.w3.org/2000/svg','rect');
