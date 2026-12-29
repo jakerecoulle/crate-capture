@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crate Capture · design mockups v2</title>
+<style>
+/* ---------- Tokens ----------
+   gunmetal  #1A1C21  page / chassis
+   panel     #23262D  faceplate
+   recess    #15171B  screens, wells
+   silk      #8B909A  silkscreen text
+   paper     #ECE9E2  primary text
+   amber     #FFB21E  the one accent (LED, action, new clip)
+   rose      #F0717A  errors only, small doses
+*/
+:root{
+  --chassis:#1A1C21; --panel:#23262D; --panel2:#2A2E36; --recess:#14161A;
+  --silk:#8B909A; --dim:#5A5F69; --paper:#ECE9E2;
+  --amber:#FFB21E; --amber-dim:#7A5512; --rose:#F0717A;
+  --round: ui-rounded, "SF Pro Rounded", "Nunito", system-ui, -apple-system, sans-serif;
+  --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --seg: ui-monospace, "SF Mono", Menlo, monospace;
+}
+*{box-sizing:border-box}
+html{background:var(--chassis);color:var(--paper)}
+body{margin:0;font:15px/1.45 var(--sans);
+  background:
+    radial-gradient(1200px 500px at 70% -10%, #2B2620 0%, transparent 60%),
+    repeating-linear-gradient(90deg, rgba(255,255,255,.012) 0 1px, transparent 1px 3px),
+    var(--chassis);
+  min-height:100vh}
+.wrap{max-width:1340px;margin:0 auto;padding:56px 32px 96px}
+h1,h2,h3{font-family:var(--round);font-weight:700;margin:0;letter-spacing:-.01em}
+h2{font-size:28px;margin-bottom:6px}
+.lede{color:var(--silk);margin:0 0 28px;max-width:60ch}
+section{margin-top:96px}
+
+/* ---------- Hero ---------- */
+.hero{display:grid;grid-template-columns:1.1fr 1fr;gap:48px;align-items:center}
+.wordmark{font-family:var(--round);font-size:clamp(56px,8vw,104px);line-height:.9;font-weight:800;letter-spacing:-.04em}
+.wordmark .c2{color:transparent;-webkit-text-stroke:2px var(--amber)}
+.hero p{font-size:20px;color:var(--silk);max-width:28ch;margin:22px 0 0}
+.hero p b{color:var(--paper);font-weight:600}
+
+/* ---------- Popup (the hardware unit) ---------- */
+.unit{width:300px;border-radius:18px;padding:14px;position:relative;
+  background:linear-gradient(180deg,#2D3139 0%,var(--panel) 40%,#1F2228 100%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08), inset 0 -1px 0 rgba(0,0,0,.5), 0 24px 48px -16px rgba(0,0,0,.7)}
+.unit.big{transform:scale(1.25);transform-origin:center;margin:60px auto}
+.screws::before,.screws::after{content:"";position:absolute;top:9px;width:5px;height:5px;border-radius:50%;
+  background:radial-gradient(circle at 35% 35%,#555a63,#22252b)}
+.screws::before{left:9px}.screws::after{right:9px}
+.top{display:flex;justify-content:space-between;align-items:center;padding:0 8px 12px;font-size:12px;color:var(--silk)}
+.brand{font-family:var(--round);font-weight:800;color:var(--paper);font-size:13px;letter-spacing:.01em}
+.led{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--amber);margin-right:6px;
+  box-shadow:0 0 6px var(--amber),0 0 14px rgba(255,178,30,.5);vertical-align:1px}
+.led.off{background:#3A3E46;box-shadow:none}
+.led.err{background:var(--rose);box-shadow:0 0 6px var(--rose)}
+.led.blink{animation:blink 1s steps(2,start) infinite}
+.screen{background:var(--recess);border-radius:12px;padding:14px;min-height:118px;
+  box-shadow:inset 0 2px 6px rgba(0,0,0,.6), inset 0 0 0 1px rgba(255,255,255,.03);position:relative;overflow:hidden}
+.screen .say{font-family:var(--round);font-size:19px;font-weight:700;line-height:1.15}
+.screen .sub{font-size:12.5px;color:var(--silk);margin-top:4px}
+.controls{display:flex;align-items:center;gap:12px;padding:14px 4px 2px}
+.btn{appearance:none;border:0;cursor:pointer;font:600 13px var(--sans);color:var(--paper);
+  background:linear-gradient(180deg,#3A3F48,#2B2F37);border-radius:10px;padding:10px 14px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 2px 0 #111317}
+.btn:focus-visible,.rec:focus-visible{outline:2px solid var(--amber);outline-offset:3px}
+.btn.go{background:linear-gradient(180deg,#FFC547,#F0A00C);color:#2A1C00;box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 2px 0 #8A5A06}
+.rec{width:58px;height:58px;border-radius:50%;border:0;cursor:pointer;flex:none;
+  background:radial-gradient(circle at 50% 40%,#3B3F48,#22252B);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 3px 0 #0F1114,0 0 0 4px #1C1F24;display:grid;place-items:center}
+.rec i{width:22px;height:22px;border-radius:50%;background:var(--amber);box-shadow:0 0 10px var(--amber)}
+.rec.stop i{border-radius:4px;width:18px;height:18px}
+.rec.stop{animation:glow 1.6s ease-in-out infinite}
+.rec[disabled]{opacity:.45;cursor:default}
+.rec[disabled] i{background:#5A5F69;box-shadow:none}
+kbd{font:600 11px var(--sans);color:var(--paper);background:#2F333B;border-radius:5px;padding:2px 6px;box-shadow:0 1px 0 #0F1114}
+.hint{font-size:12px;color:var(--silk);line-height:1.3}
+
+/* timer */
+.timer{font:500 30px var(--seg);letter-spacing:.02em;color:var(--amber);text-shadow:0 0 12px rgba(255,178,30,.45)}
+.timer small{font-size:16px;opacity:.7}
+/* waveform */
+.wave{display:flex;align-items:center;gap:2px;height:44px;margin-top:10px}
+.wave span{flex:1;background:var(--amber);border-radius:2px;opacity:.85;transform-origin:center;
+  animation:bounce 900ms ease-in-out infinite alternate}
+.wave.still span{animation:none;background:#3A3E46}
+/* level meter */
+.meter{display:flex;gap:2px;margin-top:8px}
+.meter b{flex:1;height:5px;border-radius:1px;background:#2A2D33}
+.meter b.on{background:var(--amber)}
+.meter b.hot{background:var(--rose)}
+.meter.live b:nth-child(n+9){animation:meter 600ms ease-in-out infinite alternate}
+/* sending */
+.track{height:6px;background:#2A2D33;border-radius:3px;margin-top:16px;overflow:hidden}
+.track i{display:block;height:100%;width:40%;background:var(--amber);border-radius:3px;animation:slide 1.4s ease-in-out infinite;box-shadow:0 0 10px var(--amber)}
+.packet{position:absolute;right:16px;top:16px;display:flex;gap:4px}
+.packet b{width:6px;height:6px;border-radius:50%;background:var(--amber);animation:dot 1s ease-in-out infinite}
+.packet b:nth-child(2){animation-delay:.15s}.packet b:nth-child(3){animation-delay:.3s}
+/* landed mini preview */
+.mini{margin-top:12px;border-radius:6px;background:#1D2025;padding:6px;position:relative}
+.mini .row{height:9px;margin:3px 0;border-radius:2px;background:#262A31;position:relative}
+.mini .row .clip{position:absolute;top:0;bottom:0;border-radius:2px;opacity:.55}
+.mini .row.new{background:rgba(255,178,30,.08)}
+.mini .row.new .clip{opacity:1;background:var(--amber);left:52%;width:34%;animation:drop .6s cubic-bezier(.2,1.4,.4,1) both}
+.mini .ph{position:absolute;top:2px;bottom:2px;left:calc(52% + 6px);width:1.5px;background:var(--paper);opacity:.8}
+.check{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--amber);color:#2A1C00;font-weight:900;font-size:13px;margin-right:8px;vertical-align:-3px}
+/* error */
+.err-ico{width:30px;height:30px;margin-bottom:8px}
+.screen.e .say{font-size:17px}
+.fix{color:var(--paper);opacity:.85}
+
+/* ---------- Grid of states ---------- */
+.states{display:grid;grid-template-columns:repeat(auto-fit,300px);justify-content:space-evenly;gap:40px 20px;justify-items:center}
+.state figure{margin:0}
+figcaption{font-size:13px;color:var(--silk);margin-top:12px;text-align:center}
+figcaption b{color:var(--paper);font-weight:600}
+.err-group{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,300px);justify-content:space-evenly;justify-items:center;gap:20px;
+  padding-top:28px;border-top:1px dashed #32363E;width:100%}
+
+/* ---------- state machine ---------- */
+.diagram{background:var(--recess);border-radius:18px;padding:24px;margin-top:40px;box-shadow:inset 0 2px 8px rgba(0,0,0,.5)}
+.diagram svg{width:100%;height:auto;display:block}
+.flowdash{stroke-dasharray:6 6;animation:flow 1s linear infinite}
+
+/* ---------- storyboard ---------- */
+.board{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;counter-reset:f}
+.frame{background:var(--panel);border-radius:14px;padding:10px;position:relative;counter-increment:f;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+.frame .n{position:absolute;top:-10px;left:-6px;width:26px;height:26px;border-radius:50%;background:var(--amber);color:#2A1C00;
+  font:800 13px var(--round);display:grid;place-items:center}
+.frame .n::before{content:counter(f)}
+.frame svg{width:100%;height:auto;display:block;border-radius:8px}
+.frame p{margin:10px 2px 2px;font-size:13px;color:var(--silk)}
+.frame p b{color:var(--paper)}
+.frame.hero5{grid-column:span 1}
+
+/* ---------- phone ---------- */
+.phones{display:flex;gap:40px;justify-content:center;flex-wrap:wrap;align-items:flex-start}
+.phone{width:230px;height:470px;border-radius:40px;padding:10px;background:linear-gradient(160deg,#3A3E46,#1C1F24);
+  box-shadow:0 30px 60px -20px rgba(0,0,0,.8), inset 0 0 0 1px rgba(255,255,255,.08)}
+.phone .glass{height:100%;border-radius:31px;background:var(--recess);position:relative;overflow:hidden;padding:44px 18px 18px;display:flex;flex-direction:column}
+.phone .notch{position:absolute;top:10px;left:50%;transform:translateX(-50%);width:76px;height:22px;border-radius:12px;background:#000}
+.phone .say{font-family:var(--round);font-weight:700;font-size:22px;line-height:1.1}
+.phone .sub{font-size:13px;color:var(--silk);margin-top:6px}
+.phone .grow{flex:1;display:grid;place-items:center}
+.bigrec{width:110px;height:110px;border-radius:50%;display:grid;place-items:center;
+  background:radial-gradient(circle at 50% 40%,#3B3F48,#22252B);box-shadow:0 0 0 6px #1C1F24,0 0 0 7px #30343C;animation:glow 1.6s ease-in-out infinite}
+.bigrec i{width:34px;height:34px;border-radius:6px;background:var(--amber);box-shadow:0 0 16px var(--amber)}
+.share{border-radius:14px;background:#1F2228;padding:10px;display:flex;gap:10px;align-items:center;margin-top:10px}
+.share .ic{width:38px;height:38px;border-radius:10px;background:linear-gradient(160deg,#FFC547,#E8960A);display:grid;place-items:center}
+.sent-ring{width:120px;height:120px;border-radius:50%;border:3px solid var(--amber);display:grid;place-items:center;
+  box-shadow:0 0 30px rgba(255,178,30,.35);animation:pop .7s cubic-bezier(.2,1.5,.4,1) both}
+.sent-ring svg{width:52px}
+.toast{position:absolute;left:10px;right:10px;top:42px;border-radius:16px;background:rgba(45,49,57,.96);padding:10px 12px;
+  display:flex;gap:10px;align-items:center;font-size:12.5px;animation:toast 3s ease-in-out infinite;box-shadow:0 8px 20px rgba(0,0,0,.5)}
+.toast .ic{width:28px;height:28px;border-radius:8px;background:var(--amber);flex:none;display:grid;place-items:center}
+
+/* ---------- Ableton side ---------- */
+.live{background:#1E1F22;border-radius:14px;overflow:hidden;box-shadow:0 30px 60px -20px rgba(0,0,0,.8)}
+.live svg{display:block;width:100%;height:auto}
+.duo{display:grid;grid-template-columns:1.6fr 1fr;gap:28px;align-items:start}
+.note{background:var(--panel);border-radius:14px;padding:18px 20px}
+.note h3{font-size:17px;margin-bottom:10px}
+.note ul{margin:0;padding-left:18px;color:var(--silk);font-size:14px}
+.note li{margin:6px 0}.note li b{color:var(--paper);font-weight:600}
+
+footer{margin-top:96px;color:var(--dim);font-size:13px}
+
+/* ---------- motion ---------- */
+@keyframes bounce{from{transform:scaleY(.15)}to{transform:scaleY(1)}}
+@keyframes blink{to{opacity:.15}}
+@keyframes glow{50%{box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 3px 0 #0F1114,0 0 0 4px #1C1F24,0 0 22px 2px rgba(255,178,30,.45)}}
+@keyframes meter{from{background:#2A2D33}to{background:var(--amber)}}
+@keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(260%)}}
+@keyframes dot{50%{transform:translateY(-4px);opacity:.4}}
+@keyframes drop{from{transform:translateY(-14px);opacity:0}to{transform:none;opacity:1}}
+@keyframes flow{to{stroke-dashoffset:-12}}
+@keyframes pop{from{transform:scale(.4);opacity:0}}
+@keyframes toast{0%,10%{transform:translateY(-80px);opacity:0}20%,80%{transform:none;opacity:1}95%,100%{transform:translateY(-80px);opacity:0}}
+@keyframes clipin{0%,55%{transform:none;opacity:1}65%{transform:translateY(-30px);opacity:0}85%,100%{transform:none;opacity:1}}
+@keyframes phmove{from{transform:translateX(0)}to{transform:translateX(90px)}}
+@keyframes flash{0%,100%{opacity:.25}50%{opacity:1}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important}}
+
+@media (max-width:900px){
+  .hero{grid-template-columns:1fr}.unit.big{transform:none}
+  .board{grid-template-columns:repeat(2,1fr)}
+  .duo{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<!-- ================= HERO ================= -->
+<header class="hero">
+  <div>
+    <div class="wordmark">Crate<br><span class="c2">Capture</span></div>
+    <p>Hear it in a tab. <b>Hit one key.</b> It's in your Live set, at the playhead.</p>
+  </div>
+  <div>
+    <div class="unit big screws" aria-label="Popup, recording">
+      <div class="top"><span class="brand">Crate Capture</span><span><span class="led"></span>Live 12</span></div>
+      <div class="screen">
+        <div class="timer">00:12<small>.4</small></div>
+        <div class="wave" data-bars="42"></div>
+      </div>
+      <div class="controls">
+        <button class="rec stop" aria-label="Stop"><i></i></button>
+        <div class="hint"><b style="color:var(--paper)">Recording this tab</b><br>Stop with <kbd>⌥⇧R</kbd></div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<!-- ================= STATES ================= -->
+<section>
+  <h2>Every state, one glance</h2>
+  <p class="lede">One big button. The screen always says what's happening, in plain words.</p>
+
+  <div class="states">
+    <figure class="state">
+      <div class="unit screws">
+        <div class="top"><span class="brand">Crate Capture</span><span><span class="led"></span>Live 12</span></div>
+        <div class="screen">
+          <div class="say">Ready when you are</div>
+          <div class="sub">samplette.io · playing</div>
+          <div class="wave still" data-bars="36" style="height:30px"></div>
+        </div>
+        <div class="controls">
+          <button class="rec" aria-label="Record"><i></i></button>
+          <div class="hint">Record this tab<br><kbd>⌥⇧R</kbd></div>
+        </div>
+      </div>
+      <figcaption><b>Idle</b> · Live connected</figcaption>
+    </figure>
+
+    <figure class="state">
+      <div class="unit screws">
+        <div class="top"><span class="brand">Crate Capture</span><span><span class="led blink"></span>Rec</span></div>
+        <div class="screen">
+          <div class="timer">00:07<small>.9</small></div>
+          <div class="wave" data-bars="36" style="height:34px"></div>
+          <div class="meter live" data-meter="14"></div>
+        </div>
+        <div class="controls">
+          <button class="rec stop" aria-label="Stop"><i></i></button>
+          <div class="hint">Stop and send<br><kbd>⌥⇧R</kbd></div>
+        </div>
+      </div>
+      <figcaption><b>Recording</b> · live level + timer</figcaption>
+    </figure>
+
+    <figure class="state">
+      <div class="unit screws">
+        <div class="top"><span class="brand">Crate Capture</span><span><span class="led"></span>Live 12</span></div>
+        <div class="screen">
+          <div class="packet"><b></b><b></b><b></b></div>
+          <div class="say">Sending to Live…</div>
+          <div class="sub">0:18 · trimming silence</div>
+          <div class="track"><i></i></div>
+        </div>
+        <div class="controls">
+          <button class="rec" disabled aria-label="Record (busy)"><i></i></button>
+          <div class="hint">Hang tight,<br>about a second</div>
+        </div>
+      </div>
+      <figcaption><b>Sending</b></figcaption>
+    </figure>
+
+    <figure class="state">
+      <div class="unit screws">
+        <div class="top"><span class="brand">Crate Capture</span><span><span class="led"></span>Live 12</span></div>
+        <div class="screen">
+          <div class="say"><span class="check">✓</span>Track 7 · bar 33</div>
+          <div class="mini">
+            <div class="row"><span class="clip" style="left:4%;width:40%;background:#6FA8DC"></span></div>
+            <div class="row"><span class="clip" style="left:10%;width:70%;background:#C27BA0"></span></div>
+            <div class="row new"><span class="clip"></span></div>
+            <span class="ph"></span>
+          </div>
+        </div>
+        <div class="controls">
+          <button class="rec" aria-label="Record again"><i></i></button>
+          <div class="hint">“samplette 14:02”<br>Record another</div>
+        </div>
+      </div>
+      <figcaption><b>Landed</b> · new track at the playhead</figcaption>
+    </figure>
+
+    <div class="err-group">
+      <figure class="state">
+        <div class="unit screws">
+          <div class="top"><span class="brand">Crate Capture</span><span><span class="led err"></span>No Live</span></div>
+          <div class="screen e">
+            <svg class="err-ico" viewBox="0 0 30 30" aria-hidden="true"><rect x="3" y="7" width="24" height="16" rx="3" fill="none" stroke="#F0717A" stroke-width="2"/><path d="M10 15h10" stroke="#F0717A" stroke-width="2" stroke-linecap="round"/></svg>
+            <div class="say">Live isn't open</div>
+            <div class="sub fix">Open your set. We'll connect on our own.</div>
+          </div>
+          <div class="controls"><button class="btn go">Try again</button></div>
+        </div>
+        <figcaption><b>Error</b> · Live not open</figcaption>
+      </figure>
+
+      <figure class="state">
+        <div class="unit screws">
+          <div class="top"><span class="brand">Crate Capture</span><span><span class="led err"></span>No device</span></div>
+          <div class="screen e">
+            <svg class="err-ico" viewBox="0 0 30 30" aria-hidden="true"><rect x="4" y="9" width="22" height="12" rx="2" fill="none" stroke="#F0717A" stroke-width="2" stroke-dasharray="3 3"/><path d="M15 2v5M12 5l3 3 3-3" stroke="#F0717A" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
+            <div class="say">Device isn't in this set</div>
+            <div class="sub fix">Drag Crate Capture onto any track.</div>
+          </div>
+          <div class="controls"><button class="btn go">Show me</button><button class="btn">Try again</button></div>
+        </div>
+        <figcaption><b>Error</b> · device not in set</figcaption>
+      </figure>
+
+      <figure class="state">
+        <div class="unit screws">
+          <div class="top"><span class="brand">Crate Capture</span><span><span class="led"></span>Live 12</span></div>
+          <div class="screen e">
+            <svg class="err-ico" viewBox="0 0 30 30" aria-hidden="true"><path d="M5 12h5l6-5v16l-6-5H5z" fill="none" stroke="#F0717A" stroke-width="2" stroke-linejoin="round"/><path d="M20 11l6 8M26 11l-6 8" stroke="#F0717A" stroke-width="2" stroke-linecap="round"/></svg>
+            <div class="say">This tab is silent</div>
+            <div class="sub fix">Press play on the track, then record.</div>
+          </div>
+          <div class="controls"><button class="btn go">Record anyway</button></div>
+        </div>
+        <figcaption><b>Error</b> · no audio in tab</figcaption>
+      </figure>
+
+      <figure class="state">
+        <div class="unit screws">
+          <div class="top"><span class="brand">Crate Capture</span><span><span class="led err"></span>Live 12</span></div>
+          <div class="screen e">
+            <svg class="err-ico" viewBox="0 0 30 30" aria-hidden="true"><path d="M15 24V8M9 14l6-6 6 6" fill="none" stroke="#F0717A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 27h18" stroke="#F0717A" stroke-width="2" stroke-dasharray="2 3"/></svg>
+            <div class="say">Didn't reach Live</div>
+            <div class="sub fix">Your take is safe. Retry sends it again.</div>
+          </div>
+          <div class="controls"><button class="btn go">Retry</button><button class="btn">Save WAV</button></div>
+        </div>
+        <figcaption><b>Error</b> · upload failed</figcaption>
+      </figure>
+    </div>
+  </div>
+
+  <!-- state machine -->
+  <div class="diagram">
+    <svg viewBox="0 0 1100 250" role="img" aria-label="State machine: Idle to Recording to Sending to Landed, back to Idle; errors branch off and return to Idle">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#FFB21E"/></marker>
+        <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5A5F69"/></marker>
+        <marker id="aro" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#F0717A"/></marker>
+      </defs>
+      <g font-family="ui-rounded, system-ui" font-weight="700" font-size="18" fill="#ECE9E2" text-anchor="middle">
+        <rect x="30" y="40" width="170" height="64" rx="32" fill="#23262D" stroke="#3A3E46"/><text x="115" y="79">Idle</text>
+        <rect x="320" y="40" width="170" height="64" rx="32" fill="#23262D" stroke="#FFB21E"/><text x="405" y="79">Recording</text>
+        <rect x="610" y="40" width="170" height="64" rx="32" fill="#23262D" stroke="#3A3E46"/><text x="695" y="79">Sending</text>
+        <rect x="900" y="40" width="170" height="64" rx="32" fill="#FFB21E"/><text x="985" y="79" fill="#2A1C00">Landed</text>
+        <rect x="465" y="170" width="170" height="56" rx="12" fill="#2A1E21" stroke="#F0717A"/><text x="550" y="204" fill="#F0717A" font-size="16">Error + fix</text>
+      </g>
+      <g stroke-width="2.5" fill="none">
+        <path d="M200 72H316" stroke="#FFB21E" class="flowdash" marker-end="url(#ar)"/>
+        <path d="M490 72H606" stroke="#FFB21E" class="flowdash" marker-end="url(#ar)"/>
+        <path d="M780 72H896" stroke="#FFB21E" class="flowdash" marker-end="url(#ar)"/>
+        <path d="M985 40C985 0 115 0 115 36" stroke="#5A5F69" marker-end="url(#ag)"/>
+        <path d="M405 104L500 168" stroke="#F0717A" stroke-dasharray="4 5" marker-end="url(#aro)"/>
+        <path d="M695 104L600 168" stroke="#F0717A" stroke-dasharray="4 5" marker-end="url(#aro)"/>
+        <path d="M465 198C300 198 140 180 115 108" stroke="#5A5F69" marker-end="url(#ag)"/>
+      </g>
+      <g font-family="system-ui" font-size="13" fill="#8B909A" text-anchor="middle">
+        <text x="258" y="60">⌥⇧R / click</text>
+        <text x="548" y="60">stop</text>
+        <text x="838" y="60">Live adds track</text>
+        <text x="550" y="32">auto, after 4 s · or record again</text>
+        <text x="410" y="150">silent tab</text>
+        <text x="660" y="150" text-anchor="start">no Live · no device · upload fail</text>
+        <text x="250" y="222">fix it · try again</text>
+      </g>
+    </svg>
+  </div>
+</section>
+
+<!-- ================= STORYBOARD ================= -->
+<section>
+  <h2>From tab to track</h2>
+  <p class="lede">Five beats, about twenty seconds, no window switching.</p>
+  <div class="board">
+    <!-- 1 -->
+    <div class="frame"><span class="n"></span>
+      <svg viewBox="0 0 200 140" aria-hidden="true">
+        <rect width="200" height="140" fill="#EDEBE6"/><rect width="200" height="16" fill="#D6D3CC"/>
+        <circle cx="8" cy="8" r="2.5" fill="#B7B3AB"/><circle cx="16" cy="8" r="2.5" fill="#B7B3AB"/>
+        <rect x="28" y="4" width="90" height="8" rx="4" fill="#fff"/><text x="34" y="10.5" font-size="6" fill="#555" font-family="system-ui">samplette.io</text>
+        <rect x="20" y="30" width="60" height="60" rx="4" fill="#2E2A3A"/><circle cx="50" cy="60" r="18" fill="#3E3850"/><circle cx="50" cy="60" r="4" fill="#EDEBE6"/>
+        <rect x="92" y="34" width="80" height="8" rx="2" fill="#2E2A3A"/><rect x="92" y="48" width="56" height="6" rx="2" fill="#9A958C"/>
+        <g fill="#2E2A3A"><rect x="92" y="66" width="3" height="14"/><rect x="97" y="62" width="3" height="22"/><rect x="102" y="68" width="3" height="10"/><rect x="107" y="60" width="3" height="26"/><rect x="112" y="65" width="3" height="16"/><rect x="117" y="69" width="3" height="8"/><rect x="122" y="63" width="3" height="20"/><rect x="127" y="67" width="3" height="12"/><rect x="132" y="61" width="3" height="24"/><rect x="137" y="66" width="3" height="14"/></g>
+        <text x="20" y="112" font-size="9" fill="#2E2A3A" font-family="system-ui" font-weight="700">♪ playing</text>
+      </svg>
+      <p><b>Dig.</b> Something great plays on samplette.io.</p>
+    </div>
+    <!-- 2 -->
+    <div class="frame"><span class="n"></span>
+      <svg viewBox="0 0 200 140" aria-hidden="true">
+        <rect width="200" height="140" fill="#23262D"/>
+        <g font-family="system-ui" font-weight="700" text-anchor="middle">
+          <rect x="22" y="48" width="44" height="44" rx="8" fill="#2F333B" stroke="#0F1114"/><text x="44" y="77" font-size="20" fill="#ECE9E2">⌥</text>
+          <rect x="78" y="48" width="44" height="44" rx="8" fill="#2F333B" stroke="#0F1114"/><text x="100" y="77" font-size="20" fill="#ECE9E2">⇧</text>
+          <rect x="134" y="52" width="44" height="44" rx="8" fill="#FFB21E"><animate attributeName="y" values="48;54;48" dur="1.2s" repeatCount="indefinite"/></rect>
+          <text x="156" y="80" font-size="20" fill="#2A1C00">R</text>
+        </g>
+        <text x="100" y="122" font-size="10" fill="#8B909A" text-anchor="middle" font-family="system-ui">or click the toolbar icon</text>
+      </svg>
+      <p><b>Hit the key.</b> Recording starts at once.</p>
+    </div>
+    <!-- 3 -->
+    <div class="frame"><span class="n"></span>
+      <svg viewBox="0 0 200 140" aria-hidden="true">
+        <rect width="200" height="140" fill="#EDEBE6"/><rect width="200" height="16" fill="#D6D3CC"/>
+        <rect x="178" y="3" width="14" height="10" rx="3" fill="#FFB21E"><animate attributeName="opacity" values="1;.3;1" dur="1s" repeatCount="indefinite"/></rect>
+        <rect x="80" y="20" width="114" height="94" rx="10" fill="#23262D"/>
+        <rect x="88" y="34" width="98" height="52" rx="6" fill="#14161A"/>
+        <text x="94" y="50" font-size="11" fill="#FFB21E" font-family="ui-monospace,monospace">00:09.2</text>
+        <g fill="#FFB21E" id="sb-wave"></g>
+        <circle cx="102" cy="100" r="8" fill="#2F333B"/><rect x="98.5" y="96.5" width="7" height="7" rx="1" fill="#FFB21E"/>
+        <rect x="10" y="30" width="60" height="60" rx="4" fill="#2E2A3A" opacity=".5"/>
+      </svg>
+      <p><b>It records.</b> Timer and level tell you it's working.</p>
+    </div>
+    <!-- 4 -->
+    <div class="frame"><span class="n"></span>
+      <svg viewBox="0 0 200 140" aria-hidden="true">
+        <rect width="200" height="140" fill="#23262D"/>
+        <rect x="30" y="30" width="140" height="60" rx="8" fill="#14161A"/>
+        <text x="44" y="56" font-size="12" fill="#ECE9E2" font-family="ui-rounded,system-ui" font-weight="700">Sending to Live…</text>
+        <rect x="44" y="70" width="112" height="5" rx="2.5" fill="#2A2D33"/>
+        <rect x="44" y="70" width="50" height="5" rx="2.5" fill="#FFB21E"><animate attributeName="x" values="44;106;44" dur="1.6s" repeatCount="indefinite"/></rect>
+        <text x="100" y="118" font-size="10" fill="#8B909A" text-anchor="middle" font-family="system-ui">hit the key again to stop</text>
+      </svg>
+      <p><b>Stop.</b> Silence trimmed, sent to Live.</p>
+    </div>
+    <!-- 5 -->
+    <div class="frame"><span class="n"></span>
+      <svg viewBox="0 0 200 140" aria-hidden="true">
+        <rect width="200" height="140" fill="#1E1F22"/>
+        <rect width="200" height="14" fill="#2A2B2F"/>
+        <g font-size="6" fill="#8B909A" font-family="system-ui"><text x="52" y="10">29</text><text x="88" y="10">31</text><text x="124" y="10">33</text><text x="160" y="10">35</text></g>
+        <g font-size="6" fill="#ECE9E2" font-family="system-ui">
+          <rect x="0" y="16" width="46" height="18" fill="#2A2B2F"/><text x="4" y="27">1 Drums</text>
+          <rect x="0" y="36" width="46" height="18" fill="#2A2B2F"/><text x="4" y="47">2 Bass</text>
+          <rect x="0" y="56" width="46" height="18" fill="#2A2B2F"/><text x="4" y="67">3 Keys</text>
+          <rect x="0" y="76" width="46" height="18" fill="#3A3020"/><text x="4" y="87" fill="#FFB21E">7 samplette</text>
+        </g>
+        <rect x="48" y="18" width="110" height="14" rx="1" fill="#E0855F" opacity=".75"/>
+        <rect x="48" y="38" width="70" height="14" rx="1" fill="#6FA8DC" opacity=".75"/>
+        <rect x="90" y="58" width="80" height="14" rx="1" fill="#A78BD4" opacity=".75"/>
+        <g style="animation:clipin 3s ease-out infinite">
+          <rect x="124" y="78" width="70" height="14" rx="1" fill="#FFB21E"/>
+          <path d="M126 85l3-3 3 5 3-6 3 7 3-4 3 3 3-5 3 6 3-4 3 2 3-5 3 6 3-3 3 2 3-4 3 4 3-2 3 1 3-1 3 1" stroke="#2A1C00" stroke-width="1" fill="none"/>
+        </g>
+        <rect x="124" y="14" width="1.5" height="126" fill="#ECE9E2"/>
+        <path d="M120 14h9l-4.5 5z" fill="#ECE9E2"/>
+      </svg>
+      <p><b>In Live.</b> New track, at the playhead, unwarped.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= PHONE ================= -->
+<section>
+  <h2>Next: from your phone</h2>
+  <p class="lede">Hum an idea on the bus. It's waiting in your set when you sit down.</p>
+  <div class="phones">
+    <div>
+      <div class="phone"><div class="glass"><span class="notch"></span>
+        <div class="say">Crate Capture</div>
+        <div class="sub">Studio · Live 12 online <span class="led" style="margin-left:4px"></span></div>
+        <div class="grow"><div class="bigrec"><i></i></div></div>
+        <div class="timer" style="text-align:center;font-size:26px">00:21<small>.6</small></div>
+        <div class="wave" data-bars="28" style="height:36px"></div>
+        <div class="share"><div class="ic"><svg width="18" viewBox="0 0 18 18"><path d="M9 12V2M5 6l4-4 4 4M3 10v5h12v-5" stroke="#2A1C00" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div style="font-size:12px;color:var(--silk)">Or share any audio<br>to Crate Capture</div></div>
+      </div></div>
+      <figcaption><b>Record</b> a memo, or share a file</figcaption>
+    </div>
+    <div>
+      <div class="phone"><div class="glass"><span class="notch"></span>
+        <div class="grow"><div class="sent-ring"><svg viewBox="0 0 52 52"><path d="M12 27l9 9 19-20" stroke="#FFB21E" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div>
+        <div class="say" style="text-align:center">Sent to your studio</div>
+        <div class="sub" style="text-align:center">Lands in Live the moment it's open.</div>
+        <div style="height:40px"></div>
+      </div></div>
+      <figcaption><b>Sent</b> · queues if Live is closed</figcaption>
+    </div>
+    <div>
+      <div class="phone"><div class="glass"><span class="notch"></span>
+        <div class="toast"><div class="ic"><svg width="14" viewBox="0 0 14 14"><path d="M2 7l3 3 7-7" stroke="#2A1C00" stroke-width="2.4" fill="none" stroke-linecap="round"/></svg></div><div><b>In Live</b><br><span style="color:var(--silk)">Track 8 · bar 49</span></div></div>
+        <div style="height:70px"></div>
+        <div class="say">Bus idea</div>
+        <div class="sub">0:21 · voice memo</div>
+        <div class="mini" style="margin-top:20px">
+          <div class="row"><span class="clip" style="left:4%;width:40%;background:#6FA8DC"></span></div>
+          <div class="row"><span class="clip" style="left:10%;width:70%;background:#C27BA0"></span></div>
+          <div class="row"><span class="clip" style="left:30%;width:50%;background:#E0855F"></span></div>
+          <div class="row new"><span class="clip"></span></div>
+          <span class="ph"></span>
+        </div>
+      </div></div>
+      <figcaption><b>Landed</b> · same words as the extension</figcaption>
+    </div>
+  </div>
+</section>
+
+<!-- ================= ABLETON SIDE ================= -->
+<section>
+  <h2>What you see in Live</h2>
+  <p class="lede">Almost nothing. A tiny device that stays out of the way, and the new track.</p>
+  <div class="duo">
+    <div class="live">
+      <svg viewBox="0 0 640 400" role="img" aria-label="Ableton arrangement with new amber track at the playhead and the Crate Capture device in the device view">
+        <rect width="640" height="400" fill="#1E1F22"/>
+        <!-- ruler -->
+        <rect width="640" height="22" fill="#2A2B2F"/>
+        <g font-size="10" fill="#8B909A" font-family="system-ui">
+          <text x="150" y="15">25</text><text x="230" y="15">29</text><text x="310" y="15">33</text><text x="390" y="15">37</text><text x="470" y="15">41</text><text x="550" y="15">45</text>
+        </g>
+        <g stroke="#26272B"><path d="M150 22V260M230 22V260M310 22V260M390 22V260M470 22V260M550 22V260"/></g>
+        <!-- track headers -->
+        <g font-family="system-ui" font-size="11" fill="#ECE9E2">
+          <rect x="0" y="24" width="140" height="34" fill="#2A2B2F"/><rect x="0" y="24" width="4" height="34" fill="#E0855F"/><text x="12" y="45">1 Drums</text>
+          <rect x="0" y="60" width="140" height="34" fill="#2A2B2F"/><rect x="0" y="60" width="4" height="34" fill="#6FA8DC"/><text x="12" y="81">2 Bass</text>
+          <rect x="0" y="96" width="140" height="34" fill="#2A2B2F"/><rect x="0" y="96" width="4" height="34" fill="#A78BD4"/><text x="12" y="117">3 Keys</text>
+          <rect x="0" y="132" width="140" height="34" fill="#2A2B2F"/><rect x="0" y="132" width="4" height="34" fill="#7BC47F"/><text x="12" y="153">4 Vox</text>
+          <rect x="0" y="168" width="140" height="34" fill="#3A3020"/><rect x="0" y="168" width="4" height="34" fill="#FFB21E"/><text x="12" y="189" fill="#FFB21E" font-weight="700">7 samplette 14:02</text>
+        </g>
+        <!-- clips -->
+        <rect x="150" y="27" width="320" height="28" rx="2" fill="#E0855F" opacity=".7"/>
+        <rect x="150" y="63" width="160" height="28" rx="2" fill="#6FA8DC" opacity=".7"/>
+        <rect x="390" y="63" width="160" height="28" rx="2" fill="#6FA8DC" opacity=".7"/>
+        <rect x="230" y="99" width="240" height="28" rx="2" fill="#A78BD4" opacity=".7"/>
+        <rect x="350" y="135" width="120" height="28" rx="2" fill="#7BC47F" opacity=".7"/>
+        <g style="animation:clipin 4s ease-out infinite">
+          <rect x="310" y="171" width="190" height="28" rx="2" fill="#FFB21E"/>
+          <rect x="310" y="171" width="190" height="9" rx="2" fill="#E8960A"/>
+          <text x="315" y="178.5" font-size="7.5" fill="#2A1C00" font-family="system-ui" font-weight="700">samplette 14:02</text>
+          <path id="lw" d="" stroke="#2A1C00" stroke-width="1" fill="none"/>
+        </g>
+        <!-- playhead -->
+        <rect x="309" y="22" width="2" height="238" fill="#ECE9E2"/>
+        <path d="M303 22h14l-7 8z" fill="#ECE9E2"/>
+        <!-- device view -->
+        <rect y="262" width="640" height="138" fill="#151619"/>
+        <rect y="262" width="640" height="18" fill="#232428"/>
+        <text x="10" y="275" font-size="10" fill="#8B909A" font-family="system-ui">4 Vox · devices</text>
+        <!-- the M4L device -->
+        <g transform="translate(14 290)">
+          <rect width="210" height="98" rx="4" fill="#2A2B2F" stroke="#3A3B40"/>
+          <rect width="210" height="16" rx="4" fill="#33343A"/>
+          <circle cx="9" cy="8" r="3.5" fill="#FFB21E"/>
+          <text x="18" y="11.5" font-size="9" fill="#ECE9E2" font-family="system-ui" font-weight="700">Crate Capture</text>
+          <rect x="10" y="26" width="190" height="40" rx="4" fill="#14161A"/>
+          <circle cx="24" cy="46" r="5" fill="#FFB21E" style="animation:flash 2s ease-in-out infinite"/>
+          <text x="36" y="43" font-size="11" fill="#ECE9E2" font-family="ui-rounded,system-ui" font-weight="700">Listening</text>
+          <text x="36" y="57" font-size="9" fill="#8B909A" font-family="system-ui">Chrome + phone</text>
+          <text x="10" y="84" font-size="9" fill="#8B909A" font-family="system-ui">Last: track 7 · bar 33</text>
+          <text x="200" y="84" font-size="9" fill="#FFB21E" font-family="system-ui" text-anchor="end">✓ 0:18</text>
+        </g>
+        <rect x="236" y="290" width="150" height="98" rx="4" fill="#232428" stroke="#2E2F33"/>
+        <text x="246" y="304" font-size="9" fill="#5A5F69" font-family="system-ui">EQ Eight</text>
+        <!-- status bar -->
+        <rect x="400" y="368" width="228" height="22" rx="4" fill="#3A3020" stroke="#FFB21E" stroke-opacity=".5" style="animation:clipin 4s ease-out infinite"/>
+        <text x="410" y="383" font-size="10" fill="#FFB21E" font-family="system-ui" style="animation:clipin 4s ease-out infinite">Added “samplette 14:02” · track 7</text>
+      </svg>
+    </div>
+    <div class="note">
+      <h3>The device's whole job</h3>
+      <ul>
+        <li><b>One dot.</b> Amber = listening. Grey = not connected.</li>
+        <li><b>One line.</b> Where the last capture went.</li>
+        <li><b>A short flash</b> when a track lands. No pop-ups, no sound.</li>
+        <li><b>Never touches</b> your tracks, clips or saves.</li>
+        <li>Lives on any track. Drop it once, then forget it.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<footer>Crate Capture · design mockups v2 · placeholder name</footer>
+</div>
+
+<script>
+// fill waveforms + meters (pure decoration, deterministic)
+document.querySelectorAll('[data-bars]').forEach(w=>{
+  const n=+w.dataset.bars;
+  for(let i=0;i<n;i++){const s=document.createElement('span');
+    const h=20+Math.abs(Math.sin(i*1.7)*60)+Math.abs(Math.cos(i*.6)*20);
+    s.style.height=h+'%';s.style.animationDelay=(-(i*97)%900)+'ms';s.style.animationDuration=(700+(i*53)%500)+'ms';w.appendChild(s);}
+});
+document.querySelectorAll('[data-meter]').forEach(m=>{
+  const n=+m.dataset.meter;for(let i=0;i<n;i++){const b=document.createElement('b');
+    if(i<9)b.className='on';if(i===n-1)b.className='hot';b.style.animationDelay=(i*60)+'ms';m.appendChild(b);}
+});
+// storyboard frame 3 wave
+const g=document.getElementById('sb-wave');
+for(let i=0;i<30;i++){const h=4+Math.abs(Math.sin(i*1.3)*16);const r=document.createElementNS('http://www.w3.org/2000/svg','rect');
+  r.setAttribute('x',94+i*3);r.setAttribute('y',68-h/2);r.setAttribute('width',2);r.setAttribute('height',h);g.appendChild(r);}
+// live clip waveform
+let d='M312 189';for(let x=314;x<498;x+=3){d+=' L'+x+' '+(189+Math.sin(x*.7)*Math.min(8,(x-310)/6)*(.5+Math.abs(Math.cos(x*.13))))}
+document.getElementById('lw').setAttribute('d',d);
+</script>
+</body>
+</html>
