@@ -56,6 +56,9 @@ export class Ring {
  * F3b input meter: how long the input has been pure digital silence (or absent), measured in the worklet so
  * the capture can go red while armed, before any mark. Exported for unit tests.
  */
+/** −60 dBFS: below this the tab counts as quiet (draft-pragmatist §4 "silent"). */
+export const QUIET = 0.001;
+
 export class InputMeter {
   constructor() {
     /** quanta with no input channels at all (inputs[0] empty: the source is disconnected or inactive) */
@@ -66,6 +69,17 @@ export class InputMeter {
     this.soundFrames = 0;
     /** channels seen on the last quantum */
     this.inputChannels = 0;
+    /** v2: consecutive frames below QUIET (−60 dBFS), for the "Hearing nothing" hint */
+    this.quietFrames = 0;
+    /** v2: highest |sample| since the last takePeak() (level meter) */
+    this.peak = 0;
+  }
+
+  /** v2 level meter: the peak since the last call, then reset. */
+  takePeak() {
+    const p = this.peak;
+    this.peak = 0;
+    return p;
   }
 
   /** @param {Float32Array[] | undefined} chs  @param {number} n */
@@ -74,18 +88,21 @@ export class InputMeter {
     if (!chs || chs.length === 0) {
       this.emptyQuanta++;
       this.silentFrames += n;
+      this.quietFrames += n;
       return;
     }
     let loud = false;
+    let max = 0;
     for (const c of chs) {
       for (let i = 0; i < n; i++) {
-        if (c[i] !== 0) {
-          loud = true;
-          break;
-        }
+        const a = c[i] < 0 ? -c[i] : c[i];
+        if (a !== 0) loud = true;
+        if (a > max) max = a;
       }
-      if (loud) break;
     }
+    if (max > this.peak) this.peak = max;
+    if (max < QUIET) this.quietFrames += n;
+    else this.quietFrames = 0;
     if (loud) {
       this.silentFrames = 0;
       this.soundFrames += n;
@@ -93,7 +110,7 @@ export class InputMeter {
   }
 
   snapshot() {
-    return { emptyQuanta: this.emptyQuanta, silentFrames: this.silentFrames, soundFrames: this.soundFrames, inputChannels: this.inputChannels };
+    return { emptyQuanta: this.emptyQuanta, silentFrames: this.silentFrames, soundFrames: this.soundFrames, inputChannels: this.inputChannels, quietFrames: this.quietFrames };
   }
 }
 
@@ -101,7 +118,7 @@ if (typeof registerProcessor === 'function') {
   class RingProcessor extends AudioWorkletProcessor {
     constructor(options) {
       super();
-      const seconds = options.processorOptions?.seconds ?? 180;
+      const seconds = options.processorOptions?.seconds ?? 310;
       this.ring = new Ring(Math.round(seconds * sampleRate), 2);
       this.meter = new InputMeter();
       this.port.onmessage = (ev) => {
@@ -115,6 +132,8 @@ if (typeof registerProcessor === 'function') {
             ...this.meter.snapshot(),
             currentFrame,
           });
+        } else if (m.type === 'level') {
+          this.port.postMessage({ type: 'level', id: m.id, frame: this.ring.total, peak: this.meter.takePeak(), ...this.meter.snapshot() });
         } else if (m.type === 'read') {
           const r = this.ring.read(m.start, m.end);
           this.port.postMessage(
