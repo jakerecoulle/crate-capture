@@ -1,0 +1,45 @@
+# Drop contract v2 (frozen, day 0)
+
+Source: `.team/v2/design/draft-pragmatist.md` §1, copied verbatim. Owners: Dev A (extension, client) and
+Dev B (device, server). Any change goes through the leader.
+
+### HTTP contract (`contracts/drop-v2.md`, frozen on day 0)
+The server binds only to 127.0.0.1. It requires `Host: 127.0.0.1:47823` (this blocks DNS rebinding), and the `Origin` must be the configured `chrome-extension://<id>`. Bodies are capped at 200 MB.
+
+| Call | Request | Response |
+|---|---|---|
+| `GET /v2/status` | — | `{api:2, device_version, live:{tempo, sig:[n,d], playing, playhead_bar}, busy:bool, phone:{enabled, folder, watching, waiting}}` |
+| `POST /v2/drops` | body `audio/wav`; headers `X-Drop-Id` (uuidv7), `X-Drop-Name` (URI-encoded tab title), `X-Drop-Source: chrome` | `200 {id, state:"placed", track_number, track_name, bar, beat_time, file_path, trimmed_ms:{head,tail}, dur_s}`, or `4xx/5xx {id, code, message, fix}` |
+| `GET /v2/drops/{id}` | — | same body as the POST (used after a client timeout) |
+
+- The POST is synchronous: it returns once the clip is placed, with a 20 s client timeout. After a timeout the client polls GET.
+- `X-Drop-Id` makes it idempotent: a retry returns the stored result and never inserts twice.
+
+### Device to lom.js (keep the existing `exec` channel and whitelist; swap the ops)
+```
+{id, mode:"insert", ops:[
+  ["find_arrangement_clip_by_path", "/abs/path.wav"], // already in the set → stop with "duplicate"
+  ["create_audio_track"],                          // Song.create_audio_track(-1) → new track at the END
+  ["set_track_name", "$track", "<name>"],
+  ["create_arrangement_clip", "$track", <beats>|"playhead", "/abs/path.wav"],
+  ["set_unwarped", "$clip"],                       // warping=0, looping=0, read back 100 ms × 10, else WARP_STUCK
+  ["readback", {level:"none"}] ]}
+→ {id, status:"ok"|"duplicate"|"error", error?:{code,message}, readback:{track_index, clip_id, start_beat, warping, arranger_visible, others_unchanged:true}}
+```
+- `create_arrangement_clip` uses the given beats, or `current_song_time` at insert time for `"playhead"`. Values are clamped to [0, 1576800]. It calls `Track.create_audio_clip(path, beats)` and finds the clip by diffing `arrangement_clips`. A diff is needed because the returned id was 0 before 12.2.13.
+- **No `set_clip_name` and no colour.** Each LOM set is likely its own undo step. The WAV file is named `<friendly name>.wav`, so Live's default clip name is already right.
+- The guard keeps F14's rule: it mutates only the track this request created. The readback compares every pre-existing track id and its clip count, before and after (R3).
+- **Durable dedupe:** the set itself is the ledger (stolen from robustness). Node also keeps `drops/index.json` (`id → result`) so a retried POST gets the same answer.
+
+**Position rule** (from skeptic K1):
+
+| Source | Transport | Position |
+|---|---|---|
+| Chrome | stopped | `"playhead"` (`current_song_time` at insert) |
+| Chrome | playing | the `song_beats` the popup read from `/v2/status` when the user pressed Record (sent as `X-Drop-At`) |
+| Phone | either | `"playhead"` at insert |
+
+If `record_mode == 1` and the transport is playing, the insert waits (state `waiting_for_recording`), so we never touch a live take.
+
+**Insert queue:** one FIFO in Node. One insert at a time, at least 250 ms apart. A watchdog on every state turns a hang into a named failure.
+
