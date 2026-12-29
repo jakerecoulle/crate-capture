@@ -47,5 +47,5 @@ If `record_mode == 1` and the transport is playing, the insert waits (state `wai
 ### Leader additions (2026-12-29, binding)
 1. `GET /v2/status` adds `live.song_beats` (float, `Song.current_song_time`). `POST /v2/drops` takes an optional header `X-Drop-At`: the song beats at Record time (sent when Live was playing).
 2. `GET /v2/drops/{id}` while the drop is in flight returns `202 {id, state:"placing"|"waiting_for_recording"}`. An unknown id returns `404 {id, code:"NOT_FOUND", message, fix}`.
-3. A duplicate (the drop is already in the set, or the id was already placed) returns `200 {id, state:"duplicate", track_number, track_name, bar, ...same fields as placed}`.
+3. A duplicate (the file is already in the set, found by `find_arrangement_clip_by_path`) returns `200 {id, state:"duplicate", track_number, track_name, bar, ...same fields as placed}`. A retried POST of an id the device already finished returns the stored body unchanged (§1 idempotency).
 4. The POST 200 body adds an optional `arranger_visible: bool` when the LOM can read it.
