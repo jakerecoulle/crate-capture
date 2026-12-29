@@ -8,7 +8,8 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { FakeLive, loadLom } from "../lom/fake_lom.mjs";
-import { createIngest, friendlyName, barOf } from "../../src/node/ingest.mjs";
+import { createIngest, friendlyName, barOf, monthOf } from "../../src/node/ingest.mjs";
+import { createLomBridge } from "../../src/node/lombridge.mjs";
 import { parseWav, tone, encodeWav } from "../../src/node/wavio.mjs";
 
 const ID = (n) => `0190a1b2-c3d4-7e5f-8a9b-${String(n).padStart(12, "0")}`;
@@ -231,10 +232,100 @@ test("m4a goes through afconvert, then the same path", { skip: !hasAfconvert && 
   const wav = path.join(w.root, "src.wav"), m4a = path.join(w.root, "memo.m4a");
   fs.writeFileSync(wav, tone({ seconds: 1.5, dbfs: -20 }));
   execFileSync("/usr/bin/afconvert", ["-f", "m4af", "-d", "aac", wav, m4a]);
-  const r = await w.ing.ingest({ ...w.drop(1), file: m4a, source: "phone", title: "Memo 12" });
+  const part = path.join(w.root, "0190.1.part");   // the server hands ingest a .part file, whatever the format
+  fs.renameSync(m4a, part);
+  const r = await w.ing.ingest({ ...w.drop(1), file: part, source: "phone", title: "Memo 12" });
   assert.equal(r.body.state, "placed", JSON.stringify(r.body));
   assert.match(r.body.file_path, /Memo 12\.wav$/);
   const i = parseWav(fs.readFileSync(r.body.file_path));
   assert.equal(i.bitDepth, 24);
   assert.ok(r.body.dur_s > 1.3 && r.body.dur_s < 1.8, String(r.body.dur_s));
+});
+
+test("B1: non-ASCII title, Live reports the path in NFD -> placed (stored); the retry is a replay, no second track", async () => {
+  const w = world();
+  const orig = w.fake.putArrangementClip.bind(w.fake);
+  w.fake.putArrangementClip = (t, p, b, f) => { const c = orig(t, p, b, f); if (c) c.file_path = p.normalize("NFD"); return c; };
+  const d = w.drop(1, undefined, { title: "Café del Mar — Señorita" });
+  const r = await w.ing.ingest(d);
+  assert.equal(r.body.state, "placed", JSON.stringify(r.body));
+  assert.equal(w.fake.tracks.length, 3);
+  // even with the index lost, the drop folder segment dedupes
+  fs.rmSync(path.join(w.root, "drops", "index.json"));
+  const again = createIngest({ root: w.root, lom: w.lom, gapMs: 0 });
+  const r2 = await again.ingest(w.drop(1, undefined, { title: "Café del Mar — Señorita" }));
+  assert.equal(r2.body.state, "duplicate");
+  assert.equal(w.fake.tracks.length, 3);
+});
+
+test("READBACK_MISMATCH on a placed clip -> 200 placed with the actual beat and readback_mismatch, stored", async () => {
+  const w = world({ songTime: 16 });
+  const orig = w.fake.putArrangementClip.bind(w.fake);
+  w.fake.putArrangementClip = (t, p, b, f) => orig(t, p, b + 2, f);
+  const r = await w.ing.ingest(w.drop(1));
+  assert.equal(r.http, 200); assert.equal(r.body.state, "placed");
+  assert.equal(r.body.beat_time, 18);
+  assert.match(r.body.readback_mismatch, /clip at 18 beats, asked 16/);
+  assert.deepEqual((await w.ing.ingest(w.drop(1))).body, r.body);
+  assert.equal(inserts(w.lom).length, 1);
+});
+
+test("phone drops ignore X-Drop-At (always the playhead)", async () => {
+  const w = world({ playing: true, songTime: 100 });
+  await w.ing.ingest(w.drop(1, undefined, { source: "phone", pos_policy: "record_start", at_beats: 8 }));
+  assert.equal(inserts(w.lom)[0].ops[2][2], "playhead");
+});
+
+test("monthOf: from the uuidv7 timestamp (stable across retries), 'other' for non-v7 ids", () => {
+  const ms = Date.UTC(2026, 11, 31, 23, 59);
+  const hex = ms.toString(16).padStart(12, "0");
+  const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-7abc-8def-0123456789ab`;
+  assert.equal(monthOf(id), "2026-12");
+  assert.equal(monthOf("0190a1b2-c3d4-4e5f-8a9b-000000000001"), "other");
+});
+
+test("a retry does not rewrite the WAV under a placed clip (same size -> untouched)", async () => {
+  const w = world();
+  w.lom.hang = true;
+  const r = await w.ing.ingest(w.drop(1));
+  assert.equal(r.body.code, "LIVE_BUSY");
+  const wav = fs.readdirSync(path.join(w.root, "drops"), { recursive: true }).find((f) => String(f).endsWith(".wav"));
+  const full = path.join(w.root, "drops", String(wav));
+  const ino = fs.statSync(full).ino;
+  w.lom.hang = false;
+  await w.ing.ingest(w.drop(1));
+  assert.equal(fs.statSync(full).ino, ino, "same inode: not replaced");
+});
+
+test("TOO_LONG counts the trimmed length: 5:10 with 15 s of leading silence is fine", async () => {
+  const w = world();
+  const sr = 8000, lead = new Float32Array(15 * sr), body = Float32Array.from({ length: 295 * sr }, (_, i) => 0.1 * Math.sin(i / 3));
+  const r = await w.ing.ingest(w.drop(1, encodeWav({ sampleRate: sr, bitDepth: 16 }, [Float32Array.from([...lead, ...body])])));
+  assert.equal(r.body.state, "placed", JSON.stringify(r.body));
+});
+
+test("recording for over an hour -> RECORDING_TOO_LONG (named), not LIVE_BUSY", async () => {
+  let t = 0;
+  const w = world({ playing: true, recordMode: 1 }, { now: () => (t += 20 * 60 * 1000), recordPollMs: 1 });
+  const r = await w.ing.ingest(w.drop(1));
+  assert.equal(r.body.code, "RECORDING_TOO_LONG");
+  assert.match(r.body.message, /recording for over an hour/);
+});
+
+test("lom says ok but has no readback -> LIVE_ERROR with detail, never a placed body without track/bar", async () => {
+  const w = world();
+  const real = w.lom.exec.bind(w.lom);
+  w.lom.exec = async (req) => { const r = await real(req); if (req.mode === "insert") delete r.readback; return r; };
+  const r = await w.ing.ingest(w.drop(1));
+  assert.equal(r.body.code, "LIVE_ERROR");
+  assert.match(r.body.message, /without a track\/clip readback/);
+});
+
+test("bridge: expires_at is sent; on timeout it sends abort <id> and resolves timed_out", async () => {
+  const sent = [], aborted = [];
+  const b = createLomBridge((j) => sent.push(JSON.parse(j)), { abort: (id) => aborted.push(id), graceMs: 10 });
+  const r = await b.exec({ id: "x1", mode: "status", ops: [["song_status"]] }, 20);
+  assert.equal(r.timed_out, true);
+  assert.ok(sent[0].expires_at > Date.now() - 1000);
+  assert.deepEqual(aborted, ["x1"]);
 });

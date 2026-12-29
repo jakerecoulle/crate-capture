@@ -7,8 +7,8 @@ The .amxd sits in device/ next to node_main.mjs, lom.js and src/node/, so it hol
 files are committed ("frozen"): a clone works without a build step (D11). Never writes outside device/.
 Wiring:
   live.thisdevice -> loadready -> [v8 lom.js v8]
-  [node.script node_main.mjs] out 0 -> route exec ui
-     exec -> prepend exec -> lom.js ;  ui -> route status activity waiting phone -> prepend set -> text boxes
+  [node.script node_main.mjs] out 0 -> route exec abort ui
+     exec -> prepend exec -> lom.js ; abort -> prepend abort -> lom.js ;  ui -> route status activity waiting phone -> prepend set -> text boxes
   lom.js out 0 (/lom/result, /lom/log) -> node.script ; "Drop in" button -> drop_in -> node.script
 """
 
@@ -40,8 +40,9 @@ def patcher():
         box("ready", "message", [120, 50, 70, 22], "loadready", 2, 1),
         obj("lom", "v8 lom.js v8", [120, 120, 90, 22], 1, 1),
         obj("node", "node.script node_main.mjs @autostart 1 @watch 0", [120, 180, 300, 22], 1, 2),
-        obj("node-route", "route exec ui", [120, 210, 100, 22], 1, 3),
+        obj("node-route", "route exec abort ui", [120, 210, 130, 22], 1, 4),
         obj("pre-exec", "prepend exec", [120, 240, 80, 22], 1, 1),
+        obj("pre-abort", "prepend abort", [120, 270, 80, 22], 1, 1),
         obj("ui-route", "route " + " ".join(WIDGETS), [240, 240, 220, 22], 1, len(WIDGETS) + 1),
         obj("print", "print CrateCapture", [480, 240, 110, 22], 1, 0),
         box("title", "comment", [300, 20, 200, 20], "Crate Capture", 1, 0, pres=[8, 2, 200, 20], fontsize=13.0),
@@ -53,7 +54,8 @@ def patcher():
         line("dev", 0, "ready", 0), line("ready", 0, "lom", 0),
         line("lom", 0, "node", 0),
         line("node", 0, "node-route", 0), line("node-route", 0, "pre-exec", 0), line("pre-exec", 0, "lom", 0),
-        line("node-route", 1, "ui-route", 0), line("node-route", 2, "print", 0),
+        line("node-route", 1, "pre-abort", 0), line("pre-abort", 0, "lom", 0),
+        line("node-route", 2, "ui-route", 0), line("node-route", 3, "print", 0),
         line("b-dropin", 0, "m-dropin", 0), line("m-dropin", 0, "node", 0),
     ]
     for i, w in enumerate(WIDGETS):
@@ -90,7 +92,11 @@ def check(p):
     for h in ("/lom/result", "drop_in"):
         if 'addHandler("%s"' % h not in dev:
             errs.append("device.mjs has no handler for %s" % h)
-    for o in ("exec", "ui"):
+    lomjs = LOM_SRC.read_text(encoding="utf-8")
+    for h in ("exec", "abort", "loadready"):
+        if not re.search(r"^function %s\(" % h, lomjs, re.M):
+            errs.append("lom.js has no %s()" % h)
+    for o in ("exec", "abort", "ui"):
         if 'Max.outlet("%s"' % o not in dev:
             errs.append("device.mjs never sends %s (the patcher routes it)" % o)
     if amxd.read_amxd(amxd.amxd_bytes(p)) != p:

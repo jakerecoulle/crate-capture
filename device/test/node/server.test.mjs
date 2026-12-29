@@ -1,5 +1,5 @@
 // server.mjs over real HTTP, through test/fake_device.mjs (real server + ingest + lom.js on FakeLive).
-// Ports 47893-47911 only. Contract: contracts/drop-v2.md.
+// Ephemeral ports (never 47823; no clash with the extension e2e on 47893+). Contract: contracts/drop-v2.md.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -33,7 +33,8 @@ const post = (port, n, extra = {}, body = WAV) => req(port, { method: "POST", pa
   headers: { Origin: EXT, "Content-Type": "audio/wav", "X-Drop-Id": ID(n), "X-Drop-Name": encodeURIComponent("Tab · Title/1"), "X-Drop-Source": "chrome", ...extra } });
 
 const devs = [];
-async function dev(port, opts = {}) { const d = await startFakeDevice({ port, ...opts }); devs.push(d); return d; }
+// Always an ephemeral port: the extension's e2e may hold 47893+ at the same time on a dev machine.
+async function dev(_label, opts = {}) { const d = await startFakeDevice({ port: 0, ...opts }); devs.push(d); return d; }
 after(async () => { for (const d of devs) await d.stop(); });
 
 test("GET /v2/status: api 2, live block with song_beats and playhead_bar, phone row", async () => {
@@ -130,7 +131,7 @@ test("in flight: GET -> 202 placing; Live not answering -> 503 LIVE_BUSY; retry 
 });
 
 test("recording: GET shows waiting_for_recording until Live stops recording", async () => {
-  const d = await dev(47900, { fake: { playing: true, recordMode: 1 } });
+  const d = await dev(0, { fake: { playing: true, recordMode: 1 } });
   const p = post(d.port, 8);
   await new Promise((r) => setTimeout(r, 300));
   const g = await req(d.port, { path: `/v2/drops/${ID(8)}` });
@@ -144,14 +145,14 @@ test("200 MB cap: Content-Length over the cap -> 413 before reading; a streamed 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cap-"));
   let called = 0;
   const s = createDropServer({ ingest: { ingest: async () => { called++; return { http: 200, body: {} }; }, get: () => null },
-    getStatus: () => ({}), port: 47901, maxBytes: 1000, incomingDir: dir });
+    getStatus: () => ({}), port: 0, maxBytes: 1000, incomingDir: dir });
   await s.listen();
   try {
-    const big = await post(47901, 9, {}, Buffer.alloc(5000));
+    const big = await post(s.port, 9, {}, Buffer.alloc(5000));
     assert.equal(big.status, 413); assert.equal(big.body.code, "TOO_LARGE");
     const chunked = await new Promise((resolve, reject) => {
-      const r = http.request({ host: "127.0.0.1", port: 47901, method: "POST", path: "/v2/drops",
-        headers: { Host: "127.0.0.1:47901", Origin: EXT, "X-Drop-Id": ID(9), "Transfer-Encoding": "chunked" } }, (res) => {
+      const r = http.request({ host: "127.0.0.1", port: s.port, method: "POST", path: "/v2/drops",
+        headers: { Host: `127.0.0.1:${s.port}`, Origin: EXT, "X-Drop-Id": ID(9), "Transfer-Encoding": "chunked" } }, (res) => {
         let t = ""; res.on("data", (c) => (t += c)); res.on("end", () => resolve({ status: res.statusCode, body: JSON.parse(t) }));
       });
       r.on("error", reject);
@@ -165,7 +166,18 @@ test("200 MB cap: Content-Length over the cap -> 413 before reading; a streamed 
 });
 
 test("port in use -> PortInUseError with the device message", async () => {
-  const d = await dev(47902);
+  const d = await dev(0);
   const s = createDropServer({ ingest: {}, getStatus: () => ({}), port: d.port, incomingDir: os.tmpdir() });
   await assert.rejects(s.listen(), (e) => e instanceof PortInUseError && e.code === "PORT_IN_USE" && /Already running on another track/.test(e.message));
+});
+
+test("OPTIONS without an Origin: refused, no Access-Control-Allow-Origin header; stale .part files removed at start", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "parts-"));
+  fs.mkdirSync(path.join(root, "incoming"));
+  fs.writeFileSync(path.join(root, "incoming", "old.1.part"), "x");
+  const d = await dev(0, { root });
+  assert.deepEqual(fs.readdirSync(path.join(root, "incoming")), []);
+  const pre = await req(d.port, { method: "OPTIONS", path: "/v2/drops" });
+  assert.equal(pre.status, 403, "a preflight always carries an Origin; none -> refused");
+  assert.equal(pre.headers["access-control-allow-origin"], undefined, "never 'null'");
 });

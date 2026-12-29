@@ -38,6 +38,15 @@ export function barOf(beats, sig) {
 }
 
 const ID_RE = /^[0-9A-Za-z][0-9A-Za-z-]{7,63}$/;
+
+// The month folder comes from the uuidv7 timestamp, so every retry of one drop gets the same path, even across a
+// month boundary (review minor 2). Other ids go to "other".
+export function monthOf(id) {
+  const hex = String(id).replace(/-/g, "");
+  if (!/^[0-9a-fA-F]{32}$/.test(hex) || hex[12] !== "7") return "other";
+  const d = new Date(parseInt(hex.slice(0, 12), 16));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function createIngest({
@@ -104,15 +113,16 @@ export function createIngest({
       setState(id, "placing");
       const song = await status();
       if (song === null) return errorBody(id, "LIVE_BUSY");
-      const usePos = drop.pos_policy === "record_start" && song.playing && Number.isFinite(drop.at_beats) ? drop.at_beats : "playhead";
+      // D4: a phone drop always goes to the playhead; a Chrome drop recorded while playing goes to its Record beat
+      const usePos = drop.source !== "phone" && drop.pos_policy === "record_start" && song.playing && Number.isFinite(drop.at_beats) ? drop.at_beats : "playhead";
       const req = { id: `${id}.${++attempt}`, mode: "insert", ops: [
         ["find_arrangement_clip_by_path", wavPath],
         flagged.has(id) ? ["reuse_track", flagged.get(id).track_id, flagged.get(id).orig_name, flagged.get(id).orig_color] : ["create_audio_track"],
         ["create_arrangement_clip", "$track", usePos, wavPath], ["set_unwarped", "$clip"], ["readback", {}]] };
       const r = await lom.exec(req, execTimeoutMs);
-      if (r.timed_out) return errorBody(id, "LIVE_BUSY");
+      if (r.timed_out || r.error?.code === "EXPIRED") return errorBody(id, "LIVE_BUSY");
       if (r.status === "error" && r.error?.code === "RECORDING") {
-        if (now() - t0 > recordMaxMs) return errorBody(id, "LIVE_BUSY");
+        if (now() - t0 > recordMaxMs) return errorBody(id, "RECORDING_TOO_LONG");
         setState(id, "waiting_for_recording");
         await sleep(recordPollMs);
         continue;
@@ -126,9 +136,15 @@ export function createIngest({
         file_path: wavPath, trimmed_ms: { head: trim.head_ms, tail: trim.tail_ms }, dur_s: trim.dur_s,
         ...(typeof rb.arranger_visible === "boolean" ? { arranger_visible: rb.arranger_visible } : {}),
       } : null;
+      const code = r.error?.code;
+      if ((r.status === "ok" || r.status === "duplicate") && !fields) return errorBody(id, "LIVE_ERROR", `${r.status} without a track/clip readback`);
       if (r.status === "ok") return { http: 200, body: { id, state: "placed", ...fields } };
       if (r.status === "duplicate") return { http: 200, body: { id, state: "duplicate", ...fields } };
-      const code = r.error?.code;
+      // The clip IS in Live but a readback check differs (e.g. Live moved it): a stored placed outcome with the
+      // actual values and the detail, never LIVE_ERROR (review B1).
+      if (code === "READBACK_MISMATCH" && fields && rb.clip_id) {
+        return { http: 200, body: { id, state: "placed", ...fields, readback_mismatch: r.error.message } };
+      }
       if (code === "WARP_STUCK" || code === "TRACKS_CHANGED") return errorBody(id, code, null, fields ?? {});
       if (code === "CLIP_CREATE_FAILED" || code === "TRACK_CREATE_FAILED") {
         return errorBody(id, "CLIP_CREATE_FAILED", r.error.message, rb.track_index >= 0 ? { track_number: rb.track_index + 1, track_name: rb.track_name } : {});
@@ -139,8 +155,7 @@ export function createIngest({
 
   async function run(drop) {
     const id = drop.drop_id;
-    const created = new Date(now());
-    const ym = `${created.getFullYear()}-${String(created.getMonth() + 1).padStart(2, "0")}`;
+    const ym = monthOf(id);
     const dir = path.join(dropsDir, ym, id);
     const name = friendlyName(drop.title);
     const wavPath = path.join(dir, `${name}.wav`);
@@ -156,12 +171,16 @@ export function createIngest({
     }
     try { trim = trimSilence(buf); }
     catch (e) { if (e instanceof WavError) return errorBody(id, "BAD_AUDIO"); throw e; }
-    if (trim.in_dur_s > MAX_SECONDS + MAX_SLACK_S) return errorBody(id, "TOO_LONG");
     if (trim.silent) return errorBody(id, "SILENT");
+    if (trim.dur_s > MAX_SECONDS + MAX_SLACK_S) return errorBody(id, "TOO_LONG");   // the trimmed length counts
     try {
-      const tmp = `${wavPath}.tmp`;
-      await fs.writeFile(tmp, trim.wav);
-      await fs.rename(tmp, wavPath);
+      // A retry must not replace the file under a clip Live already plays from (review minor 3).
+      const have = await fs.stat(wavPath).catch(() => null);
+      if (!have || have.size !== trim.wav.length) {
+        const tmp = `${wavPath}.tmp`;
+        await fs.writeFile(tmp, trim.wav);
+        await fs.rename(tmp, wavPath);
+      }
     } catch (e) { log("ERROR", `write ${wavPath}: ${e.message}`); return errorBody(id, "DISK"); }
     await fs.rm(drop.file, { force: true }).catch(() => {});
 

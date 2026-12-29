@@ -44,6 +44,16 @@ var MAX_BEATS = 1576800;
 var RED_RGB = 0xFF3636;
 var TRACK_FAILED_NAME = "? capture failed";
 var TOL_BEAT = 1e-6;
+var RED_INDEX = 14;          // Live 12.4.16 palette index of RED_RGB (docs/live-api-notes.md)
+var ABORTED = {};            // id -> true: Node gave up on it (timeout); never start mutating it
+
+// Node sends expires_at (epoch ms): past it, or after "abort <id>", nothing is mutated (EXPIRED). Checked
+// before the first mutation only: once our track exists the insert runs to its end, so no half insert.
+function checkDeadline(ex) {
+    if (ABORTED[ex.id]) { delete ABORTED[ex.id]; fail("EXPIRED", "Node gave up on this request"); }
+    var x = ex.req && ex.req.expires_at;
+    if (typeof x === "number" && now() > x) { fail("EXPIRED", "past its deadline by " + (now() - x) + " ms"); }
+}
 
 var SELF = this;
 
@@ -172,16 +182,16 @@ function songStatus() {
     return st;
 }
 
-// Every pre-existing track: id, name, arrangement clip ids, session clip count (R3).
+// Every pre-existing track's arrangement clip ids (R3), one get per track. The insert only ever adds an
+// arrangement clip on our own track, so that is what could go wrong; session slots and names are not read
+// (cheap on big sets, and no false alarm when the user records in Session view or renames a track).
 function snapshot(exceptId) {
     var ids = trackIds(), out = [];
     for (var i = 0; i < ids.length; i++) {
         if (ids[i] === exceptId) { continue; }
-        var t = api("live_set tracks " + i), arr = "", sc = 0;
-        try { arr = parseIds(t.get("arrangement_clips")).join(","); } catch (e) { arr = "?"; }
-        var n = t.getcount("clip_slots");
-        for (var k = 0; k < n; k++) { if (num(api("live_set tracks " + i + " clip_slots " + k).get("has_clip")) === 1) { sc++; } }
-        out.push(ids[i] + ":" + joinStr(t.get("name")) + ":" + arr + ":" + sc);
+        var arr;
+        try { arr = parseIds(api("live_set tracks " + i).get("arrangement_clips")).join(","); } catch (e) { arr = "-"; }
+        out.push(ids[i] + ":" + arr);
     }
     return out.join("|");
 }
@@ -208,17 +218,30 @@ function mutSet(ex, role, obj, name, v) {
     obj.set(name, v);
 }
 
+// Paths match when they are equal after NFC normalisation, or when both sit in the same ASCII drop folder
+// ".../<drop_id>/<name>.wav" (Live may report the name in NFD, or with a symlink resolved: review B1).
+function nfc(p) { p = String(p); return typeof p.normalize === "function" ? p.normalize("NFC") : p; }
+function dropKey(p) {
+    var parts = String(p).split("/");
+    var dir = parts.length >= 2 ? parts[parts.length - 2] : "";
+    return /^[0-9A-Za-z][0-9A-Za-z-]{7,63}$/.test(dir) ? dir : null;
+}
+function samePath(a, b) {
+    if (a === null || b === null || a === undefined || b === undefined) { return false; }
+    if (nfc(a) === nfc(b)) { return true; }
+    var ka = dropKey(a);
+    return ka !== null && ka === dropKey(b) && /\.wav$/i.test(String(a)) && /\.wav$/i.test(String(b));
+}
+// Scans the newest tracks first (ours are appended at the end); one get per track plus one per audio clip.
 function findArrangementClipByPath(path) {
     var ids = trackIds();
-    for (var t = 0; t < ids.length; t++) {
-        var tr = api("live_set tracks " + t), clips;
-        try { clips = parseIds(tr.get("arrangement_clips")); } catch (e) { continue; }   // group/return tracks
+    for (var t = ids.length - 1; t >= 0; t--) {
+        var clips;
+        try { clips = parseIds(api("live_set tracks " + t).get("arrangement_clips")); } catch (e) { continue; }   // group/return tracks
         for (var k = 0; k < clips.length; k++) {
-            var c = api("id " + clips[k]);
-            var audio = 0;
-            try { audio = num(c.get("is_audio_clip")); } catch (e1) { audio = 0; }
-            if (audio !== 1) { continue; }
-            if (joinStr(c.get("file_path")) === path) { return { track: t, trackId: ids[t], clipId: clips[k] }; }
+            var fp = null;
+            try { fp = joinStr(api("id " + clips[k]).get("file_path")); } catch (e1) { fp = null; }   // MIDI clips have none
+            if (fp && samePath(fp, path)) { return { track: t, trackId: ids[t], clipId: clips[k] }; }
         }
     }
     return null;
@@ -256,6 +279,7 @@ var HANDLERS = {
         }
     },
     create_audio_track: function (ex) {
+        checkDeadline(ex);
         var song = api("live_set");
         var st = songStatus();
         if (st.record_mode === 1 && st.playing) { fail("RECORDING", "Live is recording in the Arrangement"); }
@@ -275,10 +299,12 @@ var HANDLERS = {
                 arr = parseIds(t.get("arrangement_clips"));
                 n = t.getcount("clip_slots");
                 for (var k = 0; k < n; k++) { if (num(api("live_set tracks " + idx + " clip_slots " + k).get("has_clip")) === 1) { sc++; } }
-                ok = joinStr(t.get("name")) === TRACK_FAILED_NAME && arr.length === 0 && sc === 0 && num(t.get("has_audio_input")) === 1;
+                ok = joinStr(t.get("name")) === TRACK_FAILED_NAME && arr.length === 0 && sc === 0 && num(t.get("has_audio_input")) === 1 &&
+                    (num(t.get("color")) === RED_RGB || num(t.get("color_index")) === RED_INDEX);
             } catch (e) { ok = false; }
         }
         if (!ok) { ex.reused = false; return HANDLERS.create_audio_track(ex); }
+        checkDeadline(ex);
         var st = songStatus();
         if (st.record_mode === 1 && st.playing) { fail("RECORDING", "Live is recording in the Arrangement"); }
         ex.trackId = op[1]; ex.trackOwned = true; ex.reused = true;
@@ -331,7 +357,7 @@ var HANDLERS = {
             rb.others_unchanged = snapshot(ex.trackId) === ex.before;
             if (!rb.others_unchanged) { fail("TRACKS_CHANGED", "a track this request did not create changed"); }
         }
-        if (ex.filePath !== null && rb.file_path !== ex.filePath) { fail("READBACK_MISMATCH", "file_path " + rb.file_path); }
+        if (ex.filePath !== null && !samePath(rb.file_path, ex.filePath)) { fail("READBACK_MISMATCH", "file_path " + rb.file_path); }
         if (ex.startBeat !== null && Math.abs(rb.start_beat - ex.startBeat) > TOL_BEAT) {
             fail("READBACK_MISMATCH", "clip at " + rb.start_beat + " beats, asked " + ex.startBeat);
         }
@@ -403,6 +429,7 @@ function finish(ex) {
     if (!ex.song && typeof LiveAPI !== "undefined") { try { ex.song = songStatus(); } catch (e) { /* ignore */ } }
     if (ex.song) { res.song = ex.song; }
     if (ex.rb) { res.readback = ex.rb; }
+    delete ABORTED[ex.id];
     if (ex.flagged) { res.flagged_track = TRACK_FAILED_NAME; if (ex.flaggedFrom) { res.flagged = ex.flaggedFrom; } }
     if (ex.reused !== undefined) { res.reused_track = ex.reused; }
     if (ex.scanMs !== undefined) { res.scan_ms = ex.scanMs; }
@@ -436,10 +463,21 @@ function drain() {
     BUSY = true;
     var job = QUEUE.shift();
     var t = new Task(function () {
-        // deferred: never runs inside an observer callback or the caller's stack
-        runRequest(job.req, function (res) {
-            try { job.done(res); } finally { drain(); }
-        });
+        // deferred: never runs inside an observer callback or the caller's stack. Whatever happens, the job
+        // answers exactly once and the queue moves on (review M2).
+        var answered = false;
+        var answer = function (res) {
+            if (answered) { return; }
+            answered = true;
+            try { job.done(res); } catch (e0) { log("result handler threw: " + e0); }
+            drain();
+        };
+        try { runRequest(job.req, answer); }
+        catch (e) {
+            log("request " + (job.req && job.req.id) + " threw: " + (e && e.message ? e.message : e));
+            answer({ id: job.req && typeof job.req.id === "string" ? job.req.id : "", status: "error", engine: ENGINE, version: VERSION,
+                timing_ms: 0, error: { code: "EXEC_CRASHED", message: String(e && e.message ? e.message : e) } });
+        }
     }, SELF);
     t.schedule(0);
 }
@@ -460,6 +498,8 @@ function exec(json) {
     }
     enqueue(req, emitResult);
 }
+
+function abort(id) { ABORTED[String(id)] = true; }
 
 function ping() {
     var ok = typeof LiveAPI !== "undefined";
@@ -486,5 +526,5 @@ function anything() { log("unknown message '" + messagename + "'"); }
 
 // Node test harness hook (ignored inside Max).
 if (typeof module !== "undefined" && module.exports) {
-    module.exports = { validate: validate, runRequest: runRequest, parseIds: parseIds, deviceDir: deviceDir, OPS: OPS };
+    module.exports = { validate: validate, runRequest: runRequest, parseIds: parseIds, deviceDir: deviceDir, OPS: OPS, samePath: samePath };
 }

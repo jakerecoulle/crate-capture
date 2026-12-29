@@ -106,8 +106,10 @@ export function createDropServer({
     if (!chk.ok) { log("WARN", `403 ${req.method} ${url.pathname}: ${chk.why}`); return refuse(res, req, "", "FORBIDDEN"); }
     const ext = chk.extOrigin;
     if (req.method === "OPTIONS") {
-      res.writeHead(204, { "Access-Control-Allow-Origin": ext ?? "null", "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-        "Access-Control-Allow-Headers": ALLOW_HEADERS, "Access-Control-Max-Age": "600", Vary: "Origin" });
+      const h = { "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": ALLOW_HEADERS,
+        "Access-Control-Max-Age": "600", Vary: "Origin" };
+      if (ext) h["Access-Control-Allow-Origin"] = ext;
+      res.writeHead(204, h);
       return res.end();
     }
     if (req.method === "GET" && url.pathname === "/v2/status") {
@@ -132,6 +134,8 @@ export function createDropServer({
     server,
     get port() { return boundPort; },
     listen() {
+      // leftovers of a crash mid-upload
+      try { for (const f of fs.readdirSync(incomingDir)) if (f.endsWith(".part")) fs.rmSync(path.join(incomingDir, f), { force: true }); } catch { /* none yet */ }
       return new Promise((resolve, reject) => {
         const onErr = (e) => { server.off("listening", onOk); reject(e.code === "EADDRINUSE" ? new PortInUseError(port) : e); };
         const onOk = () => { server.off("error", onErr); boundPort = server.address().port; resolve(boundPort); };

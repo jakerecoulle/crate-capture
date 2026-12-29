@@ -13,7 +13,9 @@ export function supportDir(home = os.homedir()) { return path.join(home, "Librar
 export function writeFixtures(dir) {
   const d = path.join(dir, "spike");
   fs.mkdirSync(d, { recursive: true });
-  const out = { tone3s: path.join(d, "tone-40dBFS-3s-44k.wav"), tone3min: path.join(d, "tone-40dBFS-180s-48k.wav") };
+  const out = { tone3s: path.join(d, "tone-40dBFS-3s-44k.wav"), tone3min: path.join(d, "tone-40dBFS-180s-48k.wav"),
+    toneUnicode: path.join(d, "Café del Mar — Señorita ü.wav".normalize("NFC")) };
+  if (!fs.existsSync(out.toneUnicode)) fs.writeFileSync(out.toneUnicode, tone({ seconds: 3, sampleRate: 44100, dbfs: -40 }));
   if (!fs.existsSync(out.tone3s)) fs.writeFileSync(out.tone3s, tone({ seconds: 3, sampleRate: 44100, dbfs: -40 }));
   if (!fs.existsSync(out.tone3min)) fs.writeFileSync(out.tone3min, tone({ seconds: 180, sampleRate: 48000, dbfs: -40 }));
   return out;
@@ -42,11 +44,14 @@ export function reportMarkdown(r) {
   L.push(`| S2b steps with begin/end_undo_step | ${yn(s.S2b_steps)} (presses match: ${yn(r.manual?.s2b_presses_match_steps)}) |`);
   L.push(`| S3 Live came to front / dropout or CPU red / view scrolled | ${yn(r.manual?.s3_live_came_to_front)} / ${yn(r.manual?.s3_dropout_or_cpu_red)} / ${yn(r.manual?.s3_view_scrolled_to_new_track)} |`);
   L.push(`| S3 create_audio_clip time, 3-min 48 k file | ${yn(s.S3_insert_ms)} ms |`);
+  L.push(`| S6 snapshot / path scan on this set (${r.S6?.tracks ?? "?"} tracks, ${r.S6?.arrangement_clips ?? "?"} clips) | ${yn(s.S6_snapshot_ms)} ms / ${yn(s.S6_path_scan_ms)} ms |`);
+  L.push(`| S7 Live's file_path for a non-ASCII name: exact / NFC-equal / NFD | ${yn(s.S7_path_equal)} / ${yn(s.S7_path_equal_nfc)} / ${yn(r.S7?.path_is_nfd)} |`);
   L.push(`| S5a stopped: clip at the clicked bar 17 (±1 beat) | **${yn(s.S5a)}** |`);
   L.push(`| S5b playing: clip at the Record-time beat (±1 beat) | **${yn(s.S5b)}** |`, "");
   L.push("## Inserts", "", "| Run | Requested | Landed | call ms | returned | diff id | warping init→final | looping final | view | playing | back_to_arr | selected new | others same | ok |",
     "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
-  const all = [...(r.S1 ?? []), ...(r.S3 ?? []), ...(r.S5 ?? []).filter((x) => x.final || x.error), ...(r.S2 ?? []).map((u) => u.insert)];
+  if (r.S7) L.push("", `S7 sent \`${JSON.stringify(r.S7.path_sent)}\`, Live reports \`${JSON.stringify(r.S7.path_live)}\`.`, "");
+  const all = [...(r.S1 ?? []), ...(r.S7 ? [r.S7] : []), ...(r.S3 ?? []), ...(r.S5 ?? []).filter((x) => x.final || x.error), ...(r.S2 ?? []).map((u) => u.insert)];
   for (const x of all) {
     L.push(`| ${x.label} | ${f(x.pos_beats)} | ${x.final ? f(x.final.start_time) : "-"} | ${yn(x.call_ms)} | ${x.returned ?? "-"} | ${(x.diff_ids ?? []).join(",")} |` +
       ` ${x.initial ? x.initial.warping : "-"}→${x.final ? x.final.warping : "-"} | ${x.final ? x.final.looping : "-"} | ${x.before?.focused_view ?? "-"} |` +

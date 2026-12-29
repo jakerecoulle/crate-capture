@@ -1,16 +1,20 @@
 // Node <-> lom.js over the device's exec channel. exec(req, timeoutMs) -> Promise<result>; a timeout resolves
 // {timed_out:true} (the caller turns it into LIVE_BUSY). A late result for a timed-out id is logged and dropped:
 // the next attempt uses a new id, and find_arrangement_clip_by_path catches a late insert as "duplicate".
-export function createLomBridge(send, { log = () => {} } = {}) {
+export function createLomBridge(send, { log = () => {}, abort = () => {}, graceMs = 5000 } = {}) {
   const pending = new Map();
   const timedOut = new Set();
   return {
+    // req.expires_at = now + timeoutMs: lom.js refuses to START mutating after it (EXPIRED). Node waits
+    // timeoutMs + graceMs for the answer, then sends "abort <id>" so a queued request never inserts late.
     exec(req, timeoutMs = 10000) {
+      req = { ...req, expires_at: Date.now() + timeoutMs };
       return new Promise((resolve) => {
         const timer = setTimeout(() => {
           pending.delete(req.id); timedOut.add(req.id);
+          try { abort(req.id); } catch { /* best effort */ }
           resolve({ id: req.id, status: "error", timed_out: true, error: { code: "LIVE_BUSY", message: `no answer from lom.js within ${timeoutMs} ms` } });
-        }, timeoutMs);
+        }, timeoutMs + graceMs);
         pending.set(req.id, { resolve, timer });
         try { send(JSON.stringify(req)); } catch (e) {
           clearTimeout(timer); pending.delete(req.id);

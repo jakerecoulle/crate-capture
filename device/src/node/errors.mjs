@@ -13,6 +13,7 @@ export const ERRORS = {
   TOO_LONG: [413, "Longer than 5:00 — nothing was added.", "Record a shorter clip."],
   BAD_AUDIO: [415, "Couldn't read that audio.", "Record again; if it repeats, report it."],
   LIVE_ERROR: [500, "Live refused the insert", "Retry; if it repeats, report it."],
+  RECORDING_TOO_LONG: [503, "Live was recording for over an hour — nothing was added.", "Stop recording in Live, then Retry."],
 };
 
 // Leader ruling (retry storage): only outcomes with the clip in Live are stored and replayed: placed, duplicate,

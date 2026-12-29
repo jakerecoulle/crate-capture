@@ -21,10 +21,10 @@ export function readConfig(dir = supportDir()) {
 }
 
 export function createDevice({
-  root = defaultRoot(), port = DEFAULT_PORT, lomSend, log = () => {}, allowedOrigins = readConfig().allowed_origins,
+  root = defaultRoot(), port = DEFAULT_PORT, lomSend, lomAbort = () => {}, log = () => {}, allowedOrigins = readConfig().allowed_origins,
   statusPollMs = 1000, ingestOpts = {}, onState = () => {}, onSong = () => {},
 }) {
-  const lom = createLomBridge(lomSend, { log });
+  const lom = createLomBridge(lomSend, { log, abort: lomAbort });
   let song = null, songAt = 0, pollTimer = null, polling = false;
   const ingest = createIngest({ root, lom, log, onState, ...ingestOpts });
   const status = () => ({
@@ -67,7 +67,7 @@ export async function startInMax() {
   const panel = ui.createPanel((widget, text) => Max.outlet("ui", widget, text));
   let dev = null;
   dev = createDevice({
-    lomSend: (json) => Max.outlet("exec", json), log: post,
+    lomSend: (json) => Max.outlet("exec", json), lomAbort: (id) => Max.outlet("abort", id), log: post,
     onState: (e) => { panel.onState(e); if (dev) panel.onWaiting(dev.ingest.waiting().length); },
     onSong: (s) => panel.onSong(s),
   });

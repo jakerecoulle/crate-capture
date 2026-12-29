@@ -65,7 +65,7 @@ test("createDevice: status poll fills live; Live silent for 5 s -> live null", a
   let answer = true, t = 0;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "dev-"));
   let dev = null;
-  dev = createDevice({ root, port: 47903, statusPollMs: 0, allowedOrigins: [],
+  dev = createDevice({ root, port: 0, statusPollMs: 0, allowedOrigins: [],
     lomSend: (json) => { const r = JSON.parse(json); if (answer) setImmediate(() => dev.onLomResult({ id: r.id, status: "ok", song: { tempo: 90, sig: [3, 4], playing: true, song_beats: 9 } })); } });
   await dev.start();
   try {

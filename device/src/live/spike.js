@@ -238,6 +238,35 @@ STEPS = [
             waitContinue("S1b: Live did not switch by itself. Click into Live and press Tab so the Session view shows.", go);
         });
     } },
+    { name: "S7 non-ASCII file name (review B1)", fn: function (done) {
+        if (!FIX.toneUnicode) { skip("S7", "no non-ASCII fixture"); done(); return; }
+        insert("S7 non-ASCII path", FIX.toneUnicode, 40, true, function (r) {
+            var got = r.final ? r.final.file_path : null, want = FIX.toneUnicode;
+            r.path_sent = want; r.path_live = got;
+            r.path_equal = got === want;
+            r.path_equal_nfc = got !== null && typeof got.normalize === "function" ? got.normalize("NFC") === want.normalize("NFC") : null;
+            r.path_is_nfd = got !== null && typeof got.normalize === "function" ? got === got.normalize("NFD") && got !== got.normalize("NFC") : null;
+            R.S7 = r;
+            done();
+        });
+    } },
+    { name: "S6 R3 snapshot + path scan timing (review M1)", fn: function (done) {
+        var ids = trackIds(), t0 = now(), clips = 0, k, i;
+        for (i = 0; i < ids.length; i++) {
+            try { clips += parseIds(api("live_set tracks " + i).get("arrangement_clips")).length; } catch (e) { /* group/return */ }
+        }
+        var snapMs = now() - t0;
+        var t1 = now(), scanned = 0;
+        for (i = ids.length - 1; i >= 0; i--) {
+            var cs = [];
+            try { cs = parseIds(api("live_set tracks " + i).get("arrangement_clips")); } catch (e2) { cs = []; }
+            for (k = 0; k < cs.length; k++) { safe(function () { return joinStr(api("id " + cs[k]).get("file_path")); }); scanned++; }
+        }
+        R.S6 = { tracks: ids.length, arrangement_clips: clips, snapshot_ms: snapMs, path_scan_ms: now() - t1, scanned: scanned,
+            note: "v2 lom.js: one get per track for the snapshot (twice per insert) + one get per arrangement clip for the scan" };
+        log("S6 " + JSON.stringify(R.S6));
+        done();
+    } },
     { name: "S1c playing + S5b drift", fn: function (done) {
         if (!R.env.empty_set) { skip("S1c/S5b", "set not empty"); done(); return; }
         playFor(1000, function () {
@@ -404,6 +433,10 @@ function summarize() {
     out.S5a = s5a ? (s5a.within_1_beat ? "PASS" : "FAIL") : "not run";
     out.S5b = s5b ? (s5b.drift_beats !== null && Math.abs(s5b.drift_beats) <= 1 ? "PASS" : "FAIL") : "not run";
     out.S3_insert_ms = R.S3.length ? R.S3[0].call_ms : null;
+    out.S6_snapshot_ms = R.S6 ? R.S6.snapshot_ms : null;
+    out.S6_path_scan_ms = R.S6 ? R.S6.path_scan_ms : null;
+    out.S7_path_equal = R.S7 ? R.S7.path_equal : null;
+    out.S7_path_equal_nfc = R.S7 ? R.S7.path_equal_nfc : null;
     return out;
 }
 

@@ -13,7 +13,7 @@ import { parseWav, peakAbs } from "../../src/node/wavio.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SPIKE = fs.readFileSync(path.resolve(here, "../../src/live/spike.js"), "utf8");
-const FIX = { tone3s: "/t/tone3s.wav", tone3min: "/t/tone3min.wav" };
+const FIX = { tone3s: "/t/tone3s.wav", tone3min: "/t/tone3min.wav", toneUnicode: "/t/Café ü.wav" };
 
 function drive(fake, { undoSteps = 2 } = {}) {
   const prompts = [], msgs = [];
@@ -49,7 +49,7 @@ function drive(fake, { undoSteps = 2 } = {}) {
   return { prompts, msgs, done };
 }
 
-const files = { [FIX.tone3s]: { lengthSec: 3 }, [FIX.tone3min]: { lengthSec: 180, sampleRate: 48000 } };
+const files = { [FIX.tone3s]: { lengthSec: 3 }, [FIX.tone3min]: { lengthSec: 180, sampleRate: 48000 }, [FIX.toneUnicode]: { lengthSec: 3 } };
 
 test("spike: full run on an empty set, all verdicts computed, report written", () => {
   const fake = new FakeLive({ files, existingTracks: 2 });
@@ -65,6 +65,9 @@ test("spike: full run on an empty set, all verdicts computed, report written", (
   assert.equal(done.summary.S5b, "PASS");
   assert.equal(done.summary.S2_steps, 2);
   assert.equal(done.S1.length, 4);
+  assert.equal(done.S7.path_equal, true);
+  assert.equal(typeof done.S6.snapshot_ms, "number");
+
   assert.equal(done.manual.s3_live_came_to_front, "yes");
   // the two pre-existing tracks are untouched; every playing step ran with our tracks muted at volume 0
   assert.deepEqual(JSON.parse(fake.snapshot()).slice(0, 2), JSON.parse(before).slice(0, 2));
@@ -78,6 +81,8 @@ test("spike: full run on an empty set, all verdicts computed, report written", (
   const md = reportMarkdown(done);
   assert.match(md, /S1 clip lands at pos.*\*\*PASS\*\*/);
   assert.match(md, /S2 visible undo steps per plain insert \| 2/);
+  assert.match(md, /S6 snapshot \/ path scan/);
+  assert.match(md, /S7 Live's file_path/);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "spike-"));
   writeReport(dir, JSON.stringify(done));
   assert.ok(fs.existsSync(path.join(dir, "spike-report.md")) && fs.existsSync(path.join(dir, "spike-report.json")));

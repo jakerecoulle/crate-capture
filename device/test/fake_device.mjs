@@ -34,8 +34,10 @@ export async function startFakeDevice({ port = 47893, root, fake: fakeOpts = {},
   dev = createDevice({
     root, port, log, allowedOrigins: [], statusPollMs: 0, ingestOpts: { gapMs: 20, recordPollMs: 100, ...ingestOpts },
     lomSend: (json) => { if (!hang) setImmediate(() => { h.ctx.messagename = "exec"; h.ctx.exec(json); }); },
+    lomAbort: (id) => { h.ctx.abort(id); },
   });
-  const bound = await dev.start();
+  let bound;
+  try { bound = await dev.start(); } catch (e) { clearInterval(pump); throw e; }   // no stray timer keeps the process alive
   // status for GET /v2/status comes from a poll; keep it fresh in the fake
   await dev.poll();
   const poller = setInterval(() => dev.poll(), 200);

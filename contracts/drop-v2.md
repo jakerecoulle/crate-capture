@@ -69,6 +69,7 @@ Every error body is `{id, code, message, fix}`. The extension shows an unknown c
 | `TOO_LONG` | 413 | Longer than 5:00 — nothing was added. | Record a shorter clip. |
 | `BAD_AUDIO` | 415 | Couldn't read that audio. | Record again; if it repeats, report it. |
 | `LIVE_ERROR` | 500 | Live refused the insert: `<detail>`. | Retry; if it repeats, report it. |
+| `RECORDING_TOO_LONG` | 503 | Live was recording for over an hour — nothing was added. | Stop recording in Live, then Retry. (Added after PR #131 review; leader ack pending.) |
 
 ### Host and Origin (leader ruling 2026-12-29)
 - `Host` must be exactly `127.0.0.1:47823` (the port the device listens on) on every request, else `403 FORBIDDEN`.
@@ -82,3 +83,11 @@ Every error body is `{id, code, message, fix}`. The extension shows an unknown c
 - The device stores and replays (by `X-Drop-Id`, POST and GET) only outcomes where the clip IS in Live: `placed`, `duplicate`, and `WARP_STUCK` (placed but warped).
 - Every other error (no clip placed: `DISK`, `LIVE_BUSY`, `LIVE_ERROR`, `CLIP_CREATE_FAILED`, `SILENT`, `TOO_LONG`, `BAD_AUDIO`, `TRACKS_CHANGED`, ...) is NOT stored. A POST with the same `X-Drop-Id` retries for real; `find_arrangement_clip_by_path` still prevents a second clip. `GET /v2/drops/{id}` returns the last such error until the retry, then the new outcome.
 - On a retry after `CLIP_CREATE_FAILED`, the device reuses its own flagged empty track ("? capture failed") if it is still there and untouched (same name, no clips), restoring its name and colour; otherwise it creates a new track.
+
+### Clarifications after the PR #131 review (2026-12-29)
+- `GET /v2/status` returns `live: null` while lom.js has not answered for 5 s (device loaded, Live busy or still starting). The extension shows "Looking for Live…" then.
+- A clip that IS placed but fails a readback check (for example Live put it at another beat) returns `200 {state:"placed", ...the ACTUAL values, readback_mismatch:"<detail>"}`, and it is stored like any placed drop. It is never `LIVE_ERROR`.
+- Dedupe and readback match a clip's `file_path` by NFC-normalised equality, or by the ASCII drop folder `.../<X-Drop-Id>/<name>.wav`, so an NFD or symlink-resolved path from Live still dedupes.
+- The 5:00 limit (`TOO_LONG`) applies to the length AFTER the silence trim.
+- Phone drops ignore `X-Drop-At`: they always go to the playhead.
+- Internally Node sends lom.js an `expires_at` with each insert and `abort <id>` on a timeout, so a `LIVE_BUSY` answer is never followed by a late clip.
