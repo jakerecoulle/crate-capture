@@ -60,6 +60,21 @@ export function errorCopy(code: string, detail: { message?: string; track_number
       return { say: 'Something unexpected changed — check Undo.', fix: '', retry: false };
     case 'API_MISMATCH':
       return { say: 'Update the Crate Capture device.', fix: 'See SETUP.md in the crate-capture repo.', retry: false };
+    // Leader contract update 2026-12-29 (contracts/drop-v2.md error table)
+    case 'BAD_REQUEST':
+      return { say: "The device didn't understand this take — Save WAV to keep it.", fix: '', retry: false };
+    case 'FORBIDDEN':
+      return { say: "Crate Capture in Live didn't accept this browser — reload the extension", fix: '', retry: false };
+    case 'NOT_FOUND':
+      return { say: 'Live lost track of this take — Retry sends it again.', fix: '', retry: true };
+    case 'TOO_LARGE':
+      return { say: 'That take is too big for Live (over 200 MB).', fix: '', retry: false };
+    case 'TOO_LONG':
+      return { say: 'That take is longer than 5:00 — nothing was added to Live.', fix: '', retry: false };
+    case 'BAD_AUDIO':
+      return { say: "Live couldn't read this audio — Save WAV to keep it.", fix: '', retry: false };
+    case 'LIVE_ERROR':
+      return { say: `Live hit an error placing the clip: ${detail.message ?? 'unknown error'}.`, fix: '', retry: true };
     case 'STREAM_ENDED':
       return { say: COPY.streamEnded, fix: '', retry: false };
     default:

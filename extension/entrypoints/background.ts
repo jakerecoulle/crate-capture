@@ -77,6 +77,18 @@ export default defineBackground(() => {
     else await chrome.storage.local.remove('current');
     await renderBadge();
   }
+  /** A send's progress shows only while that take is the one on screen: a late answer for an older
+   *  take never replaces a newer take's state. */
+  let currentChain: Promise<unknown> = Promise.resolve();
+  function updateCurrent(id: string, phase: Phase) {
+    const run = currentChain.then(async () => {
+      const cur = await getCurrent();
+      if (cur?.id === id) await setCurrent({ id, phase, at: Date.now() });
+      else await renderBadge();
+    });
+    currentChain = run.catch(() => undefined);
+    return run;
+  }
   async function getCurrent(): Promise<Current | undefined> {
     return (await chrome.storage.local.get('current')).current as Current | undefined;
   }
@@ -192,29 +204,30 @@ export default defineBackground(() => {
         return undefined;
       }
       await transition(id, ['waiting', 'failed'], 'sending', { attempts: rec.attempts + 1 });
-      await setCurrent({ id, phase: 'sending', at: Date.now() });
+      if (manual) await setCurrent({ id, phase: 'sending', at: Date.now() });
+      else await updateCurrent(id, 'sending');
       const out = await sendDrop(await deviceBase(), { id, name: rec.name, at_beats: rec.at_beats }, wav, {
-        onProgress: (p: Progress) => void setCurrent({ id, phase: p, at: Date.now() }),
+        onProgress: (p: Progress) => void updateCurrent(id, p),
       });
       const now = Date.now();
       switch (out.kind) {
         case 'placed':
           await transition(id, ['sending'], 'placed', { result: out.result, error: undefined });
-          await setCurrent({ id, phase: 'placed', at: now });
+          await updateCurrent(id, 'placed');
           break;
         case 'landed':
           await transition(id, ['sending'], 'placed', { result: out.result, error: out.error });
-          await setCurrent({ id, phase: 'landed', at: now });
+          await updateCurrent(id, 'landed');
           break;
         case 'offline':
           lastStatus = { at: now, conn: 'offline' };
           await transition(id, ['sending'], 'waiting', { error: out.error });
-          await setCurrent({ id, phase: 'waiting', at: now });
+          await updateCurrent(id, 'waiting');
           break;
         case 'error': {
           const retry = errorCopy(out.error.code).retry;
           await transition(id, ['sending'], retry ? 'failed' : 'final', { error: out.error });
-          await setCurrent({ id, phase: 'error', at: now });
+          await updateCurrent(id, 'error');
           break;
         }
       }

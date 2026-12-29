@@ -1,0 +1,81 @@
+// Every §4 state from one snapshot (lib/popup-state).
+import { describe, expect, it } from 'vitest';
+import { viewFor, type Snapshot } from '../../lib/popup-state';
+
+const NOW = 1_000_000;
+const base: Snapshot = { conn: 'ready', waiting: 0, hotkey: '⌃⇧S', live: { tempo: 120, bar: 33 } };
+const cur = (phase: any, extra: any = {}) => ({ id: 'd1', phase, name: 'Book of Verse', seconds: 18, at: NOW - 100, ...extra });
+
+describe('viewFor', () => {
+  it('connecting', () => {
+    const v = viewFor({ ...base, conn: 'connecting' }, NOW);
+    expect([v.state, v.say]).toEqual(['connecting', 'Looking for Live…']);
+  });
+  it('ready', () => {
+    const v = viewFor(base, NOW);
+    expect([v.state, v.say, v.led, v.rec]).toEqual(['ready', 'Live is listening · 120 BPM · bar 33', 'on', 'record']);
+    expect(v.hint).toBe('Record tab · ⌃⇧S');
+  });
+  it('no hotkey bound: no key shown', () => expect(viewFor({ ...base, hotkey: '' }, NOW).hint).toBe('Record tab'));
+  it('offline: grey/err, fix, Record still works, waiting count', () => {
+    const v = viewFor({ ...base, conn: 'offline', waiting: 1 }, NOW);
+    expect([v.state, v.say, v.sub, v.rec]).toEqual(['offline', "Live isn't listening", 'Open Live and add Crate Capture to any track.', 'record']);
+    expect(v.queued).toBe('1 clip waiting');
+    expect(v.buttons.map((b) => b.id)).toEqual(['tryagain']);
+  });
+  it('recording with timer and level', () => {
+    const v = viewFor({ ...base, recording: { startedAt: NOW - 7900, level: 0.5, quietMs: 0 } }, NOW);
+    expect([v.state, v.say, v.timer, v.rec, v.level]).toEqual(['recording', 'Recording… 0:07', '0:07', 'stop', 0.5]);
+    expect(v.warn).toBeUndefined();
+  });
+  it('silent after 3 s quiet: hint, still recording', () => {
+    const v = viewFor({ ...base, recording: { startedAt: NOW - 5000, level: 0, quietMs: 3000 } }, NOW);
+    expect([v.state, v.warn, v.rec, v.say]).toEqual(['silent', 'Hearing nothing — is the tab playing?', 'stop', 'Recording… 0:05']);
+    expect(viewFor({ ...base, recording: { startedAt: NOW - 5000, level: 0, quietMs: 2999 } }, NOW).state).toBe('recording');
+  });
+  it('recording wins over an old error', () => {
+    expect(viewFor({ ...base, recording: { startedAt: NOW, level: 0, quietMs: 0 }, current: cur('error', { error: { code: 'DISK', message: '' } }) }, NOW).state).toBe('recording');
+  });
+  it('sending / placing: busy Record, notice shown', () => {
+    const s = viewFor({ ...base, current: cur('sending', { notice: 'Stopped at 5:00 (max).' }) }, NOW);
+    expect([s.state, s.say, s.rec, s.sub]).toEqual(['sending', 'Sending to Live…', 'busy', '0:18 · Stopped at 5:00 (max).']);
+    const p = viewFor({ ...base, current: cur('placing') }, NOW);
+    expect([p.state, p.say]).toEqual(['placing', 'Placing in Live…']);
+  });
+  it('placed: held 4 s then ready', () => {
+    const c = cur('placed', { result: { id: 'd1', state: 'placed', track_number: 7, bar: 33 } });
+    const v = viewFor({ ...base, current: c }, NOW);
+    expect([v.state, v.say, v.sub]).toEqual(['placed', 'On track 7 at bar 33', '“Book of Verse”']);
+    expect(viewFor({ ...base, current: { ...c, at: NOW - 4001 } }, NOW).state).toBe('ready');
+  });
+  it('placed: bar from beat_time; Arranger hidden hint', () => {
+    const c = cur('placed', { result: { id: 'd1', state: 'placed', track_number: 2, beat_time: 64, arranger_visible: false } });
+    const v = viewFor({ ...base, current: c }, NOW);
+    expect(v.say).toBe('On track 2 at bar 17');
+    expect(v.sub).toBe('“Book of Verse” · press Tab to see it');
+  });
+  it('waiting_for_recording', () => {
+    const v = viewFor({ ...base, current: cur('waiting_for_recording') }, NOW);
+    expect([v.state, v.say]).toEqual(['waiting_for_recording', 'Live is recording — it drops in when you stop']);
+  });
+  it('waiting: Drop in when Live is back', () => {
+    const v = viewFor({ ...base, waiting: 1, current: cur('waiting') }, NOW);
+    expect([v.state, v.say]).toEqual(['waiting', '1 clip waiting · Drop in']);
+    expect(v.buttons.map((b) => b.id)).toEqual(['dropin']);
+  });
+  it('error: retryable gets Retry + Save WAV', () => {
+    const v = viewFor({ ...base, current: cur('error', { error: { code: 'LIVE_BUSY', message: 'exec timeout' } }) }, NOW);
+    expect([v.state, v.say, v.led]).toEqual(['error', "Live didn't answer — close any open dialog in Live, then Retry.", 'err']);
+    expect(v.buttons.map((b) => b.id)).toEqual(['retry', 'save']);
+  });
+  it('error: final gets OK + Save WAV; landed gets OK only', () => {
+    expect(viewFor({ ...base, current: cur('error', { error: { code: 'SILENT', message: '' } }) }, NOW).buttons.map((b) => b.id)).toEqual(['dismiss', 'save']);
+    const d = viewFor({ ...base, current: cur('landed', { error: { code: 'DUPLICATE', message: '', track_number: 7 } }) }, NOW);
+    expect(d.say).toBe('Already in Live on track 7.');
+    expect(d.buttons.map((b) => b.id)).toEqual(['dismiss']);
+  });
+  it('api mismatch', () => {
+    const v = viewFor({ ...base, conn: 'api' }, NOW);
+    expect([v.state, v.say]).toEqual(['error', 'Update the Crate Capture device.']);
+  });
+});

@@ -158,3 +158,18 @@ describe('noSound (one signal for the popup banner and the badge)', () => {
     expect(shouldReport({ noInput: false, at: 0, noSound: false }, h, 1)).toBe(false);
   });
 });
+
+describe('InputMeter v2: level + quiet run (−60 dBFS)', () => {
+  it('peak since last take, quiet run resets on sound', () => {
+    const m = new InputMeter();
+    m.feed([new Float32Array(128).fill(0.0005)], 128); // below −60 dB: quiet, but not exact zeros
+    expect(m.snapshot().quietFrames).toBe(128);
+    expect(m.snapshot().silentFrames).toBe(0);
+    m.feed([new Float32Array(128).fill(-0.4)], 128);
+    expect(m.snapshot().quietFrames).toBe(0);
+    expect(m.takePeak()).toBeCloseTo(0.4);
+    expect(m.takePeak()).toBe(0);
+    m.feed([], 128);
+    expect(m.snapshot().quietFrames).toBe(128);
+  });
+});

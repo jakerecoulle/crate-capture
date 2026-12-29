@@ -176,9 +176,14 @@ export async function sendDrop(base: string, d: DropHead, wav: ArrayBuffer, o: S
     try {
       const r = await withTimeout(f, `${base}/v2/drops`, { method: 'POST', headers: dropHeaders(d), body: wav }, timeoutMs);
       settled = true;
-      const out = interpret(r.status, await bodyOf(r), progress);
+      const body = await bodyOf(r);
+      const bodyOfOnce = Promise.resolve(body);
+      const out = interpret(r.status, body, progress);
       if (out && out !== 'unknown') return out;
-      if (out === 'unknown') return { kind: 'error', error: { code: 'HTTP_404', message: 'the device has no /v2/drops' }, status: 404 };
+      if (out === 'unknown') {
+        const b = await bodyOfOnce;
+        return { kind: 'error', error: { code: typeof b?.code === 'string' ? b.code : 'NOT_FOUND', message: b?.message ?? 'not found', fix: b?.fix }, status: 404 };
+      }
       timedOut = true; // a 202 to the POST itself: treat like a timeout and poll
     } catch (e) {
       settled = true;
