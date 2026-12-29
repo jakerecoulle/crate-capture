@@ -14,6 +14,8 @@
 //   {id, mode:"insert", ops:[
 //      ["find_arrangement_clip_by_path", "/abs/path.wav"],      // optional, first: already in the set -> "duplicate"
 //      ["create_audio_track"],                                  // Song.create_audio_track(-1): new track at the END
+//   or ["reuse_track", <track_id>, "<orig name>", <orig color>] // retry after CLIP_CREATE_FAILED: our flagged empty
+//                                                              // track if still untouched (else a new track)
 //      ["set_track_name", "$track", "<name>"],                  // optional (D3: the insert path does not send it)
 //      ["create_arrangement_clip", "$track", <beats>|"playhead", "/abs/path.wav"],
 //      ["set_unwarped", "$clip"],                               // warping=0, looping=0, read back 100 ms x 10 -> WARP_STUCK
@@ -93,6 +95,7 @@ function log(s) {
 var OPS = {
     find_arrangement_clip_by_path: { args: ["path"], mode: "insert" },
     create_audio_track:            { args: [], mode: "insert" },
+    reuse_track:                   { args: ["num", "str", "num"], mode: "insert" },
     set_track_name:                { args: ["ref:$track", "str"], mode: "insert" },
     create_arrangement_clip:       { args: ["ref:$track", "pos", "path"], mode: "insert" },
     set_unwarped:                  { args: ["ref:$clip"], mode: "insert" },
@@ -120,6 +123,7 @@ function validate(req) {
         for (var a = 0; a < spec.args.length; a++) {
             var k = spec.args[a], v = op[a + 1];
             var bad = (k === "str" && (typeof v !== "string" || v.length === 0)) ||
+                (k === "num" && (typeof v !== "number" || !isFinite(v))) ||
                 (k === "path" && (typeof v !== "string" || v.charAt(0) !== "/")) ||
                 (k === "pos" && !(v === "playhead" || (typeof v === "number" && isFinite(v)))) ||
                 (k === "obj" && (v === null || typeof v !== "object" || isArr(v))) ||
@@ -132,7 +136,10 @@ function validate(req) {
             path = op[1];
         }
         if (op[0] === "create_arrangement_clip" && path !== null && op[3] !== path) { return "create_arrangement_clip path differs from find_arrangement_clip_by_path"; }
-        if (op[0] === "create_audio_track") { have["$track"] = true; }
+        if (op[0] === "create_audio_track" || op[0] === "reuse_track") {
+            if (have["$track"]) { return "one of create_audio_track / reuse_track"; }
+            have["$track"] = true;
+        }
         if (op[0] === "create_arrangement_clip") { have["$clip"] = true; }
         if (op[0] === "readback" && i !== ops.length - 1) { return "readback must be the last op"; }
     }
@@ -260,6 +267,27 @@ var HANDLERS = {
         if (fresh.length !== 1) { fail("TRACK_CREATE_FAILED", "expected 1 new track, got " + fresh.length); }
         ex.trackId = fresh[0]; ex.trackOwned = true;
     },
+    reuse_track: function (ex, op) {
+        var idx = trackIndex(op[1]), ok = false;
+        if (idx >= 0) {
+            var t = api("live_set tracks " + idx), sc = 0, n = 0, arr = [1];
+            try {
+                arr = parseIds(t.get("arrangement_clips"));
+                n = t.getcount("clip_slots");
+                for (var k = 0; k < n; k++) { if (num(api("live_set tracks " + idx + " clip_slots " + k).get("has_clip")) === 1) { sc++; } }
+                ok = joinStr(t.get("name")) === TRACK_FAILED_NAME && arr.length === 0 && sc === 0 && num(t.get("has_audio_input")) === 1;
+            } catch (e) { ok = false; }
+        }
+        if (!ok) { ex.reused = false; return HANDLERS.create_audio_track(ex); }
+        var st = songStatus();
+        if (st.record_mode === 1 && st.playing) { fail("RECORDING", "Live is recording in the Arrangement"); }
+        ex.trackId = op[1]; ex.trackOwned = true; ex.reused = true;
+        ex.reuseFrom = { track_id: op[1], orig_name: op[2], orig_color: op[3] };
+        ex.before = snapshot(op[1]);
+        var tr = api("id " + op[1]);
+        mutSet(ex, "track", tr, "name", op[2]);
+        mutSet(ex, "track", tr, "color", op[3]);
+    },
     set_track_name: function (ex, op) { mutSet(ex, "track", api("id " + ex.trackId), "name", op[2]); },
     create_arrangement_clip: function (ex, op) {
         var idx = trackIndex(ex.trackId);
@@ -333,6 +361,9 @@ function markFailed(ex) {
     if (!ex.trackOwned || ex.clipOwned) { return; }
     try {
         var t = api("id " + ex.trackId);
+        var orig = joinStr(t.get("name")), col = num(t.get("color"));
+        if (orig !== TRACK_FAILED_NAME) { ex.flaggedFrom = { track_id: ex.trackId, orig_name: orig, orig_color: col }; }
+        else if (ex.reuseFrom) { ex.flaggedFrom = ex.reuseFrom; }
         mutSet(ex, "track", t, "name", TRACK_FAILED_NAME);
         mutSet(ex, "track", t, "color", RED_RGB);
         ex.flagged = true;
@@ -372,7 +403,8 @@ function finish(ex) {
     if (!ex.song && typeof LiveAPI !== "undefined") { try { ex.song = songStatus(); } catch (e) { /* ignore */ } }
     if (ex.song) { res.song = ex.song; }
     if (ex.rb) { res.readback = ex.rb; }
-    if (ex.flagged) { res.flagged_track = TRACK_FAILED_NAME; }
+    if (ex.flagged) { res.flagged_track = TRACK_FAILED_NAME; if (ex.flaggedFrom) { res.flagged = ex.flaggedFrom; } }
+    if (ex.reused !== undefined) { res.reused_track = ex.reused; }
     if (ex.scanMs !== undefined) { res.scan_ms = ex.scanMs; }
     ex.done(res);
 }

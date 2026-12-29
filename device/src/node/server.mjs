@@ -1,0 +1,145 @@
+// The device's HTTP server (B1), contracts/drop-v2.md. Binds 127.0.0.1 only.
+//   GET  /v2/status        -> getStatus()
+//   POST /v2/drops         -> ingest(drop), synchronous; body streamed to <incoming>/<id>.<n>.part (cap 200 MB)
+//   GET  /v2/drops/{id}    -> 200 final | 202 in flight | last error | 404
+//   OPTIONS *              -> CORS preflight for accepted extension origins
+// Host must be exactly 127.0.0.1:<port>. http(s) Origins are refused everywhere; POST needs an extension Origin.
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { errorBody } from "./errors.mjs";
+
+export const DEFAULT_PORT = 47823;
+export const MAX_BYTES = 200 * 1024 * 1024;
+const EXT_ORIGIN = /^chrome-extension:\/\/[a-p]{32}$/;
+const ID_RE = /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/;
+const ALLOW_HEADERS = "Content-Type, X-Drop-Id, X-Drop-Name, X-Drop-Source, X-Drop-At";
+
+export class PortInUseError extends Error {
+  constructor(port) {
+    super("Already running on another track — remove this one.");
+    this.code = "PORT_IN_USE"; this.port = port;
+  }
+}
+
+export function checkRequest({ method, host, origin }, { port, allowedOrigins = [] }) {
+  if (host !== `127.0.0.1:${port}`) return { ok: false, why: `bad Host ${host}` };
+  if (origin === undefined || origin === "") {
+    return method === "GET" ? { ok: true } : { ok: false, why: "missing Origin" };
+  }
+  if (!EXT_ORIGIN.test(origin)) return { ok: false, why: `Origin ${origin} refused` };
+  if (allowedOrigins.length && !allowedOrigins.includes(origin)) return { ok: false, why: `Origin ${origin} not in allowed_origins` };
+  return { ok: true, extOrigin: origin };
+}
+
+export function createDropServer({
+  ingest, getStatus, port = DEFAULT_PORT, maxBytes = MAX_BYTES, allowedOrigins = [], incomingDir, log = () => {},
+}) {
+  let seq = 0;
+  let boundPort = port;
+
+  function send(res, code, body, extOrigin) {
+    const h = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
+    if (extOrigin) { h["Access-Control-Allow-Origin"] = extOrigin; h.Vary = "Origin"; }
+    res.writeHead(code, h);
+    res.end(JSON.stringify(body));
+  }
+  const fail = (res, id, code, extOrigin, detail) => { const e = errorBody(id, code, detail); send(res, e.http, e.body, extOrigin); };
+  // Read (and drop) the body first, so the client sees the answer and not a broken pipe. Bodies are capped.
+  const refuse = (res, req, id, code, ext) => {
+    let n = 0;
+    const answer = () => { if (!res.headersSent) fail(res, id, code, ext); };
+    req.on("data", (c) => { n += c.length; if (n > maxBytes) { res.setHeader("Connection", "close"); answer(); req.destroy(); } });
+    req.on("end", answer);
+    req.on("error", () => {});
+    req.resume();
+  };
+  // Over the cap by Content-Length: answer at once and close; never read 200 MB just to refuse it.
+  const refuseNow = (res, req, id, code, ext) => { res.setHeader("Connection", "close"); fail(res, id, code, ext); res.on("finish", () => req.destroy()); };
+
+  async function handlePost(req, res, ext) {
+    const id = String(req.headers["x-drop-id"] ?? "");
+    if (!ID_RE.test(id)) return refuse(res, req, id, "BAD_REQUEST", ext);
+    let title = String(req.headers["x-drop-name"] ?? "");
+    try { title = decodeURIComponent(title); } catch { /* keep raw */ }
+    const source = String(req.headers["x-drop-source"] ?? "chrome");
+    if (source !== "chrome" && source !== "phone") return refuse(res, req, id, "BAD_REQUEST", ext);
+    const atRaw = req.headers["x-drop-at"];
+    const at = atRaw === undefined || atRaw === "" ? null : Number(atRaw);
+    if (at !== null && !Number.isFinite(at)) return refuse(res, req, id, "BAD_REQUEST", ext);
+    const len = Number(req.headers["content-length"] ?? NaN);
+    if (Number.isFinite(len) && len > maxBytes) return refuseNow(res, req, id, "TOO_LARGE", ext);
+    fs.mkdirSync(incomingDir, { recursive: true });
+    const part = path.join(incomingDir, `${id}.${++seq}.part`);
+    let got = 0, tooBig = false;
+    try {
+      await new Promise((resolve, reject) => {
+        const out = fs.createWriteStream(part);
+        req.on("data", (c) => {
+          got += c.length;
+          if (got > maxBytes && !tooBig) { tooBig = true; req.unpipe(out); out.end(); req.resume(); resolve(); }
+        });
+        req.on("aborted", () => reject(new Error("client aborted")));
+        out.on("error", reject);
+        out.on("finish", resolve);
+        req.pipe(out);
+      });
+    } catch (e) {
+      fs.rmSync(part, { force: true });
+      if (e.message === "client aborted") return;
+      log("ERROR", `receive ${id}: ${e.message}`);
+      return fail(res, id, "DISK", ext);
+    }
+    if (tooBig) { fs.rmSync(part, { force: true }); res.setHeader("Connection", "close"); return fail(res, id, "TOO_LARGE", ext); }
+    if (got === 0) { fs.rmSync(part, { force: true }); return fail(res, id, "BAD_AUDIO", ext); }
+    const r = await ingest.ingest({
+      drop_id: id, source, title, created_at: Date.now(), file: part,
+      pos_policy: at !== null ? "record_start" : "insert_marker", ...(at !== null ? { at_beats: at } : {}),
+    });
+    fs.rmSync(part, { force: true });
+    send(res, r.http, r.body, ext);
+  }
+
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, "http://127.0.0.1");
+    const chk = checkRequest({ method: req.method, host: req.headers.host, origin: req.headers.origin }, { port: boundPort, allowedOrigins });
+    if (!chk.ok) { log("WARN", `403 ${req.method} ${url.pathname}: ${chk.why}`); return refuse(res, req, "", "FORBIDDEN"); }
+    const ext = chk.extOrigin;
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, { "Access-Control-Allow-Origin": ext ?? "null", "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": ALLOW_HEADERS, "Access-Control-Max-Age": "600", Vary: "Origin" });
+      return res.end();
+    }
+    if (req.method === "GET" && url.pathname === "/v2/status") {
+      return Promise.resolve().then(getStatus).then((s) => send(res, 200, s, ext), (e) => fail(res, "", "LIVE_ERROR", ext, e.message));
+    }
+    if (req.method === "POST" && url.pathname === "/v2/drops") {
+      return handlePost(req, res, ext).catch((e) => { log("ERROR", `POST: ${e?.stack ?? e}`); if (!res.headersSent) fail(res, "", "LIVE_ERROR", ext, e.message); });
+    }
+    const m = /^\/v2\/drops\/([^/]+)$/.exec(url.pathname);
+    if (req.method === "GET" && m) {
+      let id = m[1];
+      try { id = decodeURIComponent(id); } catch { /* raw */ }
+      const r = ingest.get(id);
+      return r ? send(res, r.http, r.body, ext) : fail(res, id, "NOT_FOUND", ext);
+    }
+    req.resume();
+    fail(res, "", "NOT_FOUND", ext);
+  });
+  server.requestTimeout = 5 * 60 * 1000;
+
+  return {
+    server,
+    get port() { return boundPort; },
+    listen() {
+      return new Promise((resolve, reject) => {
+        const onErr = (e) => { server.off("listening", onOk); reject(e.code === "EADDRINUSE" ? new PortInUseError(port) : e); };
+        const onOk = () => { server.off("error", onErr); boundPort = server.address().port; resolve(boundPort); };
+        server.once("error", onErr);
+        server.once("listening", onOk);
+        server.listen(port, "127.0.0.1");
+      });
+    },
+    close() { return new Promise((r) => { server.closeAllConnections?.(); server.close(() => r()); }); },
+  };
+}

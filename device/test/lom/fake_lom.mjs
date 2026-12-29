@@ -57,12 +57,12 @@ export class FakeLive {
     // v2 (arrangement inserts): Track.create_audio_clip(path, beats), transport, views
     autoWarp = true, arrangementApi = true, returnsClipId = true, playing = false, songTime = 0, startTime = 0,
     recordMode = 0, metronome = 1, sig = [4, 4], view = "Arranger", arrangerVisible = true, undoApi = false,
-    loopingNever = false, clipCreateError = null, existingClips = 0,
+    loopingNever = false, clipCreateError = null, existingClips = 0, resolveFile = null,
   } = {}) {
     Object.assign(this, { engine, files, tempo, slots, minMarkers, warpingDelayMs, warpingNever, autoBeats,
       refuseRemove, palette, failAdds, nameMaxLen, refuseRegion, initialLooping,
       autoWarp, arrangementApi, returnsClipId, recordMode, metronome, sig, view, arrangerVisible, undoApi,
-      loopingNever, clipCreateError });
+      loopingNever, clipCreateError, resolveFile });
     this.playing = playing; this.songTime0 = songTime; this.playT0 = 0; this.startTime = startTime;
     this.backToArranger = 0; this.selectedTrack = null; this.recordingTracks = new Set();
     this.nextId = 100;
@@ -88,7 +88,7 @@ export class FakeLive {
   startPlaying() { if (!this.playing) { this.songTime0 = this.startTime; this.playT0 = this.time; this.playing = true; } }
   stopPlaying() { if (this.playing) { this.playing = false; this.songTime0 = this.startTime; } }
   putArrangementClip(track, p, beats, fileOverride) {
-    const f = fileOverride ?? this.files[p];
+    const f = fileOverride ?? this.files[p] ?? this.resolveFile?.(p);
     if (!f) return null;
     const B = f.autoBeats ?? this.autoBeats;
     const lenBeats = this.autoWarp ? B : (f.lengthSec / 60) * this.tempo;
