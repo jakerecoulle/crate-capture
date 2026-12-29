@@ -98,15 +98,6 @@ export async function guardCapture<T>(via: MarkedWith, fn: () => Promise<T>): Pr
   }
 }
 
-/** The user-facing text for a failed save, worded by how the capture was triggered (re-review R4). */
-export function failureMessage(f: Pick<CaptureFailure, 'error' | 'marked_with'>): string {
-  const retry =
-    f.marked_with === 'last30'
-      ? 'Press "Save last 30 s" again to retry.'
-      : 'Your in mark is kept: press {shortcut} again to retry while the audio is still in the last 3 minutes.';
-  return `Capture NOT saved (${f.error}). ${retry}`;
-}
-
 // ---- M4: watchdog ----
 
 /** Resolve with the promise's value, or `undefined` after `ms` (calling onTimeout). */

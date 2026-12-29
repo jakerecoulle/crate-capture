@@ -2,40 +2,43 @@
 import { describe, expect, it } from 'vitest';
 import { barOf, clock, COPY, errorCopy } from '../../lib/messages';
 
+// Literal strings from draft-pragmatist §5 and the contracts/drop-v2.md error table: never imported from the code.
 describe('§5 error copy', () => {
-  const cases: [string, Record<string, unknown>, string, boolean][] = [
-    ['OFFLINE', {}, "Live isn't listening", true],
-    ['SILENT', {}, 'That was silent — nothing was added to Live.', false],
-    ['DISK', {}, "Couldn't save the audio on this Mac (disk full?).", true],
-    ['LIVE_BUSY', {}, "Live didn't answer — close any open dialog in Live, then Retry.", true],
-    ['TIMEOUT', {}, "Live didn't answer — close any open dialog in Live, then Retry.", true],
-    ['WARP_STUCK', {}, 'Placed, but Live warped it — turn Warp off in the clip.', false],
-    ['DUPLICATE', { track_number: 7 }, 'Already in Live on track 7.', false],
-    ['CLIP_CREATE_FAILED', { message: 'track is frozen' }, "Live couldn't place the clip: track is frozen.", false],
-    ['TRACKS_CHANGED', {}, 'Something unexpected changed — check Undo.', false],
-    ['API_MISMATCH', {}, 'Update the Crate Capture device.', false],
-    ['STREAM_ENDED', {}, 'Chrome stopped the recording. What was captured is kept.', false],
-    ['BAD_REQUEST', {}, "The device didn't understand this take — Save WAV to keep it.", false],
-    ['FORBIDDEN', {}, "Crate Capture in Live didn't accept this browser — reload the extension", false],
-    ['NOT_FOUND', {}, 'Live lost track of this take — Retry sends it again.', true],
-    ['TOO_LARGE', {}, 'That take is too big for Live (over 200 MB).', false],
-    ['TOO_LONG', {}, 'That take is longer than 5:00 — nothing was added to Live.', false],
-    ['BAD_AUDIO', {}, "Live couldn't read this audio — Save WAV to keep it.", false],
-    ['LIVE_ERROR', { message: 'LOM threw' }, 'Live hit an error placing the clip: LOM threw.', true],
+  const cases: [string, Record<string, unknown>, string, string, boolean][] = [
+    ['OFFLINE', {}, "Live isn't listening", 'Open Live and add Crate Capture to any track.', true],
+    ['SILENT', {}, 'That was silent — nothing was added to Live.', 'Check the tab is playing, then record again.', false],
+    ['DISK', {}, "Couldn't save the audio on this Mac (disk full?).", 'Free some disk space, then Retry.', true],
+    ['LIVE_BUSY', {}, "Live didn't answer — close any open dialog in Live, then Retry.", '', true],
+    ['TIMEOUT', {}, "Live didn't answer — close any open dialog in Live, then Retry.", '', true],
+    ['WARP_STUCK', {}, 'Placed, but Live warped it — turn Warp off in the clip.', '', false],
+    ['DUPLICATE', { track_number: 7 }, 'Already in Live on track 7.', '', false],
+    ['CLIP_CREATE_FAILED', { message: 'track is frozen' }, "Live couldn't place the clip: track is frozen.", 'The empty track is flagged "? capture failed"; delete it, then Retry.', true],
+    ['TRACKS_CHANGED', {}, 'Something unexpected changed — check Undo.', '', false],
+    ['API_MISMATCH', {}, 'Update the Crate Capture device.', 'See SETUP.md in the crate-capture repo.', false],
+    ['STREAM_ENDED', {}, 'Chrome stopped the recording. What was captured is kept.', '', false],
+    ['BAD_REQUEST', {}, "The device didn't understand this take.", 'Update the extension.', false],
+    ['FORBIDDEN', {}, "Crate Capture in Live didn't accept this browser — reload the extension.", 'Only the Crate Capture extension can send.', false],
+    ['NOT_FOUND', {}, 'Live lost track of this take.', 'Send the drop again.', true],
+    ['TOO_LARGE', {}, 'That take is too big for Live (over 200 MB).', 'Record a shorter clip.', false],
+    ['TOO_LONG', {}, 'Longer than 5:00 — nothing was added to Live.', 'Record a shorter clip.', false],
+    ['BAD_AUDIO', {}, "Live couldn't read that audio.", 'Record again; if it repeats, report it.', false],
+    ['LIVE_ERROR', { message: 'LOM threw' }, 'Live refused the insert: LOM threw.', 'Retry; if it repeats, report it.', true],
+    ['CAPTURE_FAILED', { message: "Couldn't record x: denied" }, "Couldn't record x: denied", 'Click Record to try again.', false],
   ];
-  it.each(cases)('%s', (code, detail, say, retry) => {
+  it.each(cases)('%s', (code, detail, say, fix, retry) => {
     const c = errorCopy(code, detail);
     expect(c.say).toBe(say);
+    expect(c.fix).toBe(fix);
     expect(c.retry).toBe(retry);
   });
-  it('offline carries the fix', () => expect(errorCopy('OFFLINE').fix).toBe('Open Live and add Crate Capture to any track.'));
   it('an unknown code shows the device message, never a silent failure', () => {
     expect(errorCopy('NEW_THING', { message: 'Live said no' }).say).toBe('Live said no');
     expect(errorCopy('NEW_THING').say).toBe('Something went wrong (NEW_THING).');
   });
-  it('WARP_STUCK and DUPLICATE are landed', () => {
+  it('WARP_STUCK and DUPLICATE are landed; capture failures have no take', () => {
     expect(errorCopy('WARP_STUCK').landed).toBe(true);
     expect(errorCopy('DUPLICATE').landed).toBe(true);
+    expect(errorCopy('CAPTURE_FAILED').noTake).toBe(true);
   });
 });
 
@@ -55,6 +58,8 @@ describe('§4 state copy', () => {
     expect(COPY.waiting(1)).toBe('1 clip waiting · Drop in');
     expect(COPY.waiting(2)).toBe('2 clips waiting · Drop in');
     expect(COPY.maxLength).toBe('Stopped at 5:00 (max).');
+    expect(COPY.kept(1)).toBe("1 take didn't reach Live");
+    expect(COPY.kept(3)).toBe("3 takes didn't reach Live");
   });
   it('clock', () => {
     expect(clock(0)).toBe('0:00');

@@ -4,7 +4,7 @@
 import { barOf, clock, COPY, errorCopy, PLACED_HOLD_MS, SILENCE_HINT_MS } from './messages';
 import type { DropError, DropResult } from './drops';
 
-export type ConnState = 'connecting' | 'ready' | 'offline' | 'api';
+export type ConnState = 'connecting' | 'ready' | 'offline' | 'api' | 'forbidden';
 export type Phase = 'sending' | 'placing' | 'waiting_for_recording' | 'placed' | 'landed' | 'error' | 'waiting';
 
 export interface Snapshot {
@@ -13,7 +13,10 @@ export interface Snapshot {
   recording?: { startedAt: number; level: number; quietMs: number; tab?: string };
   /** the latest take since the popup's last Record */
   current?: { id: string; phase: Phase; name: string; seconds: number; at: number; result?: DropResult; error?: DropError; notice?: string };
+  /** waiting + failed takes (can be sent: Drop in) */
   waiting: number;
+  /** takes that never reached Live and can't be re-sent (kept until Save WAV / Discard) */
+  kept?: number;
   hotkey: string;
 }
 
@@ -31,7 +34,7 @@ export type StateName =
   | 'error';
 
 export interface Button {
-  id: 'retry' | 'save' | 'dropin' | 'tryagain' | 'dismiss';
+  id: 'retry' | 'save' | 'dropin' | 'tryagain' | 'dismiss' | 'discard' | 'review';
   label: string;
   primary?: boolean;
 }
@@ -102,11 +105,13 @@ export function viewFor(s: Snapshot, now: number): View {
     const r = c.result;
     const bar = r.bar ?? (r.beat_time !== undefined ? barOf(r.beat_time) : undefined);
     const extra = r.arranger_visible === false ? COPY.arrangerHint : '';
+    // m3: never "On track 0": without a track number, say where by name.
+    const known = typeof r.track_number === 'number' && r.track_number > 0;
     return {
       ...base,
       state: 'placed',
-      say: COPY.placed(r.track_number ?? 0, bar ?? 1),
-      sub: [`“${c.name}”`, extra, note].filter(Boolean).join(' · '),
+      say: known ? COPY.placed(r.track_number!, bar ?? 1) : `On a new track “${r.track_name || c.name}”`,
+      sub: [known ? `“${c.name}”` : '', extra, note].filter(Boolean).join(' · '),
       ...conn,
       rec: 'record',
       hint: keyHint(s.hotkey, 'Record another'),
@@ -115,18 +120,26 @@ export function viewFor(s: Snapshot, now: number): View {
   }
   if (c && (c.phase === 'error' || c.phase === 'landed') && c.error) {
     const e = errorCopy(c.error.code, { message: c.error.message, track_number: c.error.track_number ?? c.result?.track_number });
-    const buttons: Button[] = e.retry ? [{ id: 'retry', label: 'Retry', primary: true }, { id: 'save', label: 'Save WAV' }] : [{ id: 'dismiss', label: 'OK', primary: true }, ...(e.landed ? [] : [{ id: 'save' as const, label: 'Save WAV' }])];
+    const fix = e.fix || (e.fixInSay ? '' : c.error.fix || ''); // M2: the device's fix when we have none of our own
+    const buttons: Button[] = e.noTake
+      ? [{ id: 'dismiss', label: 'OK', primary: true }]
+      : e.landed
+        ? [{ id: 'dismiss', label: 'OK', primary: true }]
+        : e.retry
+          ? [{ id: 'retry', label: 'Retry', primary: true }, { id: 'save', label: 'Save WAV' }]
+          : [{ id: 'save', label: 'Save WAV', primary: true }, { id: 'discard', label: 'Discard' }]; // B1: kept until the user decides
+    // m4: a landed clip (DUPLICATE, WARP_STUCK) is safe in Live: amber, not red.
     return {
       ...base,
       state: 'error',
       say: e.say,
-      sub: [e.fix, note].filter(Boolean).join(' · '),
-      led: 'err',
+      sub: [fix, note].filter(Boolean).join(' · '),
+      led: e.landed ? conn.led : 'err',
       ledText: conn.ledText,
       rec: 'record',
       buttons,
       hint: '',
-      look: 'error',
+      look: e.landed ? 'amber' : 'error',
     };
   }
 
@@ -140,12 +153,13 @@ export function viewFor(s: Snapshot, now: number): View {
       rec: 'record',
       hint: keyHint(s.hotkey, 'Record anyway'),
       buttons: [{ id: 'tryagain', label: 'Try again', primary: true }],
-      queued: s.waiting ? `${s.waiting} clip${s.waiting === 1 ? '' : 's'} waiting` : undefined,
+      queued: [s.waiting ? `${s.waiting} clip${s.waiting === 1 ? '' : 's'} waiting` : '', keptLine(s) ?? ''].filter(Boolean).join(' · ') || undefined,
       look: 'error',
     };
   }
-  if (s.conn === 'api') {
-    const e = errorCopy('API_MISMATCH');
+  if (s.conn === 'api' || s.conn === 'forbidden') {
+    // M5: a device that answers 403 is open; "open Live" would loop the user forever.
+    const e = errorCopy(s.conn === 'api' ? 'API_MISMATCH' : 'FORBIDDEN');
     return { ...base, state: 'error', say: e.say, sub: e.fix, ...conn, rec: 'record', hint: keyHint(s.hotkey, 'Record anyway'), look: 'error' };
   }
   if (s.waiting > 0 && s.conn === 'ready') {
@@ -157,7 +171,8 @@ export function viewFor(s: Snapshot, now: number): View {
       ...conn,
       rec: 'record',
       hint: keyHint(s.hotkey, 'Record tab'),
-      buttons: [{ id: 'dropin', label: 'Drop in', primary: true }],
+      buttons: [{ id: 'dropin', label: 'Drop in', primary: true }, ...keptButton(s)],
+      queued: keptLine(s),
       look: 'amber',
     };
   }
@@ -172,9 +187,14 @@ export function viewFor(s: Snapshot, now: number): View {
     ...conn,
     rec: 'record',
     hint: keyHint(s.hotkey, 'Record tab'),
+    buttons: keptButton(s),
+    queued: keptLine(s),
     look: 'idle',
   };
 }
+
+const keptLine = (s: Snapshot) => (s.kept ? COPY.kept(s.kept) : undefined);
+const keptButton = (s: Snapshot): Button[] => (s.kept ? [{ id: 'review', label: 'Review' }] : []);
 
 function connLed(c: ConnState): { led: View['led']; ledText: string } {
   switch (c) {
@@ -184,6 +204,8 @@ function connLed(c: ConnState): { led: View['led']; ledText: string } {
       return { led: 'err', ledText: 'No Live' };
     case 'api':
       return { led: 'err', ledText: 'Old device' };
+    case 'forbidden':
+      return { led: 'err', ledText: 'Refused' };
     default:
       return { led: 'off', ledText: '…' };
   }

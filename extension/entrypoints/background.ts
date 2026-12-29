@@ -4,7 +4,7 @@
 // - Every take lands in the v2 outbox first (lib/drops), then goes to the device (lib/drop-client).
 //   Refused → waiting ("Drop in"); retryable error → failed (Retry); takes older than 10 min never auto-send.
 // - All capture state lives in the offscreen document; this worker may be killed at any time.
-import { getAudio, getDrop, isStale, listDrops, sweep, transition, type DropRecord } from '../lib/drops';
+import { discardDrop, getAudio, getDrop, isStale, listDrops, sweep, transition, type DropRecord } from '../lib/drops';
 import { DEFAULT_DEVICE, getStatus, sendDrop, validDeviceBase, type LiveStatus, type Progress, type SendOutcome } from '../lib/drop-client';
 import { barOf, COPY, errorCopy, STALE_MS } from '../lib/messages';
 import type { ConnState, Phase, Snapshot } from '../lib/popup-state';
@@ -64,10 +64,14 @@ export default defineBackground(() => {
   }
 
   // ---- device status ----
+  let statusSeq = 0;
   async function refreshStatus(force = false) {
     if (!force && lastStatus && Date.now() - lastStatus.at < STATUS_FRESH_MS) return lastStatus;
+    const seq = ++statusSeq;
     const r = await getStatus(await deviceBase());
-    lastStatus = { at: Date.now(), conn: r.ok ? 'ready' : r.code === 'API_MISMATCH' ? 'api' : 'offline', status: r.ok ? r.status : undefined };
+    if (seq !== statusSeq && lastStatus) return lastStatus; // a newer check started: it decides
+    const conn: ConnState = r.ok ? 'ready' : r.code === 'API_MISMATCH' ? 'api' : r.code === 'FORBIDDEN' ? 'forbidden' : 'offline';
+    lastStatus = { at: Date.now(), conn, status: r.ok ? r.status : undefined };
     return lastStatus;
   }
 
@@ -98,7 +102,7 @@ export default defineBackground(() => {
     try {
       const st = await capState().catch(() => ({ armed: false }) as Awaited<ReturnType<typeof capState>>);
       const cur = await getCurrent();
-      const waiting = (await listDrops('waiting')).length;
+      const waiting = (await pendingDrops()).length;
       let text = '';
       let color = '#5A5F69';
       if (st.recording) [text, color] = ['REC', '#F0717A'];
@@ -113,7 +117,16 @@ export default defineBackground(() => {
   }
 
   // ---- arm / record / stop ----
-  async function arm(tabId: number) {
+  /** Takes that never reached Live and can still be sent: "N clips waiting · Drop in" (review B2). */
+  async function pendingDrops() {
+    return (await listDrops()).filter((r) => r.state === 'waiting' || r.state === 'failed');
+  }
+  /** Takes that never reached Live and can't be re-sent (SILENT, BAD_AUDIO…): kept until saved or discarded (B1). */
+  async function keptDrops() {
+    return listDrops('final');
+  }
+
+  async function arm(tabId: number, record?: Record<string, unknown>) {
     const cur = await capState().catch(() => undefined);
     if (cur?.armed && cur.tabId === tabId) return { ok: true, already: true };
     if (failNextStreamId) {
@@ -124,7 +137,7 @@ export default defineBackground(() => {
     try {
       const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
       await ensureOffscreen();
-      const info = await toOffscreen({ type: 'start', streamId, tabId });
+      const info = await toOffscreen({ type: 'start', streamId, tabId, record });
       if (!info.ok) throw new Error(info.error);
       await log('info', 'armed', { tabId, sampleRate: info.sampleRate });
       return info;
@@ -144,16 +157,19 @@ export default defineBackground(() => {
 
   async function record(tabId: number, via: MarkedWith) {
     const tab = await chrome.tabs.get(tabId).catch(() => undefined);
-    // The song position at Record (D4) is read while the tab arms.
-    const [s, a] = await Promise.all([refreshStatus(true), arm(tabId)]);
+    // The song position at Record (D4): a local GET, refused at once when Live is closed.
+    const s = await refreshStatus(true);
+    const live = s.status?.live;
+    const at_beats = live?.playing && typeof live.song_beats === 'number' ? live.song_beats : undefined;
+    const maxSeconds = Number((await chrome.storage.local.get('testMaxSeconds')).testMaxSeconds) || undefined;
+    const opts = { via, name: takeName(tab), at_beats, maxSeconds };
+    // First press on an unarmed tab: the offscreen doc starts the take as soon as the worklet exists (m5).
+    const a = await arm(tabId, opts);
     if (!a.ok) {
       await setFailure('CAPTURE_FAILED', `Couldn't record ${tabLabel(tab)}: ${a.error}`);
       return a;
     }
-    const live = s.status?.live;
-    const at_beats = live?.playing && typeof live.song_beats === 'number' ? live.song_beats : undefined;
-    const maxSeconds = Number((await chrome.storage.local.get('testMaxSeconds')).testMaxSeconds) || undefined;
-    const r = await toOffscreen({ type: 'record', via, name: takeName(tab), at_beats, maxSeconds });
+    const r = a.already ? await toOffscreen({ type: 'record', ...opts }) : { ok: a.recording, phase: a.recording ? 'in' : 'not-armed' };
     if (r.phase === 'in') {
       await setCurrent(undefined);
       await log('info', 'record', { tabId, via, at_beats });
@@ -203,7 +219,8 @@ export default defineBackground(() => {
         await transition(id, ['waiting', 'failed'], 'final', { error: { code: 'AUDIO_MISSING', message: 'the audio is no longer in the outbox' } });
         return undefined;
       }
-      await transition(id, ['waiting', 'failed'], 'sending', { attempts: rec.attempts + 1 });
+      // m7: only the caller that wins the compare-and-set sends.
+      if (!(await transition(id, ['waiting', 'failed'], 'sending', { attempts: rec.attempts + 1 }))) return undefined;
       if (manual) await setCurrent({ id, phase: 'sending', at: Date.now() });
       else await updateCurrent(id, 'sending');
       const out = await sendDrop(await deviceBase(), { id, name: rec.name, at_beats: rec.at_beats }, wav, {
@@ -241,7 +258,7 @@ export default defineBackground(() => {
   /** "Drop in": every waiting take, oldest first (stale ones included: the click is the consent). */
   async function dropIn() {
     const out = [];
-    for (const r of await listDrops('waiting')) out.push(await deliver(r.id, true));
+    for (const r of await pendingDrops()) out.push(await deliver(r.id, true));
     return { ok: true, sent: out.length };
   }
 
@@ -257,11 +274,12 @@ export default defineBackground(() => {
 
   // ---- popup snapshot ----
   async function snapshot(): Promise<Snapshot & { failure?: { code: string; message: string } }> {
-    const [st, s, cur, waitingList] = await Promise.all([capState().catch(() => ({ armed: false }) as any), refreshStatus(), getCurrent(), listDrops('waiting')]);
+    const [st, s, cur, waitingList, kept] = await Promise.all([capState().catch(() => ({ armed: false }) as any), refreshStatus(), getCurrent(), pendingDrops(), keptDrops()]);
     const hotkey = (await chrome.commands.getAll().catch(() => [] as chrome.commands.Command[])).find((c) => c.name === 'mark')?.shortcut ?? '';
     const snap: Snapshot & { failure?: { code: string; message: string } } = {
       conn: s.conn,
       waiting: waitingList.length,
+      kept: kept.length,
       hotkey,
     };
     const live = s.status?.live;
@@ -355,6 +373,20 @@ export default defineBackground(() => {
         case 'dismiss':
           await setCurrent(undefined);
           return { ok: true };
+        case 'discard': {
+          // Only a take that never reached Live and can't be re-sent; the user clicked Discard.
+          const cur = await getCurrent();
+          const rec = cur?.id ? await getDrop(cur.id) : undefined;
+          if (rec?.state === 'final') await discardDrop(rec.id);
+          await setCurrent(undefined);
+          return { ok: true };
+        }
+        case 'review': {
+          // "N takes didn't reach Live · Review": show the oldest kept take with Save WAV / Discard.
+          const [k] = await keptDrops();
+          if (k) await setCurrent({ id: k.id, phase: 'error', at: Date.now() });
+          return { ok: !!k };
+        }
         case 'tryagain':
           await refreshStatus(true);
           return { ok: true };
@@ -402,6 +434,10 @@ export default defineBackground(() => {
       },
       capState,
       renderBadge,
+      clearDrops: async () => {
+        for (const d of await listDrops()) await discardDrop(d.id);
+        await setCurrent(undefined);
+      },
     },
   });
 });

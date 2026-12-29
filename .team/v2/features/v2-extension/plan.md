@@ -30,3 +30,5 @@ Leader ruling (2026-12-29): the six defaults are approved. Status gains `live.so
 ## Tests
 - Unit: messages, popup-state, drop-client, drops, the worklet meter.
 - E2E: the sequence recording → sending → placing → placed; offline → waiting → Drop in; each error code shows its exact text; the silence hint; the max-length auto-stop; the WAV and headers that the fake device receives.
+
+Note for design: the mockups show "Device isn't in this set" as a separate state, but the extension can't tell it apart from a refused connection. Both show the single offline state, whose fix covers both causes (§5 trade-off).

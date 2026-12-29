@@ -108,3 +108,6 @@
 - **F12 assurance minors (Minor):** a beatless tone gets a yellow BPM (should it be red NO_BEATS?); SILENT_INPUT wording is odd on short clips; the service fires real macOS notifications during tests. Check those notifications are silent and opt-in, per the no-sound rule.
 - **F14 minor:** a crashed holder's unacked insert redelivers ~60 s after delivery (could be TTL + 5 s). Owner: F14/F6b author.
 - **M1 follow-up (Minor):** `bpm.warp_bpm` reports 170 while the markers are at 85 after an octave crop. Make the reported value match the markers.
+- **v2 extension follow-up (Minor, review m6):** nothing surfaces unsent v1 takes left in the old `crate-capture` IndexedDB; with the manifest key removed they also sit under the old extension id. Add a SETUP.md note, or a one-off export.
+- **v2 extension follow-up (Minor, bench):** on a 5:00 take, about 2.8 s pass between the device receiving the body and the popup showing "placed". Profile the service worker's response path.
+- **v2 extension follow-up (Minor):** no RSS was measured for the new Take buffer (it is computed at 57.6 MB for 5:00 at 48 kHz). Measure it in the Live gate run.

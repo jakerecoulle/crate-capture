@@ -89,7 +89,7 @@ export function _reset() {
 }
 
 /** Record + audio in one transaction; resolves only once committed. */
-export async function putDrop(rec: DropRecord, wav: ArrayBuffer): Promise<void> {
+export async function putDrop(rec: DropRecord, wav: Blob | ArrayBuffer): Promise<void> {
   const db = await open();
   const tx = db.transaction([RECS, AUDIO], 'readwrite');
   const c = done(tx);
@@ -102,7 +102,7 @@ export async function getDrop(id: string): Promise<DropRecord | undefined> {
   return req((await open()).transaction(RECS).objectStore(RECS).get(id));
 }
 
-export async function getAudio(id: string): Promise<ArrayBuffer | undefined> {
+export async function getAudio(id: string): Promise<Blob | ArrayBuffer | undefined> {
   return req((await open()).transaction(AUDIO).objectStore(AUDIO).get(id));
 }
 
@@ -125,20 +125,32 @@ export async function transition(id: string, from: DropState[], to: DropState, p
   return next;
 }
 
-/** Placed or final drops older than 24 h go (record and audio). Waiting/failed takes are never deleted. */
+/**
+ * Only takes that ARE in Live (placed, incl. DUPLICATE / WARP_STUCK) go after 24 h. A take that never
+ * reached Live (waiting, failed, final) is never deleted automatically: the user saves or discards it (B1).
+ */
 export async function sweep(now = Date.now()): Promise<number> {
   const db = await open();
   let n = 0;
   for (const r of await listDrops()) {
-    if ((r.state === 'placed' || r.state === 'final') && now - r.updated_at > KEEP_MS) {
-      const tx = db.transaction([RECS, AUDIO], 'readwrite');
-      tx.objectStore(RECS).delete(r.id);
-      tx.objectStore(AUDIO).delete(r.id);
-      await done(tx);
+    if (r.state === 'placed' && now - r.updated_at > KEEP_MS) {
+      await removeDrop(db, r.id);
       n++;
     }
   }
   return n;
+}
+
+async function removeDrop(db: IDBDatabase, id: string) {
+  const tx = db.transaction([RECS, AUDIO], 'readwrite');
+  tx.objectStore(RECS).delete(id);
+  tx.objectStore(AUDIO).delete(id);
+  await done(tx);
+}
+
+/** The user's explicit "Discard" on a take that never reached Live. Never called automatically. */
+export async function discardDrop(id: string): Promise<void> {
+  await removeDrop(await open(), id);
 }
 
 /** D5: a take older than 10 min never auto-sends; it waits for "Drop in". */

@@ -1,54 +1,58 @@
-// AudioWorklet that keeps the last N seconds of tab audio in a Float32 ring buffer.
-// Plain JS (served as-is from public/) so it can be loaded with audioWorklet.addModule.
-// The Ring class is exported for unit tests; registerProcessor only exists in the worklet scope.
+// AudioWorklet for v2 takes: a frame counter and input meter while armed, and a Take buffer from Record to
+// Stop only (no always-on ring: review M4). Plain JS (served as-is from public/) so it can be loaded with
+// audioWorklet.addModule. Take and InputMeter are exported for unit tests; registerProcessor only exists
+// in the worklet scope.
 
-export class Ring {
-  /** @param {number} capacity frames  @param {number} channels */
-  constructor(capacity, channels) {
-    this.capacity = capacity;
+/**
+ * v2 take recorder (review M4): buffers from Record only, nothing while idle. Interleaved Int16 in 1-second
+ * chunks, so a 5:00 stereo take at 48 kHz is 57.6 MB and the chunks transfer to the offscreen document
+ * without a copy. Exported for unit tests.
+ */
+export class Take {
+  /** @param {number} sampleRate  @param {number} maxFrames  @param {number} channels */
+  constructor(sampleRate, maxFrames, channels = 2) {
     this.channels = channels;
-    this.data = Array.from({ length: channels }, () => new Float32Array(capacity));
-    /** total frames ever written (monotonic absolute frame counter) */
-    this.total = 0;
+    this.chunkFrames = Math.max(128, Math.round(sampleRate));
+    this.maxFrames = maxFrames;
+    /** @type {Int16Array[]} full chunks */
+    this.chunks = [];
+    this.cur = new Int16Array(this.chunkFrames * channels);
+    this.pos = 0; // frames in cur
+    this.frames = 0;
+    this.peak = 0;
   }
 
-  get oldest() {
-    return Math.max(0, this.total - this.capacity);
+  get full() {
+    return this.frames >= this.maxFrames;
   }
 
-  /** @param {Float32Array[]} chs input channels (may be fewer than this.channels, or empty = silence) @param {number} n */
+  /** @param {Float32Array[]} chs  @param {number} n */
   write(chs, n) {
-    const pos = this.total % this.capacity;
-    const first = Math.min(n, this.capacity - pos);
-    for (let c = 0; c < this.channels; c++) {
-      const dst = this.data[c];
-      const src = chs.length ? chs[Math.min(c, chs.length - 1)] : null;
-      if (!src) {
-        dst.fill(0, pos, pos + first);
-        if (first < n) dst.fill(0, 0, n - first);
-        continue;
+    const nch = this.channels;
+    for (let i = 0; i < n && this.frames < this.maxFrames; i++) {
+      for (let c = 0; c < nch; c++) {
+        const src = chs.length ? chs[Math.min(c, chs.length - 1)] : null;
+        let x = src ? src[i] : 0;
+        const a = x < 0 ? -x : x;
+        if (a > this.peak) this.peak = a;
+        x = x > 1 ? 1 : x < -1 ? -1 : x;
+        this.cur[this.pos * nch + c] = Math.round(x * 0x7fff);
       }
-      dst.set(src.subarray(0, first), pos);
-      if (first < n) dst.set(src.subarray(first, n), 0);
+      this.pos++;
+      this.frames++;
+      if (this.pos === this.chunkFrames) {
+        this.chunks.push(this.cur);
+        this.cur = new Int16Array(this.chunkFrames * nch);
+        this.pos = 0;
+      }
     }
-    this.total += n;
   }
 
-  /** Copy absolute frames [start, end), clamped to what the ring still holds. */
-  read(start, end) {
-    const s = Math.max(start, this.oldest);
-    const e = Math.min(end, this.total);
-    const n = Math.max(0, e - s);
-    const out = [];
-    for (let c = 0; c < this.channels; c++) {
-      const buf = new Float32Array(n);
-      const pos = s % this.capacity;
-      const first = Math.min(n, this.capacity - pos);
-      buf.set(this.data[c].subarray(pos, pos + first), 0);
-      if (first < n) buf.set(this.data[c].subarray(0, n - first), first);
-      out.push(buf);
-    }
-    return { start: s, end: e, channels: out };
+  /** Every recorded frame as interleaved Int16 chunks (the last one trimmed). */
+  finish() {
+    const out = this.chunks.slice();
+    if (this.pos) out.push(this.cur.slice(0, this.pos * this.channels));
+    return { chunks: out, frames: this.frames, peak: this.peak };
   }
 }
 
@@ -116,30 +120,26 @@ export class InputMeter {
 
 if (typeof registerProcessor === 'function') {
   class RingProcessor extends AudioWorkletProcessor {
-    constructor(options) {
+    constructor() {
       super();
-      const seconds = options.processorOptions?.seconds ?? 310;
-      this.ring = new Ring(Math.round(seconds * sampleRate), 2);
+      this.total = 0;
       this.meter = new InputMeter();
+      /** @type {Take | undefined} */
+      this.take = undefined;
       this.port.onmessage = (ev) => {
         const m = ev.data;
         if (m.type === 'mark') {
-          this.port.postMessage({
-            type: 'mark',
-            id: m.id,
-            frame: this.ring.total,
-            oldest: this.ring.oldest,
-            ...this.meter.snapshot(),
-            currentFrame,
-          });
+          this.port.postMessage({ type: 'mark', id: m.id, frame: this.total, ...this.meter.snapshot() });
         } else if (m.type === 'level') {
-          this.port.postMessage({ type: 'level', id: m.id, frame: this.ring.total, peak: this.meter.takePeak(), ...this.meter.snapshot() });
-        } else if (m.type === 'read') {
-          const r = this.ring.read(m.start, m.end);
-          this.port.postMessage(
-            { type: 'read', id: m.id, ...r, ...this.meter.snapshot() },
-            r.channels.map((b) => b.buffer),
-          );
+          this.port.postMessage({ type: 'level', id: m.id, frame: this.total, peak: this.meter.takePeak(), recFrames: this.take?.frames ?? 0, ...this.meter.snapshot() });
+        } else if (m.type === 'rec-start') {
+          this.take = new Take(sampleRate, m.maxFrames, 2);
+          this.port.postMessage({ type: 'rec-start', id: m.id, frame: this.total });
+        } else if (m.type === 'rec-stop') {
+          const t = this.take;
+          this.take = undefined;
+          const r = t ? t.finish() : { chunks: [], frames: 0, peak: 0 };
+          this.port.postMessage({ type: 'rec-stop', id: m.id, frame: this.total, ...r }, r.chunks.map((c) => c.buffer));
         }
       };
     }
@@ -147,7 +147,8 @@ if (typeof registerProcessor === 'function') {
     process(inputs) {
       const input = inputs[0];
       this.meter.feed(input, 128);
-      this.ring.write(input || [], 128);
+      if (this.take) this.take.write(input || [], 128);
+      this.total += 128;
       return true;
     }
   }

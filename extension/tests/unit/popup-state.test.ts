@@ -68,14 +68,54 @@ describe('viewFor', () => {
     expect([v.state, v.say, v.led]).toEqual(['error', "Live didn't answer — close any open dialog in Live, then Retry.", 'err']);
     expect(v.buttons.map((b) => b.id)).toEqual(['retry', 'save']);
   });
-  it('error: final gets OK + Save WAV; landed gets OK only', () => {
-    expect(viewFor({ ...base, current: cur('error', { error: { code: 'SILENT', message: '' } }) }, NOW).buttons.map((b) => b.id)).toEqual(['dismiss', 'save']);
+  it('error: final (never reached Live) gets Save WAV + Discard, and the fix line', () => {
+    const v = viewFor({ ...base, current: cur('error', { error: { code: 'SILENT', message: '' } }) }, NOW);
+    expect(v.buttons.map((b) => b.id)).toEqual(['save', 'discard']);
+    expect(v.sub).toBe('Check the tab is playing, then record again.');
+  });
+  it('landed (DUPLICATE) is amber with OK only', () => {
     const d = viewFor({ ...base, current: cur('landed', { error: { code: 'DUPLICATE', message: '', track_number: 7 } }) }, NOW);
     expect(d.say).toBe('Already in Live on track 7.');
     expect(d.buttons.map((b) => b.id)).toEqual(['dismiss']);
+    expect([d.look, d.led]).toEqual(['amber', 'on']);
+  });
+  it('CLIP_CREATE_FAILED offers Retry (M1)', () => {
+    const v = viewFor({ ...base, current: cur('error', { error: { code: 'CLIP_CREATE_FAILED', message: 'frozen' } }) }, NOW);
+    expect(v.buttons.map((b) => b.id)).toEqual(['retry', 'save']);
+  });
+  it('unknown code: device message and device fix (M2)', () => {
+    const v = viewFor({ ...base, current: cur('error', { error: { code: 'NEW', message: 'Live said no', fix: 'Try turning it off and on' } }) }, NOW);
+    expect([v.say, v.sub]).toEqual(['Live said no', 'Try turning it off and on']);
+  });
+  it('capture failure: OK only (m2)', () => {
+    const v = viewFor({ ...base, current: { id: '', phase: 'error', name: '', seconds: 0, at: NOW, error: { code: 'CAPTURE_FAILED', message: "Couldn't record x: denied" } } }, NOW);
+    expect(v.buttons.map((b) => b.id)).toEqual(['dismiss']);
+    expect(v.sub).toBe('Click Record to try again.');
+  });
+  it('placed without a track number never says "track 0" (m3)', () => {
+    const v = viewFor({ ...base, current: cur('placed', { result: { id: 'd1', state: 'placed', track_name: 'Book' } }) }, NOW);
+    expect(v.say).toBe('On a new track “Book”');
+  });
+  it('forbidden status: the FORBIDDEN copy, not "open Live" (M5)', () => {
+    const v = viewFor({ ...base, conn: 'forbidden' }, NOW);
+    expect([v.state, v.say]).toEqual(['error', "Crate Capture in Live didn't accept this browser — reload the extension."]);
+  });
+  it('kept takes are visible from ready and waiting (B1/B2)', () => {
+    const r = viewFor({ ...base, kept: 2 }, NOW);
+    expect(r.queued).toBe("2 takes didn't reach Live");
+    expect(r.buttons.map((b) => b.id)).toEqual(['review']);
+    const w = viewFor({ ...base, waiting: 1, kept: 1 }, NOW);
+    expect(w.buttons.map((b) => b.id)).toEqual(['dropin', 'review']);
   });
   it('api mismatch', () => {
     const v = viewFor({ ...base, conn: 'api' }, NOW);
     expect([v.state, v.say]).toEqual(['error', 'Update the Crate Capture device.']);
+  });
+});
+
+describe('fix line', () => {
+  it('one-line §5 copies never repeat the device fix', () => {
+    const v = viewFor({ ...base, current: cur('error', { error: { code: 'LIVE_BUSY', message: '', fix: 'Close any open dialog in Live, then Retry.' } }) }, NOW);
+    expect(v.sub).toBe('');
   });
 });

@@ -24,6 +24,7 @@ export async function createFakeDevice(opts = {}) {
     inflight: new Map(), // id → { state }
     rejected: [], // requests refused by the Host/Origin check
     track: 6,
+    forbid: false, // test: every request gets 403 (allow-list excludes this browser)
   };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const send = (res, status, body) => {
@@ -57,6 +58,7 @@ export async function createFakeDevice(opts = {}) {
 
   const server = createServer((req, res) => {
     const origin = req.headers.origin;
+    if (state.forbid) return send(res, 403, { code: 'FORBIDDEN', message: 'Wrong Host or Origin.', fix: 'Only the Crate Capture extension can send.' });
     if (req.headers.host !== `127.0.0.1:${port}` || (origin !== undefined && !origin.startsWith('chrome-extension://'))) {
       state.rejected.push({ host: req.headers.host, origin, url: req.url });
       return send(res, 403, { code: 'FORBIDDEN', message: 'bad Host or Origin', fix: '' });
@@ -162,6 +164,7 @@ export async function createFakeDevice(opts = {}) {
       state.results.clear();
       state.inflight.clear();
       state.status.api = 2;
+      state.forbid = false;
       Object.assign(state.status.live, { playing: false, song_beats: 128, playhead_bar: 33 });
     },
   };

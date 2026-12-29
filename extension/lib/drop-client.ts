@@ -17,12 +17,12 @@ export const WAIT_REC_MAX_MS = 30 * 60_000;
 export interface LiveStatus {
   api: number;
   device_version?: string;
-  live?: { tempo?: number; sig?: [number, number]; playing?: boolean; playhead_bar?: number; song_beats?: number; record_mode?: boolean };
+  live?: { tempo?: number; sig?: [number, number]; playing?: boolean; playhead_bar?: number; song_beats?: number };
   busy?: boolean;
   phone?: unknown;
 }
 
-export type StatusResult = { ok: true; status: LiveStatus } | { ok: false; code: 'OFFLINE' | 'API_MISMATCH'; error: string; status?: LiveStatus };
+export type StatusResult = { ok: true; status: LiveStatus } | { ok: false; code: 'OFFLINE' | 'API_MISMATCH' | 'FORBIDDEN'; error: string; status?: LiveStatus };
 
 export type Progress = 'sending' | 'placing' | 'waiting_for_recording';
 
@@ -94,7 +94,8 @@ export async function getStatus(base: string, f: typeof fetch = fetch, ms = STAT
     const r = await withTimeout(f, `${base}/v2/status`, { cache: 'no-store' }, ms);
     if (!r.ok) {
       // A server that answers but has no /v2 is an older device (api 1).
-      return { ok: false, code: r.status === 404 ? 'API_MISMATCH' : 'OFFLINE', error: `HTTP ${r.status}` };
+      // 403: the device is running but refused this browser (Host/Origin/allow-list): not "open Live" (M5).
+      return { ok: false, code: r.status === 404 ? 'API_MISMATCH' : r.status === 403 ? 'FORBIDDEN' : 'OFFLINE', error: `HTTP ${r.status}` };
     }
     const s = (await r.json()) as LiveStatus;
     if (s?.api !== API_VERSION) return { ok: false, code: 'API_MISMATCH', error: `device api ${s?.api}`, status: s };
@@ -130,7 +131,8 @@ function interpret(status: number, body: any, onProgress?: (p: Progress) => void
     message: typeof body?.message === 'string' ? body.message : `HTTP ${status}`,
     fix: typeof body?.fix === 'string' ? body.fix : undefined,
   };
-  if (error.code === 'WARP_STUCK') return { kind: 'landed', error };
+  // m1: WARP_STUCK's body also says where the clip is (track_number, track_name, bar).
+  if (error.code === 'WARP_STUCK') return { kind: 'landed', result: body?.track_number !== undefined ? (body as DropResult) : undefined, error };
   return { kind: 'error', error, status };
 }
 
@@ -139,7 +141,7 @@ function interpret(status: number, body: any, onProgress?: (p: Progress) => void
  * device moved to "placing". After a 20 s client timeout, poll GET; a 404 there means the device never got
  * it, so POST once more (X-Drop-Id makes a retry safe).
  */
-export async function sendDrop(base: string, d: DropHead, wav: ArrayBuffer, o: SendOpts = {}): Promise<SendOutcome> {
+export async function sendDrop(base: string, d: DropHead, wav: Blob | ArrayBuffer, o: SendOpts = {}): Promise<SendOutcome> {
   const f = o.fetch ?? fetch;
   const sleep = o.sleep ?? realSleep;
   const now = o.now ?? Date.now;

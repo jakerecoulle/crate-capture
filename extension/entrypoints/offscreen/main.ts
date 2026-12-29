@@ -2,21 +2,21 @@
 // ~30 s idle and loses its memory.
 //
 // tab stream → AudioContext → destination (the tab stays audible)
-//                           → ring worklet (310 s, absolute frame counter, level + quiet meter)
-// Record = in mark. Stop (button, hotkey, 5:00 cap, or the tab stream ending) = out mark →
-// [in, out) → 24-bit WAV → v2 outbox (IndexedDB) BEFORE any network call (draft-pragmatist §2).
-import { encodeWav, peakOf } from '../../lib/wav';
-import type { InMark, MarkedWith } from '../../lib/mark';
+//                           → worklet (frame counter + level/quiet meter; a Take buffer from Record only)
+// Record starts the worklet's Take. Stop (button, hotkey, 5:00 cap, or the tab stream ending) ends it →
+// header + Int16 chunks → 16-bit WAV Blob → v2 outbox (IndexedDB) BEFORE any network call (§2).
+// Idle memory is ~0; a 5:00 take is 57.6 MB at 48 kHz (review M4, leader ruling: int16 is fine).
+import { wavHeader } from '../../lib/wav';
+import type { MarkedWith } from '../../lib/mark';
 import { getAudio, getDrop, putDrop, type DropRecord } from '../../lib/drops';
 import { uuidv7 } from '../../lib/uuidv7';
 import { log } from '../../lib/log';
-import { guardCapture, markLatencyMs, startWatchdog } from '../../lib/capture-guard';
+import { createSerialQueue, guardCapture, startWatchdog } from '../../lib/capture-guard';
 import { createRingClient, RING_READ_TIMEOUT_MS, type RingClient } from '../../lib/ring-client';
-import { createMarkController } from '../../lib/mark-controller';
 import { checkDurability } from '../../lib/storage';
 import { MAX_SECONDS } from '../../lib/messages';
 
-const RING_SECONDS = 310; // ≥ the 5:00 cap plus margin
+type TakeOpts = { via: MarkedWith; name: string; at_beats?: number; maxSeconds?: number };
 let ctx: AudioContext | undefined;
 let node: AudioWorkletNode | undefined;
 let stream: MediaStream | undefined;
@@ -33,19 +33,7 @@ function ask<T = any>(msg: { type: string } & Record<string, unknown>, timeoutMs
   return ring.query<T>(msg, timeoutMs);
 }
 
-function latencyFor(offsetMs: number): number {
-  if (!ctx) return 0;
-  return markLatencyMs({ outputLatency: (ctx as AudioContext & { outputLatency?: number }).outputLatency, baseLatency: ctx.baseLatency }, offsetMs);
-}
-
-let pendingNotice: string | undefined; // why the current stop happens (MAX_LENGTH, STREAM_ENDED)
-
-const marks = createMarkController({
-  ring: () => (ctx ? ring : undefined),
-  sampleRate: () => ctx!.sampleRate,
-  latencyFor,
-  capture: (im, frame, via) => capture(im!, frame, via),
-});
+const serial = createSerialQueue(); // Record / Stop / auto-stop never interleave
 
 function toBackground(msg: Record<string, unknown>) {
   return chrome.runtime.sendMessage({ target: 'background', ...msg }).catch(() => undefined);
@@ -57,12 +45,12 @@ async function streamEnded(reason: string) {
   const tabId = armedTabId;
   void log('error', 'CAPTURE_STREAM_ENDED', { tabId, reason });
   let r: any;
-  if (take) r = await endTake('STREAM_ENDED', 'hotkey').catch((e) => ({ ok: false, error: String(e) }));
+  if (take) r = await endTake('STREAM_ENDED').catch((e) => ({ ok: false, phase: 'failed', code: 'STREAM_ENDED', message: String(e) }));
   stop();
   void toBackground({ type: 'stream-ended', tabId, reason, take: r });
 }
 
-async function start(m: { streamId: string; tabId: number }) {
+async function start(m: { streamId: string; tabId: number; record?: TakeOpts }) {
   const next = await navigator.mediaDevices.getUserMedia({
     audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: m.streamId } } as any,
     video: false,
@@ -78,7 +66,6 @@ async function start(m: { streamId: string; tabId: number }) {
     numberOfOutputs: 0,
     channelCount: 2,
     channelCountMode: 'explicit',
-    processorOptions: { seconds: RING_SECONDS },
   });
   const client = createRingClient(node.port);
   ring = client;
@@ -86,6 +73,8 @@ async function start(m: { streamId: string; tabId: number }) {
   src.connect(ctx.destination); // tab capture mutes the tab locally; route it back so it stays audible
   src.connect(node);
   armedTabId = m.tabId;
+  // First press (review m5): the take starts as soon as the worklet exists, not after the ring check.
+  const rec = m.record ? await record(m.record) : undefined;
   const track = stream.getAudioTracks()[0];
   track.addEventListener('ended', () => void streamEnded('track ended'));
   const startupMs = await waitForRing(5000);
@@ -95,7 +84,7 @@ async function start(m: { streamId: string; tabId: number }) {
     onEnded: (reason) => void streamEnded(`${reason} (AudioContext ${ctx?.state})`),
   });
   const durability = await checkDurability(navigator.storage, true);
-  return { ok: true, tabId: armedTabId, sampleRate: ctx.sampleRate, startupMs, durability };
+  return { ok: true, tabId: armedTabId, sampleRate: ctx.sampleRate, startupMs, durability, recording: rec?.phase === 'in' };
 }
 
 /** Wait until the ring advances at real-time speed (CI's PulseAudio starts late and in bursts). */
@@ -132,7 +121,6 @@ function stop() {
   void ctx?.close();
   ctx = node = src = testInput = stream = undefined;
   armedTabId = undefined;
-  marks.reset();
 }
 
 async function status() {
@@ -141,7 +129,7 @@ async function status() {
     armed: !!ctx,
     tabId: armedTabId,
     sampleRate: ctx?.sampleRate,
-    recording: take && marks.inMark ? { startedAt: take.startedAt, name: take.name, maxSeconds: take.maxSeconds } : undefined,
+    recording: take ? { startedAt: take.startedAt, name: take.name, maxSeconds: take.maxSeconds } : undefined,
   };
 }
 
@@ -154,47 +142,38 @@ async function level() {
   return { ok: true, peak: r.peak, quietMs };
 }
 
-async function record(m: { via: MarkedWith; name: string; at_beats?: number; maxSeconds?: number }) {
-  if (!ctx) return { ok: false, phase: 'not-armed' };
-  if (marks.inMark) return { ok: true, phase: 'already-recording' };
-  const r: any = await marks.mark(m.via, Date.now(), 0);
-  if (r.phase !== 'in') return r;
-  const maxSeconds = m.maxSeconds && m.maxSeconds > 0 ? Math.min(m.maxSeconds, MAX_SECONDS) : MAX_SECONDS;
-  take = { name: m.name, at_beats: m.at_beats, startedAt: Date.now(), maxSeconds };
-  take.timer = setTimeout(() => {
-    // The 5:00 cap: stop and send as normal, with the note (§5).
-    void endTake('MAX_LENGTH', m.via).then((t) => toBackground({ type: 'take', take: t }));
-  }, maxSeconds * 1000);
-  return r;
+function record(m: TakeOpts) {
+  return serial(async () => {
+    if (!ctx) return { ok: false, phase: 'not-armed' };
+    if (take) return { ok: true, phase: 'already-recording' };
+    const maxSeconds = m.maxSeconds && m.maxSeconds > 0 ? Math.min(m.maxSeconds, MAX_SECONDS) : MAX_SECONDS;
+    const r = await ask<{ frame: number }>({ type: 'rec-start', maxFrames: Math.round(maxSeconds * ctx.sampleRate) });
+    take = { name: m.name, at_beats: m.at_beats, startedAt: Date.now(), maxSeconds };
+    // The 5:00 cap: stop and send as normal, with the note (§5). The worklet also stops writing at the cap.
+    take.timer = setTimeout(() => void endTake('MAX_LENGTH').then((t) => toBackground({ type: 'take', take: t })), maxSeconds * 1000 + 50);
+    return { ok: true, phase: 'in', frame: r.frame };
+  });
 }
 
-async function endTake(notice: string | undefined, via: MarkedWith) {
-  if (!ctx || !marks.inMark) return { ok: false, phase: 'not-recording' };
-  pendingNotice = notice;
-  try {
-    return await marks.mark(via, Date.now(), 0);
-  } finally {
-    pendingNotice = undefined;
-  }
+function endTake(notice?: string) {
+  return serial(async () => {
+    if (!ctx || !take) return { ok: false, phase: 'not-recording' };
+    const t = take;
+    if (t.timer) clearTimeout(t.timer);
+    const r = await guardCapture('hotkey', () => saveTake(t, notice));
+    if ('code' in r && r.phase === 'failed') {
+      void log('error', r.code, { error: r.error });
+      return { ...r, message: `The take was NOT saved (${r.error}).` };
+    }
+    return r;
+  });
 }
 
-async function capture(im: InMark, outFrame: number, via: MarkedWith) {
-  const notice = pendingNotice;
-  const r = await guardCapture(via, () => captureInner(im, outFrame, notice));
-  if ('code' in r && r.phase === 'failed') {
-    void log('error', r.code, { error: r.error });
-    return { ...r, message: `The take was NOT saved (${r.error}).` };
-  }
-  return r;
-}
-
-async function captureInner(im: InMark, outFrame: number, notice: string | undefined) {
+async function saveTake(t: NonNullable<typeof take>, notice: string | undefined) {
   const sr = ctx!.sampleRate;
-  const t = take!;
-  if (t.timer) clearTimeout(t.timer);
-  const end = Math.min(outFrame, im.frame + Math.round(t.maxSeconds * sr));
-  const r = await ask<{ start: number; end: number; channels: Float32Array[] }>({ type: 'read', start: im.frame, end }, RING_READ_TIMEOUT_MS);
-  const wav = encodeWav(r.channels, sr, 24);
+  const r = await ask<{ chunks: Int16Array<ArrayBuffer>[]; frames: number; peak: number }>({ type: 'rec-stop' }, RING_READ_TIMEOUT_MS);
+  take = undefined; // the worklet has handed the take over; a later failure must not leave it "recording"
+  const wav = new Blob([wavHeader(r.frames, 2, sr, 16), ...r.chunks], { type: 'audio/wav' });
   const now = Date.now();
   const rec: DropRecord = {
     id: uuidv7(),
@@ -203,26 +182,26 @@ async function captureInner(im: InMark, outFrame: number, notice: string | undef
     created_at: now,
     updated_at: now,
     at_beats: t.at_beats,
-    seconds: (r.end - r.start) / sr,
-    peak: peakOf(r.channels),
-    bytes: wav.byteLength,
+    seconds: r.frames / sr,
+    peak: r.peak,
+    bytes: wav.size,
     sample_rate: sr,
     attempts: 0,
-    notice: notice ?? (end < outFrame ? 'MAX_LENGTH' : undefined),
+    notice: notice ?? (r.frames >= Math.round(t.maxSeconds * sr) ? 'MAX_LENGTH' : undefined),
   };
   await putDrop(rec, wav); // durable BEFORE any send
-  take = undefined;
-  return { ok: true, phase: 'out', drop: rec, clamped: r.start > im.frame };
+  return { ok: true, phase: 'out', drop: rec };
 }
 
 async function regionWav(id: string) {
   const rec = await getDrop(id);
   const wav = await getAudio(id);
   if (!rec || !wav) return { ok: false, error: 'take not in the outbox any more' };
-  const url = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
+  const blob = wav instanceof Blob ? wav : new Blob([wav], { type: 'audio/wav' });
+  const url = URL.createObjectURL(blob);
   blobUrls.push(url);
   while (blobUrls.length > 8) URL.revokeObjectURL(blobUrls.shift()!);
-  return { ok: true, url, bytes: wav.byteLength, name: rec.name };
+  return { ok: true, url, bytes: blob.size, name: rec.name };
 }
 
 /** Test hooks feed the worklet ONLY (never ctx.destination): no sound ever reaches the speakers. */
@@ -269,7 +248,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       case 'record':
         return record(msg);
       case 'end':
-        return endTake(undefined, msg.via ?? 'popup');
+        return endTake();
       case 'regionWav':
         return regionWav(String(msg.id));
       case 'test-source':

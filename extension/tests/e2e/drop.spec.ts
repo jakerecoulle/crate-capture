@@ -4,17 +4,18 @@
 // Asserts the popup's state sequence and every §5 message, word for word.
 import { chromium, expect, test, type BrowserContext, type Page, type Worker } from '@playwright/test';
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { decodeWav } from '../../lib/wav';
-import { errorCopy } from '../../lib/messages';
+import { unpackedId } from './ext-id';
 import { UUIDV7_RE } from '../../lib/uuidv7';
 import { peakFrequency } from './signal';
 import { createFakeDevice } from './fake_device.mjs';
 
 const EXT = resolve(import.meta.dirname, '../../.output/chrome-mv3');
-const EXT_ID = 'kgbhjcpfldnmldjocipmbjbfhdpebhef';
+let EXT_ID = ''; // no manifest key: computed from the build path, checked against the worker URL
 const HEADLESS = process.env.HEADED !== '1';
 const TITLE = 'Book of Verse / test ✨';
 
@@ -68,6 +69,7 @@ test.beforeAll(async () => {
   });
   await new Promise<void>((r) => page.listen(0, '127.0.0.1', r));
   pageBase = `http://127.0.0.1:${(page.address() as any).port}`;
+  EXT_ID = unpackedId(EXT);
   userDir = mkdtempSync(join(tmpdir(), 'cc-v2-profile-')); // never the user's Chrome profile
   ctx = await chromium.launchPersistentContext(userDir, {
     channel: 'chromium',
@@ -95,6 +97,7 @@ test.afterAll(async () => {
 test.beforeEach(async () => {
   dev.reset();
   await cc('setMaxSeconds', 0);
+  await cc('clearDrops'); // each test starts with an empty outbox
   await popup.evaluate(() => ((window as any).__states = []));
   await popup.evaluate(() => chrome.runtime.sendMessage({ target: 'background', type: 'dismiss' }));
 });
@@ -138,7 +141,7 @@ test('record → sending → placing → placed → ready; WAV, headers, Host/Or
   expect(dev.state.rejected).toEqual([]);
   const wav = decodeWav(r.body);
   const secs = wav.channels[0].length / wav.sampleRate;
-  expect(wav.bitDepth).toBe(24);
+  expect(wav.bitDepth).toBe(16); // v2 takes are Int16 (review M4, leader ruling)
   expect(secs).toBeGreaterThan(1.2);
   expect(secs).toBeLessThan(2.6);
   const mid = Math.floor(wav.channels[0].length / 2);
@@ -189,8 +192,8 @@ test('stale take (> 10 min) never auto-sends; Drop in sends it', async () => {
   await dev.down();
   await take(400);
   await waitState('offline');
+  const d = await until(async () => (await cc<any[]>('drops')).find((x) => x.state === 'waiting'), 5000, 'take waiting');
   await dev.up();
-  const [d] = (await cc<any[]>('drops')).filter((x) => x.state === 'waiting');
   await cc('ageDrop', d.id, 11 * 60_000);
   expect(await cc('deliver', d.id)).toBeUndefined();
   expect(dev.state.received).toHaveLength(0);
@@ -248,30 +251,35 @@ test('stream ended mid-take: the partial take is kept and sent', async () => {
   expect(decodeWav(dev.state.received[0].body).channels[0].length).toBeGreaterThan(0);
 });
 
-// Every §5 device error, rendered word for word, with Retry only where it can help.
-const ERRORS: [string, number, string?][] = [
-  ['DISK', 507],
-  ['LIVE_BUSY', 503],
-  ['WARP_STUCK', 500],
-  ['CLIP_CREATE_FAILED', 500, 'track is frozen'],
-  ['TRACKS_CHANGED', 500],
-  ['BAD_REQUEST', 400],
-  ['FORBIDDEN', 403],
-  ['NOT_FOUND', 404],
-  ['TOO_LARGE', 413],
-  ['TOO_LONG', 413],
-  ['BAD_AUDIO', 415],
-  ['LIVE_ERROR', 500, 'LOM threw'],
-  ['SOMETHING_NEW', 500, 'A brand new failure'],
+// Every device error from the contract table, with the exact §5 copy written HERE (never imported from the
+// code under test, review M3) and the contract's fix sent by the device.
+//          code                  HTTP  device message                 device fix                                       say (screen)                                                         sub (screen)                                                         retry
+const ERRORS: [string, number, string, string, string, string, boolean][] = [
+  ['SILENT', 422, 'all silent', 'Check the tab is playing, then record again.', 'That was silent — nothing was added to Live.', 'Check the tab is playing, then record again.', false],
+  ['DISK', 507, 'ENOSPC', 'Free some disk space, then Retry.', "Couldn't save the audio on this Mac (disk full?).", 'Free some disk space, then Retry.', true],
+  ['LIVE_BUSY', 503, "Live didn't answer.", 'Close any open dialog in Live, then Retry.', "Live didn't answer — close any open dialog in Live, then Retry.", '', true],
+  ['WARP_STUCK', 500, 'Placed, but Live warped it.', 'Turn Warp off in the clip.', 'Placed, but Live warped it — turn Warp off in the clip.', '', false],
+  ['CLIP_CREATE_FAILED', 500, 'track is frozen', 'The empty track is flagged "? capture failed"; delete it, then Retry.', "Live couldn't place the clip: track is frozen.", 'The empty track is flagged "? capture failed"; delete it, then Retry.', true],
+  ['TRACKS_CHANGED', 500, 'Something unexpected changed in your set.', 'Check Undo in Live.', 'Something unexpected changed — check Undo.', '', false],
+  ['BAD_REQUEST', 400, 'Missing or bad X-Drop-Id / headers.', 'Update the extension.', "The device didn't understand this take.", 'Update the extension.', false],
+  ['FORBIDDEN', 403, 'Wrong Host or Origin.', 'Only the Crate Capture extension can send.', "Crate Capture in Live didn't accept this browser — reload the extension.", 'Only the Crate Capture extension can send.', false],
+  ['NOT_FOUND', 404, 'Unknown drop id.', 'Send the drop again.', 'Live lost track of this take.', 'Send the drop again.', true],
+  ['TOO_LARGE', 413, 'The body is over 200 MB.', 'Record a shorter clip.', 'That take is too big for Live (over 200 MB).', 'Record a shorter clip.', false],
+  ['TOO_LONG', 413, 'Longer than 5:00 — nothing was added.', 'Record a shorter clip.', 'Longer than 5:00 — nothing was added to Live.', 'Record a shorter clip.', false],
+  ['BAD_AUDIO', 415, "Couldn't read that audio.", 'Record again; if it repeats, report it.', "Live couldn't read that audio.", 'Record again; if it repeats, report it.', false],
+  ['LIVE_ERROR', 500, 'LOM threw', 'Retry; if it repeats, report it.', 'Live refused the insert: LOM threw.', 'Retry; if it repeats, report it.', true],
+  ['SOMETHING_NEW', 500, 'A brand new failure', 'Do the new thing.', 'A brand new failure', 'Do the new thing.', true],
 ];
-for (const [code, status, message] of ERRORS) {
-  test(`error ${code}: exact message`, async () => {
-    dev.next({ kind: 'error', status, code, message: message ?? code.toLowerCase(), fix: '' });
+for (const [code, status, message, fix, say, sub, retry] of ERRORS) {
+  test(`error ${code}: exact copy and fix`, async () => {
+    dev.next({ kind: 'error', status, code, message, fix });
     await take(300);
     await waitState('error');
-    const want = errorCopy(code, { message: message ?? code.toLowerCase() });
-    expect(await popup.locator('#say').innerText()).toBe(want.say);
-    await expect(popup.locator('[data-act="retry"]')).toHaveCount(want.retry ? 1 : 0);
+    expect(await popup.locator('#say').innerText()).toBe(say);
+    // §5's one-line copies (LIVE_BUSY, WARP_STUCK, TRACKS_CHANGED) already hold the fix: no sub line.
+    if (sub) expect(await popup.locator('#sub').innerText()).toBe(sub);
+    else await expect(popup.locator('#sub')).toHaveCount(0);
+    await expect(popup.locator('[data-act="retry"]')).toHaveCount(retry ? 1 : 0);
   });
 }
 
@@ -304,11 +312,86 @@ test('Retry after DISK re-sends the same X-Drop-Id and lands', async () => {
   expect(ids[0]).toBe(ids[1]);
 });
 
+test('B1: a take that never reached Live is kept: Save WAV / Discard, and "Review" after a new take', async () => {
+  dev.next({ kind: 'error', status: 415, code: 'BAD_AUDIO', message: 'bad', fix: '' }, { kind: 'ok' });
+  await take(300);
+  await waitState('error');
+  await expect(popup.locator('[data-act="save"]')).toHaveCount(1);
+  await expect(popup.locator('[data-act="discard"]')).toHaveCount(1);
+  const bad = dev.state.received[0].headers['x-drop-id'];
+  await take(300); // a new take must not strand the first one
+  await waitState('placed');
+  await waitState('ready', 7000);
+  expect(await screenText()).toContain("1 take didn't reach Live");
+  expect((await cc<any[]>('drops')).find((d) => d.id === bad)?.state).toBe('final');
+  await popup.locator('[data-act="review"]').click();
+  await waitState('error');
+  expect(await popup.locator('#say').innerText()).toBe("Live couldn't read that audio.");
+  await popup.locator('[data-act="discard"]').click();
+  await until(async () => !(await cc<any[]>('drops')).some((d) => d.id === bad), 4000, 'discard');
+  await waitState('ready');
+  expect(await screenText()).not.toContain("didn't reach Live");
+});
+
+test('B2: a failed take is not stranded by a new recording: counted, Drop in sends it', async () => {
+  dev.next({ kind: 'error', status: 503, code: 'LIVE_BUSY', message: 'busy', fix: '' }, { kind: 'ok' }, { kind: 'ok' });
+  await take(300);
+  await waitState('error');
+  const failed = dev.state.received[0].headers['x-drop-id'];
+  await take(300);
+  await waitState('placed');
+  await waitState('waiting', 7000);
+  expect((await screenText()).replace(/\s+/g, ' ')).toContain('1 clip waiting · Drop in');
+  expect(await sw.evaluate(() => chrome.action.getBadgeText({}))).toBe('1');
+  await popup.locator('[data-act="dropin"]').click();
+  await waitState('placed');
+  expect(dev.state.received.map((r: any) => r.headers['x-drop-id'])).toContain(failed);
+  expect((await cc<any[]>('drops')).find((d) => d.id === failed)?.state).toBe('placed');
+});
+
+test('M5: a device that refuses this browser (403 on status) does not say "open Live"', async () => {
+  dev.state.forbid = true;
+  try {
+    await popup.evaluate(() => chrome.runtime.sendMessage({ target: 'background', type: 'tryagain' }));
+    await waitState('error', 6000);
+    expect(await popup.locator('#say').innerText()).toBe("Crate Capture in Live didn't accept this browser — reload the extension.");
+  } finally {
+    dev.state.forbid = false;
+  }
+});
+
 test('old device (api 1): "Update the Crate Capture device."', async () => {
   dev.setApi(1);
   await popup.evaluate(() => chrome.runtime.sendMessage({ target: 'background', type: 'tryagain' }));
-  await waitState('error', 6000);
-  expect(await popup.locator('#say').innerText()).toBe('Update the Crate Capture device.');
+  await until(async () => (await view())?.say === 'Update the Crate Capture device.', 6000, 'api mismatch copy');
+  expect((await view()).state).toBe('error');
+});
+
+// Contract drift (leader ruling): the REAL device server + ingest + lom.js on FakeLive, from Dev B's
+// device/test/fake_device.mjs. Found at ../device (after the merge) or CC_DEVICE_DIR (a device/ checkout).
+const REAL_DEVICE = [process.env.CC_DEVICE_DIR, resolve(import.meta.dirname, '../../../device')]
+  .filter(Boolean)
+  .map((d) => join(d as string, 'test/fake_device.mjs'))
+  .find((f) => existsSync(f));
+test('contract: a take lands through the real device (server + ingest + lom.js on FakeLive)', async () => {
+  test.skip(!REAL_DEVICE, 'no device/ checkout (set CC_DEVICE_DIR)');
+  const { startFakeDevice } = await import(pathToFileURL(REAL_DEVICE!).href);
+  let real: any;
+  for (let port = 47900; port <= 47911 && !real; port++) real = await startFakeDevice({ port }).catch(() => undefined);
+  expect(real, 'no free port for the real device').toBeTruthy();
+  try {
+    await cc('setDevice', `http://127.0.0.1:${real.port}`);
+    await popup.evaluate(() => chrome.runtime.sendMessage({ target: 'background', type: 'tryagain' }));
+    await waitState('ready');
+    const before = real.fake.tracks?.length;
+    await take(800);
+    await waitState('placed', 15_000);
+    expect(await popup.locator('#say').innerText()).toMatch(/On track \d+ at bar \d+$/);
+    if (before !== undefined) expect(real.fake.tracks.length).toBe(before + 1);
+  } finally {
+    await cc('setDevice', dev.base);
+    await real?.stop();
+  }
 });
 
 // Bench (BENCH=1 only; not on CI): a long take end to end, timings from Stop.

@@ -26,6 +26,8 @@ function offIcon() {
   return '<svg class="err-ico" viewBox="0 0 30 30" aria-hidden="true"><rect x="3" y="7" width="24" height="16" rx="3" fill="none" stroke="#F0717A" stroke-width="2"/><path d="M10 15h10" stroke="#F0717A" stroke-width="2" stroke-linecap="round"/></svg>';
 }
 
+const queuedHtml = (v: View) => (v.queued ? `<div class="queued" id="queued"><span class="led blink"></span>${esc(v.queued)}</div>` : '');
+
 function screenHtml(v: View): string {
   const say = `<div class="say" id="say">${esc(v.say)}</div>`;
   const sub = v.sub ? `<div class="sub${v.look === 'error' ? ' fix' : ''}" id="sub">${esc(v.sub)}</div>` : '';
@@ -42,9 +44,9 @@ function screenHtml(v: View): string {
       if (v.state === 'waiting') {
         // "1 clip waiting · Drop in": the copy is exact, "Drop in" is the button.
         const [head] = v.say.split(' · Drop in');
-        return `<div class="say" id="say">${esc(head)} · <button class="btn go inline" data-act="dropin">Drop in</button></div>${sub}`;
+        return `<div class="say" id="say">${esc(head)} · <button class="btn go inline" data-act="dropin">Drop in</button></div>${sub}${queuedHtml(v)}`;
       }
-      return `<svg class="amber-ico" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="10" fill="none" stroke="#FFB21E" stroke-width="2"/><circle cx="13" cy="13" r="4" fill="#FFB21E"/></svg>${say}${sub}`;
+      return `<svg class="amber-ico" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="10" fill="none" stroke="#FFB21E" stroke-width="2"/><circle cx="13" cy="13" r="4" fill="#FFB21E"/></svg>${say}${sub}${queuedHtml(v)}`;
     case 'send':
       return `<div class="packet"><b></b><b></b><b></b></div>${say}${sub}<div class="track"><i></i></div>`;
     case 'landed':
@@ -53,9 +55,9 @@ function screenHtml(v: View): string {
         <div class="row"><span class="clip" style="left:10%;width:70%;background:#C27BA0"></span></div>
         <div class="row new"><span class="clip"></span></div><span class="ph"></span></div>`;
     case 'error':
-      return `${v.state === 'offline' ? offIcon() : errIcon()}${say}${sub}${v.queued ? `<div class="queued"><span class="led blink"></span>${esc(v.queued)}</div>` : ''}`;
+      return `${v.state === 'offline' ? offIcon() : errIcon()}${say}${sub}${queuedHtml(v)}`;
     default:
-      return `${say}${sub}<div class="wave still" style="height:30px">${'<span style="height:30%"></span>'.repeat(WAVE_BARS)}</div>`;
+      return `${say}${sub}${v.queued ? queuedHtml(v) : `<div class="wave still" style="height:30px">${'<span style="height:30%"></span>'.repeat(WAVE_BARS)}</div>`}`;
   }
 }
 
