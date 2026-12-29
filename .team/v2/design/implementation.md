@@ -15,7 +15,7 @@
 | D8 | (revised) Iteration 2 = cloud relay per `relay.md`: Cloudflare Workers + one Durable Object per Mac, phone PWA, QR pairing, E2E encryption. Iteration 1 ships NO cloud code, only the source-agnostic `ingest()`. Accounts, Web Store and domain wait for the user. | User: must work for other people; sync folders rejected. |
 | D9 | Spikes S1–S5 (`draft-skeptic.md` §4) run FIRST in a new empty set (muted, never saved). If S1 fails, re-plan before building. | The biggest unknown is the Live 12.4.17 API behaviour. |
 | D11 | Distribution: no Chrome Web Store for now. Friends clone the repo and have THEIR Claude build and install it. Ship `SETUP.md` (plus a CLAUDE.md section) written for a Claude agent: prerequisites, build the extension, load it unpacked, install the .amxd, a self-test, and troubleshooting. One `make setup` / `make doctor`. Setup must never touch Ableton user folders without the user. | User 2026-12-29. Saves $5 and the review; Claude-run setup is the install path. |
-| D10 | UI is the popup per `mockups.html` (dark hardware, amber accent). | The designer's draft; the user can redirect. |
+| D10 | UI is the popup per `mockups.html` (dark hardware, amber accent). | USER APPROVED the mockups 2026-12-29. |
 
 ## Build
 Two developers in parallel after day 0 (contract freeze plus fakes), per pragmatist §7 (Dev A extension, Dev B device), then the joint Live gate L1–L9. One reviewer, and assurance at the end. CI runs Node and extension tests only.

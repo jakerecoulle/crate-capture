@@ -87,3 +87,4 @@ R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
 - 2026-12-29 USER: must work for other people; sync folders rejected. Phone = cloud relay + PWA + QR pairing (relay.md pending). D8 superseded.
 - 2026-12-29 Relay design: .team/v2/design/relay.md (Cloudflare Workers+DO, PWA, QR, E2E). D8 revised.
 - 2026-12-29 USER: no Web Store at first; share with friends whose Claude builds/sets it up -> SETUP.md for agents (D11).
+- 2026-12-29 USER approved UX mockups (D10).
