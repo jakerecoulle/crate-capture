@@ -107,9 +107,11 @@ export function viewFor(s: Snapshot, now: number): View {
     const extra = r.arranger_visible === false ? COPY.arrangerHint : '';
     // m3: never "On track 0": without a track number, say where by name.
     const known = typeof r.track_number === 'number' && r.track_number > 0;
+    const mismatch = r.readback_mismatch ? COPY.readbackMismatch : undefined;
     return {
       ...base,
       state: 'placed',
+      warn: mismatch,
       say: known ? COPY.placed(r.track_number!, bar ?? 1) : `On a new track “${r.track_name || c.name}”`,
       sub: [known ? `“${c.name}”` : '', extra, note].filter(Boolean).join(' · '),
       ...conn,

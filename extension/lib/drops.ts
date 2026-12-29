@@ -19,6 +19,8 @@ export interface DropResult {
   trimmed_ms?: { head: number; tail: number };
   dur_s?: number;
   arranger_visible?: boolean;
+  /** placed, but a readback check failed (values are the ACTUAL ones): shown as an amber note */
+  readback_mismatch?: string;
 }
 
 export interface DropError {

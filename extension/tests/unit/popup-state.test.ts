@@ -119,3 +119,12 @@ describe('fix line', () => {
     expect(v.sub).toBe('');
   });
 });
+
+describe('readback_mismatch', () => {
+  it('placed with a small amber note', () => {
+    const c = cur('placed', { result: { id: 'd1', state: 'placed', track_number: 7, bar: 34, readback_mismatch: 'start_beat 132 != 128' } });
+    const v = viewFor({ ...base, current: c }, NOW);
+    expect([v.state, v.say, v.warn]).toEqual(['placed', 'On track 7 at bar 34', 'Placed — check the clip in Live']);
+    expect(viewFor({ ...base, current: cur('placed', { result: { id: 'd1', state: 'placed', track_number: 7, bar: 34 } }) }, NOW).warn).toBeUndefined();
+  });
+});

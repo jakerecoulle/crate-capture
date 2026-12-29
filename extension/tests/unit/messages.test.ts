@@ -23,6 +23,7 @@ describe('§5 error copy', () => {
     ['TOO_LONG', {}, 'Longer than 5:00 — nothing was added to Live.', 'Record a shorter clip.', false],
     ['BAD_AUDIO', {}, "Live couldn't read that audio.", 'Record again; if it repeats, report it.', false],
     ['LIVE_ERROR', { message: 'LOM threw' }, 'Live refused the insert: LOM threw.', 'Retry; if it repeats, report it.', true],
+    ['RECORDING_TOO_LONG', {}, 'Live was recording for over an hour — nothing was added.', 'Stop recording in Live, then Retry.', true],
     ['CAPTURE_FAILED', { message: "Couldn't record x: denied" }, "Couldn't record x: denied", 'Click Record to try again.', false],
   ];
   it.each(cases)('%s', (code, detail, say, fix, retry) => {

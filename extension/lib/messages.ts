@@ -35,6 +35,7 @@ export const COPY = {
   placing: 'Placing in Live…',
   placed: (track: number, bar: number) => `On track ${track} at bar ${bar}`,
   arrangerHint: 'press Tab to see it',
+  readbackMismatch: 'Placed — check the clip in Live',
   waitingForRecording: 'Live is recording — it drops in when you stop',
   waiting: (n: number) => `${n} clip${n === 1 ? '' : 's'} waiting · Drop in`,
   maxLength: 'Stopped at 5:00 (max).',
@@ -88,6 +89,8 @@ export function errorCopy(code: string, detail: { message?: string; track_number
       return { say: "Live couldn't read that audio.", fix: 'Record again; if it repeats, report it.', retry: false };
     case 'LIVE_ERROR':
       return { say: `Live refused the insert: ${d}.`, fix: 'Retry; if it repeats, report it.', retry: true };
+    case 'RECORDING_TOO_LONG':
+      return { say: 'Live was recording for over an hour — nothing was added.', fix: 'Stop recording in Live, then Retry.', retry: true };
     case 'STREAM_ENDED':
       return { say: COPY.streamEnded, fix: '', retry: false, noTake: true };
     case 'CAPTURE_FAILED':

@@ -47,6 +47,7 @@ export async function createFakeDevice(opts = {}) {
       const track = ++state.track;
       const body = { id, state: step.kind === 'duplicate' ? 'duplicate' : 'placed', track_number: track, track_name: name, bar: 33, beat_time: 128, file_path: `/tmp/drops/${id}/${name}.wav`, trimmed_ms: { head: 0, tail: 0 }, dur_s: 1 };
       if (step.arranger_visible !== undefined) body.arranger_visible = step.arranger_visible;
+      if (step.readback_mismatch) body.readback_mismatch = step.readback_mismatch;
       r = { status: 200, body };
     }
     state.inflight.delete(id);

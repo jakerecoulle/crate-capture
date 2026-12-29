@@ -50,7 +50,7 @@ function screenHtml(v: View): string {
     case 'send':
       return `<div class="packet"><b></b><b></b><b></b></div>${say}${sub}<div class="track"><i></i></div>`;
     case 'landed':
-      return `<div class="say" id="say"><span class="check">✓</span>${esc(v.say)}</div>${sub}
+      return `<div class="say" id="say"><span class="check">✓</span>${esc(v.say)}</div>${sub}${v.warn ? `<div class="warn" id="warn">${esc(v.warn)}</div>` : ''}
         <div class="mini"><div class="row"><span class="clip" style="left:4%;width:40%;background:#6FA8DC"></span></div>
         <div class="row"><span class="clip" style="left:10%;width:70%;background:#C27BA0"></span></div>
         <div class="row new"><span class="clip"></span></div><span class="ph"></span></div>`;

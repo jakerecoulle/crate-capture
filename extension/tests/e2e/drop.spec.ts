@@ -158,6 +158,13 @@ test('Live playing at Record: X-Drop-At = song_beats from /v2/status', async () 
   expect(dev.state.received[0].headers['x-drop-at']).toBe('96.5');
 });
 
+test('readback_mismatch: placed with the amber note "Placed — check the clip in Live"', async () => {
+  dev.next({ kind: 'ok', readback_mismatch: 'start_beat 132 != 128' });
+  await take(300);
+  await waitState('placed');
+  expect(await popup.locator('#warn').innerText()).toBe('Placed — check the clip in Live');
+});
+
 test('Arranger hidden: "press Tab to see it"', async () => {
   dev.next({ kind: 'ok', arranger_visible: false });
   await take(400);
@@ -268,6 +275,7 @@ const ERRORS: [string, number, string, string, string, string, boolean][] = [
   ['TOO_LONG', 413, 'Longer than 5:00 — nothing was added.', 'Record a shorter clip.', 'Longer than 5:00 — nothing was added to Live.', 'Record a shorter clip.', false],
   ['BAD_AUDIO', 415, "Couldn't read that audio.", 'Record again; if it repeats, report it.', "Live couldn't read that audio.", 'Record again; if it repeats, report it.', false],
   ['LIVE_ERROR', 500, 'LOM threw', 'Retry; if it repeats, report it.', 'Live refused the insert: LOM threw.', 'Retry; if it repeats, report it.', true],
+  ['RECORDING_TOO_LONG', 503, 'Live was recording for over an hour — nothing was added.', 'Stop recording in Live, then Retry.', 'Live was recording for over an hour — nothing was added.', 'Stop recording in Live, then Retry.', true],
   ['SOMETHING_NEW', 500, 'A brand new failure', 'Do the new thing.', 'A brand new failure', 'Do the new thing.', true],
 ];
 for (const [code, status, message, fix, say, sub, retry] of ERRORS) {
@@ -368,7 +376,8 @@ test('old device (api 1): "Update the Crate Capture device."', async () => {
 });
 
 // Contract drift (leader ruling): the REAL device server + ingest + lom.js on FakeLive, from Dev B's
-// device/test/fake_device.mjs. Found at ../device (after the merge) or CC_DEVICE_DIR (a device/ checkout).
+// device/test/fake_device.mjs. Found at <repo>/device once the branches are merged (repo-relative default),
+// or at CC_DEVICE_DIR (a device/ checkout) before that.
 const REAL_DEVICE = [process.env.CC_DEVICE_DIR, resolve(import.meta.dirname, '../../../device')]
   .filter(Boolean)
   .map((d) => join(d as string, 'test/fake_device.mjs'))
