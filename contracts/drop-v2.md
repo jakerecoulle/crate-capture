@@ -77,3 +77,8 @@ Every error body is `{id, code, message, fix}`. The extension shows an unknown c
 - `POST` requires an `Origin`. A `GET` with no `Origin` is accepted (local tools, curl).
 - Optional allow-list: `~/Library/Application Support/CrateCapture/config.json` `{"allowed_origins": ["chrome-extension://<id>"]}`. When present and non-empty, only those extension origins pass.
 - Accepted extension origins get `Access-Control-Allow-Origin: <origin>`; `OPTIONS` preflight answers 204 with `Access-Control-Allow-Headers: Content-Type, X-Drop-Id, X-Drop-Name, X-Drop-Source, X-Drop-At`.
+
+### Retry storage (leader ruling 2026-12-29)
+- The device stores and replays (by `X-Drop-Id`, POST and GET) only outcomes where the clip IS in Live: `placed`, `duplicate`, and `WARP_STUCK` (placed but warped).
+- Every other error (no clip placed: `DISK`, `LIVE_BUSY`, `LIVE_ERROR`, `CLIP_CREATE_FAILED`, `SILENT`, `TOO_LONG`, `BAD_AUDIO`, `TRACKS_CHANGED`, ...) is NOT stored. A POST with the same `X-Drop-Id` retries for real; `find_arrangement_clip_by_path` still prevents a second clip. `GET /v2/drops/{id}` returns the last such error until the retry, then the new outcome.
+- On a retry after `CLIP_CREATE_FAILED`, the device reuses its own flagged empty track ("? capture failed") if it is still there and untouched (same name, no clips), restoring its name and colour; otherwise it creates a new track.
