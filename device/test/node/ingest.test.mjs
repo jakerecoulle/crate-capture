@@ -73,7 +73,7 @@ test("placed: contract body, trimmed file at drops/YYYY-MM/<id>/<name>.wav, new 
   assert.ok(fs.existsSync(b.file_path) && !fs.existsSync(b.file_path + ".tmp"));
   assert.ok(Math.abs(parseWav(fs.readFileSync(b.file_path)).frames / 44100 - 2.1) < 0.01);
   assert.deepEqual(w.states.slice(0, 2), ["saving", "placing"]);
-  assert.equal(w.states.at(-1), "idle");
+  assert.equal(w.states.at(-1), "done");
 });
 
 test("position rule D4: playing + X-Drop-At -> the Record beat; stopped -> playhead; no at -> playhead", async () => {

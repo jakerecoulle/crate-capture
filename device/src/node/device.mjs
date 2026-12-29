@@ -64,14 +64,17 @@ export async function startInMax() {
   process.on("uncaughtException", (e) => { post("ERROR", `uncaught: ${e?.stack ?? e}`); });
   process.on("unhandledRejection", (e) => { post("ERROR", `unhandled rejection: ${e?.stack ?? e}`); });
   const ui = await import("./ui.mjs");
-  const panel = ui.createPanel((...a) => Max.outlet("ui", ...a));
-  const dev = createDevice({
+  const panel = ui.createPanel((widget, text) => Max.outlet("ui", widget, text));
+  let dev = null;
+  dev = createDevice({
     lomSend: (json) => Max.outlet("exec", json), log: post,
-    onState: (e) => panel.onState(e), onSong: (s) => panel.onSong(s),
+    onState: (e) => { panel.onState(e); if (dev) panel.onWaiting(dev.ingest.waiting().length); },
+    onSong: (s) => panel.onSong(s),
   });
+  panel.render();
   Max.addHandler("/lom/result", (...a) => dev.onLomResult(a.join(" ")));
   Max.addHandler("/lom/log", () => {});
-  Max.addHandler("drop_in", () => { for (const w of dev.ingest.waiting()) dev.ingest.dropIn(w.id); });
+  Max.addHandler("drop_in", () => { for (const w of dev.ingest.waiting()) dev.ingest.dropIn(w.id); panel.onWaiting(0); });
   try {
     const port = await dev.start();
     post("INFO", `device ${DEVICE_VERSION} listening on 127.0.0.1:${port}`);

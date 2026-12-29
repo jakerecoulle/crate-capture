@@ -179,12 +179,13 @@ export function createIngest({
     return job;
   }
 
-  function start(id, work) {
+  function start(id, work, drop) {
     const f = { state: "saving", promise: null };
     inflight.set(id, f);
     f.promise = work().catch((e) => { log("ERROR", `ingest ${id}: ${e?.stack ?? e}`); return errorBody(id, "LIVE_ERROR", e?.message); })
       .then(async (r) => (r.waitingOnly ? r : finishWith(id, r)))
-      .finally(() => { inflight.delete(id); onState({ id, state: "idle" }); })
+      .then((r) => { inflight.delete(id); onState({ id, state: "done", title: drop.title, body: r.body }); return r; },
+        (e) => { inflight.delete(id); throw e; })
       .then(shape);
     return f.promise;
   }
@@ -199,7 +200,7 @@ export function createIngest({
       }
       if (inflight.has(id)) return inflight.get(id).promise;
       if (waiting.has(id)) return Promise.resolve(shape({ http: 202, body: { id, state: "waiting" } }));
-      return start(id, () => run(drop));
+      return start(id, () => run(drop), drop);
     },
     // GET /v2/drops/{id}
     get(id) {
@@ -215,7 +216,7 @@ export function createIngest({
       const w = waiting.get(id);
       if (!w) return null;
       waiting.delete(id);
-      return start(id, () => enqueuePlace(w, w.file, w._trim));
+      return start(id, () => enqueuePlace(w, w.file, w._trim), w);
     },
     waiting: () => [...waiting.values()].map((w) => ({ id: w.drop_id, title: w.title, source: w.source, created_at: w.created_at })),
     busy: () => inflight.size > 0,
