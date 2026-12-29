@@ -1,7 +1,7 @@
 {
   "updated": "2026-12-29T16:00:00-05:00",
   "project": "Crate Capture v2 \u2014 Drop it in Live",
-  "phase": "Team Live shipped \u00b7 v2 build waiting for user go-ahead",
+  "phase": "Design done \u00b7 tickets #118\u2013#128 \u00b7 waiting for go-ahead to build",
   "phases": [
     {
       "name": "Brief",
@@ -40,10 +40,22 @@
     "Go-ahead to build iteration 1"
   ],
   "roles": {
-    "a5998e2a1794aab64": "Pragmatist architect",
-    "af57efeb71d611df2": "Robustness architect",
-    "a6084bd643e38ce7d": "Skeptic architect",
-    "a3ff788e0871c9051": "Designer",
+    "a5998e2a1794aab64": {
+      "role": "Pragmatist architect",
+      "issue": 120
+    },
+    "af57efeb71d611df2": {
+      "role": "Robustness architect",
+      "issue": 122
+    },
+    "a6084bd643e38ce7d": {
+      "role": "Skeptic architect",
+      "issue": 120
+    },
+    "a3ff788e0871c9051": {
+      "role": "Designer",
+      "issue": 121
+    },
     "a9b3dbe49f410f8c4": "Developer (M1, stopped)",
     "a4c1522e66ae15427": {
       "role": "Developer (Team Live dashboard)"

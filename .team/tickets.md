@@ -32,3 +32,7 @@ Notes:
 - Spec amendments (B1, B2, M1-M4, m1-m6) posted as comments on the affected epics (F1, F2, F3, F5, F6, F9, F11, F12, F18).
 - Epic dependencies are listed in each epic body; no `Blocked by` links created yet.
 - Added acceptance criteria not in the design: none.
+
+## v2 (2026-12-29)
+- Epic #118 iteration 1: stories #120 #121 (done), #123 spikes, #124 extension, #125 device, #126 retire v1, #127 setup guide, #128 Live gate
+- Epic #119 phone (later): #122 relay design (done)
