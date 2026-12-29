@@ -61,7 +61,7 @@ Every error body is `{id, code, message, fix}`. The extension shows an unknown c
 | `WARP_STUCK` | 500 | Placed, but Live warped it. | Turn Warp off in the clip. (Body also has `track_number`, `track_name`, `bar`.) |
 | `CLIP_CREATE_FAILED` | 500 | Live couldn't place the clip: `<detail>`. | The empty track is flagged "? capture failed"; delete it, then Retry. |
 | `TRACKS_CHANGED` | 500 | Something unexpected changed in your set. | Check Undo in Live. |
-| **Added by Dev B (pending leader ack):** | | | |
+| **Added by Dev B (leader approved 2026-12-29):** | | | |
 | `BAD_REQUEST` | 400 | Missing or bad `X-Drop-Id` / headers. | Update the extension. |
 | `FORBIDDEN` | 403 | Wrong `Host` or `Origin`. | Only the Crate Capture extension can send. |
 | `NOT_FOUND` | 404 | Unknown drop id (GET only). | Send the drop again. |
@@ -69,3 +69,11 @@ Every error body is `{id, code, message, fix}`. The extension shows an unknown c
 | `TOO_LONG` | 413 | Longer than 5:00 — nothing was added. | Record a shorter clip. |
 | `BAD_AUDIO` | 415 | Couldn't read that audio. | Record again; if it repeats, report it. |
 | `LIVE_ERROR` | 500 | Live refused the insert: `<detail>`. | Retry; if it repeats, report it. |
+
+### Host and Origin (leader ruling 2026-12-29)
+- `Host` must be exactly `127.0.0.1:47823` (the port the device listens on) on every request, else `403 FORBIDDEN`.
+- Any `Origin` starting `http://` or `https://` is refused on ALL endpoints (`403 FORBIDDEN`): web pages can never call the device.
+- An `Origin` of `chrome-extension://<32 letters a-p>` is accepted (unpacked extension ids differ per machine; no manifest key).
+- `POST` requires an `Origin`. A `GET` with no `Origin` is accepted (local tools, curl).
+- Optional allow-list: `~/Library/Application Support/CrateCapture/config.json` `{"allowed_origins": ["chrome-extension://<id>"]}`. When present and non-empty, only those extension origins pass.
+- Accepted extension origins get `Access-Control-Allow-Origin: <origin>`; `OPTIONS` preflight answers 204 with `Access-Control-Allow-Headers: Content-Type, X-Drop-Id, X-Drop-Name, X-Drop-Source, X-Drop-At`.
