@@ -63,3 +63,12 @@ Items marked **[SELFTEST]** are confirmed only when the F2 self-test runs in Liv
 - The golden op list for an insert is in `device/fixtures/manifest.json` (`request.ops`). The F0 contracts were not merged when F2 was written, so this follows spec §5. Re-check it against `contracts/` when F0 lands.
 - F0 contracts: error codes are UPPER_SNAKE (main e7f404c), the same as the executor's.
   - `warp.mode = "none"` (T17) maps to an op list with no `set_warping` or marker ops. The executor supports that.
+
+## v2 spikes (#123, Live 12.4.17, harness 818a4e9, 2026-12-29)
+- `Track.create_audio_clip(path, beats)` places the clip at exactly `beats`, transport stopped, in both Arrangement and Session view. The returned id is non-zero; the device still finds the clip by diffing `arrangement_clips`.
+- New clips come in with `warping = 1` (the Auto-Warp preference). Setting `warping = 0` and `looping = 0` sticks.
+- One plain insert (track + clip + warping + looping) is **1 undo step**. `Song.begin_undo_step` is not listed in `info`.
+- A 3-minute 48 kHz file inserts in 16 ms. No focus steal and no CPU spike were seen (the focus check was weak: Chrome was not in front).
+- **Live selects the new track and scrolls the Arrangement to it.** Accepted behaviour.
+- Stopped, after a click at bar 17: `current_song_time` = `start_time` = 64, so a "playhead" drop lands at beat 64.
+- Not run (the template set had an armed track): inserts while playing (S1c/S5b) and with Back to Arrangement lit (S1d). The Live gate #128 covers them, along with S6 (snapshot timing) and S7 (Live's `file_path` for a non-ASCII name).

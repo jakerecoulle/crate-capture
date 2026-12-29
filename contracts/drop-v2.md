@@ -69,7 +69,7 @@ Every error body is `{id, code, message, fix}`. The extension shows an unknown c
 | `TOO_LONG` | 413 | Longer than 5:00 — nothing was added. | Record a shorter clip. |
 | `BAD_AUDIO` | 415 | Couldn't read that audio. | Record again; if it repeats, report it. |
 | `LIVE_ERROR` | 500 | Live refused the insert: `<detail>`. | Retry; if it repeats, report it. |
-| `RECORDING_TOO_LONG` | 503 | Live was recording for over an hour — nothing was added. | Stop recording in Live, then Retry. (Added after PR #131 review; leader ack pending.) |
+| `RECORDING_TOO_LONG` | 503 | Live was recording for over an hour — nothing was added. | Stop recording in Live, then Retry. (Added after PR #131 review; leader approved 2026-12-29.) |
 
 ### Host and Origin (leader ruling 2026-12-29)
 - `Host` must be exactly `127.0.0.1:47823` (the port the device listens on) on every request, else `403 FORBIDDEN`.
