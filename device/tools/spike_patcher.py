@@ -5,7 +5,7 @@
                                                 spike_node.mjs, wavio.mjs next to it
 
 Writes only into device/build/spike/. The report goes to ~/Library/Application Support/CrateCapture/ (spike_node.mjs).
-Reuses m1_insert.py for the box helpers and the .amxd container. No "project" key (it crashed Live in S2).
+Reuses amxd.py for the box helpers and the .amxd container. No "project" key (it crashed Live in S2).
 """
 
 import re
@@ -15,7 +15,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import m1_insert as m1  # noqa: E402
+import amxd as m1  # noqa: E402
 
 DEVICE = HERE.parent
 SRC_JS = DEVICE / "src" / "live" / "spike.js"
@@ -61,26 +61,13 @@ def patcher():
         boxes.append(box("b-" + bid, "textbutton", [220, y, 80, 20], label, 1, 3, ["", "", "int"], pres=pres))
         boxes.append(box("m-" + bid, "message", [310, y + 400, 80, 22], msg, 2, 1))
         lines += [line("b-" + bid, 0, "m-" + bid, 0), line("m-" + bid, 0, "spike", 0)]
-    base = m1.patcher()["patcher"]
-    p = dict(base, boxes=boxes, lines=lines, devicewidth=580.0,
-             description="crate-capture v2 spike harness (#123): S1 S2 S3 S5",
-             dependency_cache=[{"name": "spike.js", "bootpath": ".", "type": "TEXT", "implicit": 1}])
+    p = m1.base_patcher(boxes, lines, 580.0, "crate-capture v2 spike harness (#123): S1 S2 S3 S5", ["spike.js"])["patcher"]
     return {"patcher": p}
-
-
-def _keys(o):
-    if isinstance(o, dict):
-        for k, v in o.items():
-            yield k
-            yield from _keys(v)
-    elif isinstance(o, list):
-        for v in o:
-            yield from _keys(v)
 
 
 def check(p):
     errs = []
-    if "project" in set(_keys(p)):
+    if "project" in set(m1.keys(p)):
         errs.append('a "project" key is present (crashed Live in S2)')
     boxes = {b["box"]["id"]: b["box"] for b in p["patcher"]["boxes"]}
     for b in boxes.values():
