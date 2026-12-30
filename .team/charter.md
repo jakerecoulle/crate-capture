@@ -104,3 +104,7 @@ R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
 - 2026-12-30 Iteration 2 DONE: user's real iPhone paired (Home Screen app + in-app QR) and a recording landed in Live first try.
 - 2026-12-30 Contract: a deadline that expires after the clip landed answers WARP_STUCK (clip is in Live), not LIVE_BUSY. PR #177.
 - 2026-12-30 Repo made public: scrubbed full history (no-reply email, no paths, no library titles, no S-KEY weights) at jakerecoulle/crate-capture; original kept as private crate-capture-private. Issue numbers preserved; old PRs are pr-archive placeholders. Local main tracks the public repo; a pre-push hook blocks old history and personal emails.
+- 2026-12-30 Release v2.1.0 published (zip via release.yml on v* tags). Install docs: Add Folder in Live's Places + default template.
+- 2026-12-30 Public repo hardening: secret scanning + push protection, Dependabot, private vulnerability reporting; rulesets protect main (PR + ci-ok, no force-push/delete) and v* tags; fork PR checks need approval for every outside contributor.
+- 2026-12-30 Owner enabled "Keep my email addresses private"; merges go through GitHub again.
+- 2026-12-30 Control-surface spike #181: GO on a fake Live; real-Live check pending (draft PR #184).
