@@ -248,7 +248,9 @@ async function upload(drop: DropRecord) {
   } finally {
     inFlight.delete(drop.drop_id);
   }
-  if (!drop.error) await check(drop);
+  // The last save rendered while the drop was still in flight (no Retry button): render again.
+  if (drop.error) await render();
+  else await check(drop);
 }
 
 /** One status call for a drop on the relay. */

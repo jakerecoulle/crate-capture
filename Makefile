@@ -5,7 +5,7 @@ NODE  ?= node
 EXT   := extension
 DEV   := device
 
-.PHONY: help setup doctor doctor-offline build extension device test test-device test-extension e2e
+.PHONY: help setup doctor doctor-offline build extension device test test-device test-extension e2e phone phone-test
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -46,3 +46,9 @@ test-extension: ## Extension vitest (run make extension once first for node_modu
 
 e2e: ## Extension e2e: headless Chromium, muted, against the fake device (ports 47893-47911)
 	cd $(EXT) && npm run e2e
+
+phone: ## Phone PWA: npm ci + vite build -> phone/dist (served by the cloud Worker)
+	cd phone && npm ci --no-audit --no-fund && npm run build
+
+phone-test: ## Phone PWA: typecheck, vitest, then Playwright (mobile Chromium, muted, fake mic) on the fake relay :47910
+	cd phone && npm ci --no-audit --no-fund && npx tsc --noEmit && npx vitest run && npm run e2e
