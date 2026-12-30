@@ -154,4 +154,29 @@ describe('websocket', () => {
     second.send('ping');
     expect(await second.next('pong')).toBe('pong');
   });
+
+  it('re-sends waiting drops on every connect and keeps them waiting (ruling 6, #156)', async () => {
+    const { mac, t } = await setup();
+    const first = await openSocket(mac);
+    const id = uuid7();
+    const meta = await uploadAll(t, id, fakeChunks(1, 10));
+    await first.next('drop');
+    first.send({ t: 'ack', drop_id: id, result: { status: 'waiting' } });
+    await first.none(100);
+    first.ws.close(1000, 'Live quit');
+    await new Promise((r) => setTimeout(r, 100));
+
+    const second = await openSocket(mac);
+    expect(await second.next('drop')).toMatchObject({ drop_id: id, meta });
+    expect(await (await call('GET', `/v1/drops/${id}`, { token: t })).json()).toMatchObject({ state: 'waiting' });
+    // not on the 60 s clock: an overdue alarm does not resend it
+    await runInDurableObject(mb(mac.mac_id), async (_i, s) => { s.storage.sql.exec('UPDATE drops SET pushed_at = ?', Date.now() - 120_000); });
+    await runDurableObjectAlarm(mb(mac.mac_id));
+    await second.none(100);
+    // the device re-holds it, then Drop in finalizes it
+    second.send({ t: 'ack', drop_id: id, result: { status: 'waiting' } });
+    second.send({ t: 'ack', drop_id: id, result: { status: 'placed', track_number: 4, bar: 1 } });
+    await second.none(100);
+    expect(await (await call('GET', `/v1/drops/${id}`, { token: t })).json()).toMatchObject({ state: 'placed' });
+  });
 });

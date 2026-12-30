@@ -96,8 +96,11 @@ export class Mailbox extends DurableObject {
       /* closed under us: redelivery covers it */
     }
   }
+  private frame(d: DropRow) {
+    return { t: 'drop', drop_id: d.drop_id, n: d.n, bytes: d.bytes, meta: d.meta, created_at: new Date(d.created_at).toISOString() };
+  }
   private pushDrop(ws: WebSocket, d: DropRow, now: number) {
-    this.send(ws, { t: 'drop', drop_id: d.drop_id, n: d.n, bytes: d.bytes, meta: d.meta, created_at: new Date(d.created_at).toISOString() });
+    this.send(ws, this.frame(d));
     this.sql.exec("UPDATE drops SET state = 'delivering', pushed_at = ? WHERE drop_id = ?", now, d.drop_id);
   }
 
@@ -337,8 +340,13 @@ export class Mailbox extends DurableObject {
     if (m.t === 'hello') {
       ws.serializeAttachment({ hello: true, at: now } satisfies Attach);
       this.send(ws, { t: 'welcome', mac_name: this.metaGet('mac_name') });
-      const pending = this.sql.exec<DropRow>("SELECT * FROM drops WHERE state IN ('uploaded','delivering') ORDER BY created_at").toArray();
-      for (const d of pending) this.pushDrop(ws, d, now);
+      const pending = this.sql.exec<DropRow>("SELECT * FROM drops WHERE state IN ('uploaded','delivering','waiting') ORDER BY created_at").toArray();
+      for (const d of pending) {
+        // Ruling 6: held drops are re-sent so a restarted device can hold them again. They stay
+        // `waiting` (the phone keeps "press Drop in") and are not on the 60 s redelivery clock.
+        if (d.state === 'waiting') this.send(ws, this.frame(d));
+        else this.pushDrop(ws, d, now);
+      }
       await this.schedule();
     } else if (m.t === 'ack' && typeof m.drop_id === 'string' && m.result && typeof m.result === 'object') {
       this.ack(m.drop_id, m.result as Record<string, unknown>, now);
