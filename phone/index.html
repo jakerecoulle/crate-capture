@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#14161A">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Crate Drop">
+<title>Crate Capture</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="stylesheet" href="/src/style.css">
+<script type="module" src="/src/main.ts"></script>
+</head>
+<body>
+<main class="glass">
+
+  <!-- Pair: /p#c=…&k=…&m=… -->
+  <section id="pair" hidden>
+    <div id="pair-ask">
+      <div class="url">Crate Capture</div>
+      <div class="grow"><div class="ring dim"><svg viewBox="0 0 52 52" aria-hidden="true"><rect x="15" y="8" width="22" height="36" rx="4" fill="none" stroke="#FFB21E" stroke-width="3"/><path d="M23 38h6" stroke="#FFB21E" stroke-width="3" stroke-linecap="round"/></svg></div></div>
+      <h1 class="say center" id="pair-title">Pair with your Mac</h1>
+      <div class="sub center" id="pair-code">Check your Mac shows the same code.</div>
+      <label class="field">Name this phone
+        <input id="phone-name" maxlength="40" autocomplete="off" autocapitalize="words">
+      </label>
+      <button class="btn go wide" id="pair-go" type="button">Pair</button>
+    </div>
+    <div id="pair-done" hidden>
+      <div class="url">Crate Capture</div>
+      <div class="grow"><div class="ring pop"><svg viewBox="0 0 52 52" aria-hidden="true"><path d="M12 27l9 9 19-20" stroke="#FFB21E" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div>
+      <h1 class="say center" id="pair-done-title">Paired</h1>
+      <div class="sub center" id="pair-done-sub">Add to Home Screen for one-tap recording.</div>
+      <a class="btn go wide" id="start-rec" href="/">Start recording</a>
+    </div>
+  </section>
+
+  <!-- iOS Safari: pair inside the installed app (#165) -->
+  <section id="install" hidden>
+    <div class="url">Crate Capture</div>
+    <div class="grow"><div class="ring dim"><svg viewBox="0 0 52 52" aria-hidden="true"><path d="M26 10v22M18 18l8-8 8 8" fill="none" stroke="#FFB21E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M16 26h-2v16h24V26h-2" fill="none" stroke="#FFB21E" stroke-width="3" stroke-linejoin="round"/></svg></div></div>
+    <h1 class="say center">Add it to your Home Screen first</h1>
+    <ol class="steps" id="install-steps">
+      <li>Share ▸ Add to Home Screen</li>
+      <li>Open Crate Drop</li>
+      <li>Tap Pair and scan the QR on your Mac</li>
+    </ol>
+    <div class="sub center">On iPhone the Home Screen app keeps its own storage, so it has to do the pairing.</div>
+  </section>
+
+  <!-- In-app QR scanner -->
+  <section id="scan" hidden>
+    <div class="url">Scan the QR code on your Mac</div>
+    <div class="viewfinder"><video id="scan-video" muted playsinline></video><span class="corners" aria-hidden="true"></span></div>
+    <p class="sub center" id="scan-msg" role="status">In Live, click <b>Pair a phone</b> on the Crate Capture device.</p>
+    <button class="btn wide" id="scan-cancel" type="button">Cancel</button>
+  </section>
+
+  <!-- Not paired yet -->
+  <section id="empty" hidden>
+    <div class="url">Crate Capture</div>
+    <div class="grow"><div class="ring dim"><svg viewBox="0 0 52 52" aria-hidden="true"><rect x="10" y="10" width="12" height="12" rx="2" fill="none" stroke="#FFB21E" stroke-width="3"/><rect x="30" y="10" width="12" height="12" rx="2" fill="none" stroke="#FFB21E" stroke-width="3"/><rect x="10" y="30" width="12" height="12" rx="2" fill="none" stroke="#FFB21E" stroke-width="3"/><path d="M31 31h4v4h-4zM38 38h4v4h-4z" fill="#FFB21E"/></svg></div></div>
+    <h1 class="say center">Pair your phone</h1>
+    <div class="sub center">In Live, click <b>Pair a phone</b> on the Crate Capture device, then tap <b>Pair</b> and scan its QR code.</div>
+    <p class="msg err" id="pair-hint" hidden>This link has no key: scan the QR code on your Mac.</p>
+    <button class="btn go wide" id="scan-open" type="button" hidden>Pair</button>
+  </section>
+
+  <p class="msg err" id="pair-err" role="alert" hidden></p>
+
+  <!-- Main: record / pick / status / sent -->
+  <section id="home" hidden>
+    <div class="studio">
+      <span class="led off" id="mac-led"></span>
+      <label class="sendto"><span class="vh">Send to</span>
+        <select id="send-to" aria-label="Send to"></select>
+      </label>
+      <button class="btn sm add" id="scan-more" type="button" aria-label="Pair another Mac">+ Mac</button>
+    </div>
+    <div class="grow">
+      <button class="bigrec" id="rec" type="button" aria-label="Record"><i></i></button>
+    </div>
+    <div class="timer" id="timer" hidden>00:00</div>
+    <div class="status" id="status" role="status" aria-live="polite">
+      <div class="say" id="status-say">Ready</div>
+      <div class="sub" id="status-sub">Record or pick a file. It lands on a new track in Live.</div>
+      <div class="track" id="status-track" hidden><i id="status-bar"></i></div>
+      <button class="btn sm" id="status-retry" type="button" hidden>Retry</button>
+      <button class="btn sm" id="status-dismiss" type="button" hidden>OK</button>
+      <button class="btn sm" id="forget-mac" type="button" hidden>Forget this Mac</button>
+    </div>
+    <button class="btn wide" id="pick" type="button">Pick a file</button>
+    <input type="file" id="file" accept="audio/*" hidden>
+
+    <h2 class="sent-h" id="sent-h" hidden>Sent</h2>
+    <ul class="sent" id="sent"></ul>
+  </section>
+
+</main>
+</body>
+</html>

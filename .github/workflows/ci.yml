@@ -28,6 +28,7 @@ jobs:
       node: ${{ steps.scope.outputs.node }}
       extension: ${{ steps.scope.outputs.extension }}
       cloud: ${{ steps.scope.outputs.cloud }}
+      phone: ${{ steps.scope.outputs.phone }}
     steps:
       - uses: dorny/paths-filter@v4
         id: filter
@@ -45,6 +46,8 @@ jobs:
             cloud:
               - 'cloud/**'
               - 'contracts/relay-v1.md'
+            phone:
+              - 'phone/**'
       - name: Decide which jobs run
         id: scope
         env:
@@ -53,12 +56,13 @@ jobs:
           F_NODE: ${{ steps.filter.outputs.node }}
           F_EXT: ${{ steps.filter.outputs.extension }}
           F_CLOUD: ${{ steps.filter.outputs.cloud }}
+          F_PHONE: ${{ steps.filter.outputs.phone }}
         run: |
           # Manual runs and CI changes run everything.
           all=false
           if [[ "$EVENT" != "pull_request" || "$F_CI" == "true" ]]; then all=true; fi
           want() { [[ "$all" == "true" || "$1" == "true" ]] && echo true || echo false; }
-          { echo "node=$(want "$F_NODE")"; echo "extension=$(want "$F_EXT")"; echo "cloud=$(want "$F_CLOUD")"; } | tee -a "$GITHUB_OUTPUT"
+          { echo "node=$(want "$F_NODE")"; echo "extension=$(want "$F_EXT")"; echo "cloud=$(want "$F_CLOUD")"; echo "phone=$(want "$F_PHONE")"; } | tee -a "$GITHUB_OUTPUT"
 
   node:
     # Device (server, ingest, trim, lom.js on FakeLive, .amxd builder) and the make setup/doctor scripts.
@@ -144,11 +148,48 @@ jobs:
       - run: npm test
       - run: node --test test/e2e-crypto.test.mjs
 
+  phone:
+    # Phone PWA (#153): typecheck, vitest (crypto vs node:crypto), Playwright mobile Chromium against
+    # the fake relay on 127.0.0.1:47910, muted, fake mic and camera. About a minute; only when phone/ changes.
+    name: phone
+    needs: changes
+    if: needs.changes.outputs.phone == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: phone
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: phone/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit
+      - run: npx vitest run
+      - name: Playwright Chromium (headless shell only)
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: e2e (builds phone/dist first)
+        run: npm run e2e
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: phone-e2e-${{ github.sha }}
+          path: |
+            phone/test-results/
+            phone/playwright-report/
+          if-no-files-found: ignore
+          retention-days: 7
+
   ci-ok:
     # The only required check: changes succeeded, and every job passed or was skipped because its
     # paths did not change. A job that was needed but skipped fails.
     name: ci-ok
-    needs: [changes, node, extension, cloud]
+    needs: [changes, node, extension, cloud, phone]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
