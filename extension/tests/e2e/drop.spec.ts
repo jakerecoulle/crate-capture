@@ -369,6 +369,21 @@ test('M5: a device that refuses this browser (403 on status) does not say "open 
   }
 });
 
+test('#193: the device reports a newer release -> "Update available (v<x>) — Download" banner with How to update', async () => {
+  await waitState('ready');
+  await expect(popup.locator('#update')).toBeHidden();
+  const url = 'https://github.com/jakerecoulle/crate-capture/releases/tag/v9.9.9';
+  dev.setUpdate({ latest: '9.9.9', url });
+  await expect(popup.locator('#update')).toBeVisible({ timeout: 6000 });
+  await expect(popup.locator('#update .upd-row')).toHaveText('Update available (v9.9.9) — Download');
+  await expect(popup.locator('#update-link')).toHaveAttribute('href', url);
+  await popup.locator('#update-how summary').click();
+  await expect(popup.locator('#update-how li')).toHaveCount(4);
+  await shot('update-available');
+  dev.setUpdate(null);
+  await expect(popup.locator('#update')).toBeHidden({ timeout: 6000 });
+});
+
 test('old device (api 1): "Update the Crate Capture device."', async () => {
   dev.setApi(1);
   await popup.evaluate(() => chrome.runtime.sendMessage({ target: 'background', type: 'tryagain' }));

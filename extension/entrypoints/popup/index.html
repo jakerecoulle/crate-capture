@@ -84,6 +84,13 @@
       .amber-ico { width: 26px; height: 26px; margin-bottom: 6px; display: block; }
       .pair { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 4px 0; }
       .report { appearance: none; border: 0; background: none; padding: 0; cursor: pointer; font: 12px var(--sans); color: var(--silk); text-decoration: underline; text-underline-offset: 2px; }
+      .update { margin: 10px 4px 0; padding: 8px 10px; border-radius: 10px; background: #1f2228; font-size: 12.5px; color: var(--paper); }
+      .update[hidden] { display: none; }
+      .update a { color: var(--amber); font-weight: 600; }
+      .update a:focus-visible, .update summary:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+      .update summary { cursor: pointer; color: var(--silk); margin-top: 4px; font-size: 12px; }
+      .update ol { margin: 6px 0 0; padding-left: 18px; color: var(--silk); font-size: 12px; }
+      .update li { margin: 2px 0; }
       .report:hover { color: var(--paper); } .report:focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; }
       @keyframes blink { to { opacity: .15; } }
       @keyframes glow { 50% { box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 3px 0 #0f1114, 0 0 0 4px #1c1f24, 0 0 22px 2px rgba(255,178,30,.45); } }
@@ -111,6 +118,7 @@
           <span>Pair phone · coming soon</span>
         </button>
       </div>
+      <div class="update" id="update" role="status" hidden></div>
     </div>
     <script type="module" src="./main.ts"></script>
   </body>

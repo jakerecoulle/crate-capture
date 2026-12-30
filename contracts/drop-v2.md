@@ -85,6 +85,7 @@ Every error body is `{id, code, message, fix}`. The extension shows an unknown c
 - On a retry after `CLIP_CREATE_FAILED`, the device reuses its own flagged empty track ("? capture failed") if it is still there and untouched (same name, no clips), restoring its name and colour; otherwise it creates a new track.
 
 ### Clarifications after the PR #131 review (2026-12-29)
+- `GET /v2/status` also returns `update: {latest:"x.y.z", url} | null` (#193): a newer release than this device, from the device's daily, cached GitHub check (`url` is the release page). `null` when up to date, offline, or `update_check: false` in config.json.
 - `GET /v2/status` returns `live: null` while lom.js has not answered for 5 s (device loaded, Live busy or still starting). The extension shows "Looking for Live…" then.
 - A clip that IS placed but fails a readback check (for example Live put it at another beat) returns `200 {state:"placed", ...the ACTUAL values, readback_mismatch:"<detail>"}`, and it is stored like any placed drop. It is never `LIVE_ERROR`.
 - Dedupe and readback match a clip's `file_path` by NFC-normalised equality, or by the ASCII drop folder `.../<X-Drop-Id>/<name>.wav`, so an NFD or symlink-resolved path from Live still dedupes.

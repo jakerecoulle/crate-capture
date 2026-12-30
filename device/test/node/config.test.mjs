@@ -37,5 +37,5 @@ test('relay_url "off" (any case) disables the phone; junk is refused, not replac
 
 test("allowed_origins still read next to relay_url", () => {
   const ext = "chrome-extension://" + "a".repeat(32);
-  assert.deepEqual(readConfig(dirWith({ allowed_origins: [ext, 3], relay_url: "off" })), { allowed_origins: [ext], relay_url: null });
+  assert.deepEqual(readConfig(dirWith({ allowed_origins: [ext, 3], relay_url: "off" })), { allowed_origins: [ext], relay_url: null, update_check: true });
 });

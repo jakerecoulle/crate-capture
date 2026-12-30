@@ -2,6 +2,7 @@
 // service worker only. A test-only `?tab=<id>` names the tab to record (the popup opened as a tab in e2e).
 import { viewFor, type Snapshot, type View } from '../../lib/popup-state';
 import { reportTarget } from '../../lib/report-link';
+import { updateBannerHtml } from '../../lib/update-notice';
 
 const $ = (id: string) => document.getElementById(id)!;
 const qTab = Number(new URLSearchParams(location.search).get('tab')) || undefined;
@@ -9,6 +10,7 @@ const WAVE_BARS = 36;
 const METER_SEGS = 14;
 const levels: number[] = new Array(WAVE_BARS).fill(0);
 let lastKey = '';
+let lastUpdate = '';
 let busy = false;
 // For e2e: every distinct state the screen showed, in order.
 const w = window as unknown as { __states: string[]; __view?: View };
@@ -62,8 +64,18 @@ function screenHtml(v: View): string {
   }
 }
 
+function renderUpdate(s: Snapshot) {
+  const key = s.update ? `${s.update.latest} ${s.update.url}` : '';
+  if (key === lastUpdate) return;
+  lastUpdate = key;
+  const el = $('update');
+  el.innerHTML = updateBannerHtml(s.update);
+  el.hidden = !s.update;
+}
+
 function render(v: View, now: number, s: Snapshot) {
   w.__view = v;
+  renderUpdate(s);
   if (w.__states[w.__states.length - 1] !== v.state) w.__states.push(v.state);
   const key = JSON.stringify([v.state, v.say, v.sub, v.buttons, v.queued, v.warn, v.led, v.ledText, v.rec, v.hint]);
   if (key !== lastKey) {
@@ -151,6 +163,15 @@ $('report').addEventListener('click', async () => {
   const base = ((await send<{ deviceBase?: string }>({ type: 'settings' })) ?? {}).deviceBase ?? 'http://127.0.0.1:47823';
   const t = await reportTarget(base, fetch, chrome.runtime.getURL('/report-help.html'));
   await chrome.tabs.create({ url: t.url });
+  window.close();
+});
+
+// "Download" on the update banner: the release page in a new tab.
+$('update').addEventListener('click', async (e) => {
+  const a = (e.target as HTMLElement).closest('#update-link') as HTMLAnchorElement | null;
+  if (!a) return;
+  e.preventDefault();
+  await chrome.tabs.create({ url: a.href });
   window.close();
 });
 

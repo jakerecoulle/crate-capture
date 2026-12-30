@@ -113,7 +113,7 @@ footer{color:var(--silk);font-size:14px}
 </header>
 
 <nav class="scroll" aria-label="Sections">
-  <a href="#need">What you need</a><a href="#install">Install</a><a href="#chrome">From Chrome</a><a href="#phone">From your phone</a><a href="#messages">Messages</a><a href="#privacy">Privacy</a><a href="#update">Update or remove</a><a href="#dev">For developers</a>
+  <a href="#need">What you need</a><a href="#install">Install</a><a href="#chrome">From Chrome</a><a href="#phone">From your phone</a><a href="#messages">Messages</a><a href="#privacy">Privacy</a><a href="#update">Updating</a><a href="#dev">For developers</a>
 </nav>
 
 <section class="band alt" id="need">
@@ -220,8 +220,14 @@ footer{color:var(--silk);font-size:14px}
 <section class="band alt" id="update">
   <div class="wrap cols">
     <div>
-      <h2>Update</h2>
-      <p>Download the new zip from <a href="https://github.com/jakerecoulle/crate-capture/releases/latest">the latest release</a> and replace the folder in <code>~/Music/Crate Capture</code> with the new one. Live's browser keeps working because the path stays the same. Then click the reload arrow on Crate Capture in <code>chrome://extensions</code>, and re-add the device in Live (or reopen the set).</p>
+      <h2>Updating</h2>
+      <p>When a new version is out, the device's status line says <b>Update available: v2.3.0</b> and the Chrome popup shows <b>Update available (v2.3.0) — Download</b>. The phone app updates itself.</p>
+      <ol>
+        <li><b>Download</b> the zip from <a href="https://github.com/jakerecoulle/crate-capture/releases/latest">the latest release</a>.</li>
+        <li><b>Replace</b> the folder in <code>~/Music/Crate Capture</code> with the new one. Live's browser keeps working because the path stays the same.</li>
+        <li><b>Reload</b> Crate Capture in <code>chrome://extensions</code> (the round arrow), then remove the device in Live and add it again (or reopen the set).</li>
+      </ol>
+      <p class="muted">The device asks GitHub for the latest release at start and once a day, with no account and no tracking; offline, it says nothing. To turn it off, put <code>{"update_check": false}</code> in <code>~/Library/Application Support/CrateCapture/config.json</code> and re-add the device.</p>
     </div>
     <div>
       <h2>Remove</h2>

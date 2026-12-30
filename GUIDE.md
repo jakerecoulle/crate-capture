@@ -117,12 +117,25 @@ Something wrong? Press **Report a problem** (on the device, in the Chrome popup 
 
 ---
 
-## Update or remove
+## Updating
 
-- **Update:** download the new zip from [the latest release](https://github.com/jakerecoulle/crate-capture/releases/latest)
-  and replace the folder in `~/Music/Crate Capture` with the new one. Live's browser keeps working because
-  the path stays the same. Then click the reload arrow on Crate Capture in `chrome://extensions`, and re-add
-  the device in Live (or reopen the set).
+When a new version is out, the device's status line says **Update available: v2.3.0** and the Chrome popup
+shows **Update available (v2.3.0) — Download**. The phone app updates itself.
+
+1. **Download** the zip from [the latest release](https://github.com/jakerecoulle/crate-capture/releases/latest).
+2. **Replace** the folder in `~/Music/Crate Capture` with the new one. Live's browser keeps working because
+   the path stays the same.
+3. **Reload** Crate Capture in `chrome://extensions` (the round arrow), then remove the device in Live and add
+   it again (or reopen the set).
+
+The device asks GitHub for the latest release when it starts and once a day after that, with no account and
+no tracking. If you're offline it just says nothing. To turn it off, put `{"update_check": false}` in
+`~/Library/Application Support/CrateCapture/config.json` and re-add the device.
+
+---
+
+## Remove
+
 - **Remove:** delete the device from your sets, remove the extension in `chrome://extensions`, remove the
   folder from Places, and delete `~/Music/Crate Capture`. Your captured audio stays in `~/Music/crate-capture/`.
 - **No phone?** Put `{"relay_url": "off"}` in `~/Library/Application Support/CrateCapture/config.json` and

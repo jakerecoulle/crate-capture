@@ -20,6 +20,8 @@ export interface LiveStatus {
   live?: { tempo?: number; sig?: [number, number]; playing?: boolean; playhead_bar?: number; song_beats?: number };
   busy?: boolean;
   phone?: unknown;
+  /** #193: a newer release, checked by the device once a day; null when up to date or the check is off */
+  update?: { latest: string; url: string } | null;
 }
 
 export type StatusResult = { ok: true; status: LiveStatus } | { ok: false; code: 'OFFLINE' | 'API_MISMATCH' | 'FORBIDDEN'; error: string; status?: LiveStatus };
