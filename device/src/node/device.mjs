@@ -12,6 +12,7 @@ import { createRelay, defaultMacName } from "./relay.mjs";
 import { createPairPage } from "./pair.mjs";
 import { createReporter, createReportPage } from "./report.mjs";
 import { createUpdateChecker } from "./update.mjs";
+import { ensureHelperToken } from "./helper_token.mjs";
 
 export const DEVICE_VERSION = "2.3.0";   // scripts/release/build.mjs rewrites this line in the zip's copy
 // The Crate Capture relay (#180): the phone works with no setup. config.json "relay_url" overrides it, "off" disables it.
@@ -51,6 +52,8 @@ export function createDevice({
   logFile = null, reportOpts = {},
   // "Update available" (#193): off unless asked (tests never reach GitHub); startInMax turns it on per config.json
   updateOpts = { enabled: false }, onUpdate = () => {},
+  // Mac Capture (#203): the per-install helper token (helper_token.mjs); null = the helper path is off
+  helperToken = null,
 }) {
   const lom = createLomBridge(lomSend, { log, abort: lomAbort });
   let song = null, songAt = 0, pollTimer = null, polling = false, relay = null, reporter = null, macName = null;
@@ -84,7 +87,7 @@ export function createDevice({
       else if (Date.now() - songAt > 5000) { song = null; onSong(null); }
     } finally { polling = false; }
   }
-  const server = createDropServer({ ingest, getStatus: status, port, allowedOrigins, incomingDir: path.join(root, "incoming"), log, pairPage, reportPage });
+  const server = createDropServer({ ingest, getStatus: status, port, allowedOrigins, incomingDir: path.join(root, "incoming"), log, pairPage, reportPage, helperToken });
   return {
     lom, ingest, server, status, relay, pairPage, reporter, reportPage, updater,
     pairUrl: () => `http://127.0.0.1:${server.port}/pair`,
@@ -123,7 +126,11 @@ export async function startInMax() {
   // CRATE_CAPTURE_PORT: only for the release zip check (scripts/release/check_zip.mjs, test ports); Max never sets it.
   const envPort = Number(process.env.CRATE_CAPTURE_PORT);
   const config = readConfig();
+  // Mac Capture's per-install secret (#203); without it only the extension and the phone can send
+  let helperToken = null;
+  try { helperToken = ensureHelperToken(logDir); } catch (e) { post("WARN", `helper token: ${e.message} (Mac Capture can't send)`); }
   dev = createDevice({
+    helperToken,
     ...(Number.isInteger(envPort) && envPort > 1024 && envPort < 65536 ? { port: envPort } : {}),
     relayUrl: config.relay_url, logFile,
     updateOpts: { enabled: config.update_check, cacheFile: path.join(logDir, "update.json") },

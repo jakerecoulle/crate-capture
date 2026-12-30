@@ -3,6 +3,8 @@
 # Tests: the CI jobs that cover what ships in the zip (node: device + scripts; extension: tsc, vitest, e2e),
 # then the zero-setup zip check (the zip's own device on a test port). cloud/ and phone/ are not in the zip
 # and are gated by PR CI.
+# Mac Capture (#203): one short macos-latest job builds and ad-hoc signs "Mac Capture.app" (universal); the
+# Ubuntu job puts it in the zip as "Crate Capture/Mac Capture.app". Its tests run in PR CI (ci.yml, mac job).
 # Re-run for an existing tag: Actions > release > Run workflow, tag = v2.1.0.
 name: release
 
@@ -23,8 +25,43 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  mac:
+    name: mac-capture app
+    runs-on: macos-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - name: Check the tag
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag '$TAG' is not vX.Y.Z or vX.Y.Z-pre"; exit 1
+          fi
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - name: Build and ad-hoc sign Mac Capture.app (arm64 + x86_64)
+        run: |
+          swift --version
+          app=$(mac/scripts/build-app.sh --universal --version "$VERSION" --out "$RUNNER_TEMP/mac")
+          lipo -archs "$app/Contents/MacOS/MacCapture"
+          codesign --verify --strict --verbose=1 "$app"
+          # ditto keeps the executable bit and the signature; upload-artifact alone would drop file modes
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/mac-capture.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac-capture-app
+          path: ${{ runner.temp }}/mac-capture.zip
+          if-no-files-found: error
+          retention-days: 1
+
   release:
     name: release
+    needs: mac
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -75,12 +112,17 @@ jobs:
           npx playwright install --with-deps chromium
           npm run e2e
 
+      - uses: actions/download-artifact@v7
+        with:
+          name: mac-capture-app
+          path: ${{ runner.temp }}/mac
       - name: Build the zip
         run: |
+          (cd "$RUNNER_TEMP/mac" && unzip -q mac-capture.zip)
           (cd extension && npx wxt build)
-          node scripts/release/build.mjs --skip-extension-build --version "$VERSION"
-      - name: Zero-setup check (unzip, run the zip's device on a test port, one drop)
-        run: node scripts/release/check_zip.mjs "dist/CrateCapture-$VERSION.zip"
+          node scripts/release/build.mjs --skip-extension-build --version "$VERSION" --mac-app "$RUNNER_TEMP/mac/Mac Capture.app"
+      - name: Zero-setup check (unzip, run the zip's device on a test port, one drop; Mac Capture.app present)
+        run: node scripts/release/check_zip.mjs "dist/CrateCapture-$VERSION.zip" --require-mac
 
       - name: Release notes
         run: |
@@ -98,6 +140,8 @@ jobs:
             echo "1. Download **CrateCapture-$VERSION.zip** below and unzip it. Move the **Crate Capture** folder to your Music folder."
             echo "2. Chrome: open \`chrome://extensions\`, turn on **Developer mode**, click **Load unpacked** and pick **Crate Capture ▸ Chrome Extension**."
             echo "3. Live: in the browser under **Places**, click **Add Folder…** and pick **Crate Capture**, then drag **Ableton Device ▸ CrateCapture.amxd** onto any audio track."
+            echo
+            echo "**Capture from any Mac app (optional):** drag **Mac Capture.app** to Applications. It is not notarised, so the first time: macOS 13–14 right-click ▸ **Open** ▸ **Open**; macOS 15 and later open it once, then **System Settings ▸ Privacy & Security ▸ Open Anyway**. Then allow **Screen & System Audio Recording**. Press **⌃⌥S** in any app to record it."
             echo
             echo "**Start Here.html** in the folder has the full guide, phone pairing and troubleshooting."
             echo "Updating: replace the folder in Music with the new one, reload the extension, and re-add the device."

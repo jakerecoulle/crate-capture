@@ -86,6 +86,29 @@ It works out of the box. **Pair once:**
 - **Old recordings:** anything older than 10 minutes waits for you to press **Drop in** on the device, so
   nothing lands in the middle of a session by surprise.
 
+### From any Mac app
+**Mac Capture.app** records the sound of one app (Spotify, Music, a browser, anything) on macOS 13 or later.
+
+**Set up once:**
+1. Drag **Mac Capture.app** from the Crate Capture folder to **Applications**.
+2. Open it. It isn't notarised, so macOS stops it the first time:
+   - **macOS 13–14:** right-click it ▸ **Open** ▸ **Open**.
+   - **macOS 15 and later:** double-click it, click **Done**, then go to **System Settings ▸ Privacy & Security**,
+     click **Open Anyway** next to "Mac Capture was blocked", and enter your password.
+3. The first time you record, macOS asks for **Screen & System Audio Recording**. Turn on **Mac Capture**, then
+   quit it (menu bar ▸ Quit) and open it again. It only records sound, never your screen.
+
+**Every time after:**
+1. Click the app that's playing, press **⌃⌥S** (Control + Option + S). The menu bar shows a red dot and a timer.
+2. Press **⌃⌥S** again to stop. The menu says **In Live: track 7, bar 33**.
+3. To record an app in the background, use the menu bar ▸ **Record app ▸** and pick it.
+
+- Same rules as Chrome: up to 5:00, silence trimmed, lands at the playhead or where you pressed Record.
+- **Live closed?** The take waits and drops in when Live opens (for 10 minutes; after that, **Not in Live yet ▸
+  Send to Live**).
+- **After updating Mac Capture** macOS may ask for the permission again.
+- Built from source (`make mac-capture`) it opens with no warning.
+
 ---
 
 ## What the messages mean
@@ -102,6 +125,9 @@ It works out of the box. **Pair once:**
 | **This phone was unpaired** (phone) | Pair again from **Pair a phone** |
 | Device says **"Port 47823 busy"** | You have two Crate Capture devices. Delete one |
 | **⌃⇧S does nothing** | Another app owns the shortcut. Change it at `chrome://extensions/shortcuts` |
+| **Mac Capture needs permission to record app audio** | System Settings ▸ Privacy & Security ▸ Screen & System Audio Recording: turn on Mac Capture, then reopen it |
+| **Crate Capture in Live hasn't started on this Mac yet** (Mac Capture) | Open Live with the latest device on a track once, then Send again |
+| **⌃⌥S is taken by another app** (Mac Capture) | Use the menu bar ▸ **Record the app in front** |
 
 Something wrong? Press **Report a problem** (on the device, in the Chrome popup or in the phone app).
 
@@ -110,6 +136,8 @@ Something wrong? Press **Report a problem** (on the device, in the Chrome popup 
 ## Privacy
 
 - **Chrome captures** never leave your Mac.
+- **Mac Capture** records only between ⌃⌥S and ⌃⌥S (the red dot), only the app you picked, and sends it only to
+  Live on this Mac.
 - **Phone recordings** are encrypted on your phone before upload, and only your Mac can decrypt them. The
   server just passes along locked boxes, and it deletes them once they're delivered, or after 7 days.
 - **Names and titles** are encrypted too.

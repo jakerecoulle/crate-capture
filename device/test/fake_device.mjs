@@ -2,7 +2,8 @@
 // with lom.js running on FakeLive instead of Ableton. Ports 47893-47911 per the test plan.
 //
 //   node device/test/fake_device.mjs [--port 47893] [--root /tmp/x] [--playing] [--song-beats 64]
-//        [--warp-stuck] [--clip-fail "msg"] [--recording] [--hang]
+//        [--warp-stuck] [--clip-fail "msg"] [--recording] [--hang] [--helper-token-dir /tmp/y]
+// --helper-token-dir: write/read <dir>/helper-token like the real device, so Mac Capture's tests can send.
 //
 // In code: const d = await startFakeDevice({port, root, fake:{...FakeLive options}, hang:false}); ... d.stop()
 // d.fake is the FakeLive (inspect tracks/clips, flip playing/recordMode while running).
@@ -13,8 +14,9 @@ import { fileURLToPath } from "node:url";
 import { FakeLive, loadLom } from "./lom/fake_lom.mjs";
 import { createDevice } from "../src/node/device.mjs";
 import { parseWav } from "../src/node/wavio.mjs";
+import { ensureHelperToken } from "../src/node/helper_token.mjs";
 
-export async function startFakeDevice({ port = 47893, root, fake: fakeOpts = {}, hang = false, log = () => {}, ingestOpts = {}, relay = {} } = {}) {
+export async function startFakeDevice({ port = 47893, root, fake: fakeOpts = {}, hang = false, log = () => {}, ingestOpts = {}, relay = {}, helperToken = null } = {}) {
   root ??= fs.mkdtempSync(path.join(os.tmpdir(), "crate-fake-device-"));
   const fake = new FakeLive({
     existingTracks: 2,
@@ -35,6 +37,7 @@ export async function startFakeDevice({ port = 47893, root, fake: fakeOpts = {},
     root, port, log, allowedOrigins: [], statusPollMs: 0, ingestOpts: { gapMs: 20, recordPollMs: 100, ...ingestOpts },
     lomSend: (json) => { if (!hang) setImmediate(() => { h.ctx.messagename = "exec"; h.ctx.exec(json); }); },
     lomAbort: (id) => { h.ctx.abort(id); },
+    helperToken,
     ...relay,   // {relayUrl, cloudDir, relayOpts, onRelay, onPhonePaired} for the phone relay tests
   });
   let bound;
@@ -58,6 +61,7 @@ if (isMain) {
   };
   if (fakeOpts.recordMode) fakeOpts.playing = true;
   const d = await startFakeDevice({ port: Number(opt("--port") ?? 47893), root: opt("--root"), fake: fakeOpts, hang: a.includes("--hang"),
+    helperToken: opt("--helper-token-dir") ? ensureHelperToken(opt("--helper-token-dir")) : null,
     log: (lvl, m) => console.error(`[${lvl}] ${m}`) });
   console.log(`fake device on http://127.0.0.1:${d.port}  root ${d.root}`);
 }

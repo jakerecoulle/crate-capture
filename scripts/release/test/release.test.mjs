@@ -6,7 +6,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { REPO, buildRelease, chromeVersion, deviceFiles, resolveVersion } from "../build.mjs";
-import { checkZip } from "../check_zip.mjs";
+import { checkLayout, checkZip } from "../check_zip.mjs";
+import { execFileSync } from "node:child_process";
 import { DEVICE_VERSION } from "../../../device/src/node/device.mjs";
 
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
@@ -61,4 +62,35 @@ test("Start Here.html: offline (no external CSS, fonts or scripts), 3 steps, the
   assert.ok(h.includes("{{VERSION}}"));
   assert.match(h, /Add Folder…/);
   assert.match(h, /Save Current Set as Default/);
+});
+
+// A stand-in "Mac Capture.app" (the real one is built on macOS by mac/scripts/build-app.sh).
+function fakeMacApp() {
+  const app = path.join(tmp("crate-fake-mac-"), "Mac Capture.app");
+  fs.mkdirSync(path.join(app, "Contents", "MacOS"), { recursive: true });
+  fs.mkdirSync(path.join(app, "Contents", "_CodeSignature"));
+  fs.writeFileSync(path.join(app, "Contents", "Info.plist"), "<plist><dict><key>LSUIElement</key><true/><key>NSScreenCaptureUsageDescription</key><string>x</string></dict></plist>\n");
+  fs.writeFileSync(path.join(app, "Contents", "MacOS", "MacCapture"), "stand-in", { mode: 0o755 });
+  fs.writeFileSync(path.join(app, "Contents", "_CodeSignature", "CodeResources"), "<plist/>\n");
+  return app;
+}
+
+test("zip with --mac-app: 'Crate Capture/Mac Capture.app' with its binary still executable; --require-mac catches a zip without it", () => {
+  const out = tmp("crate-release-mac-");
+  const r = buildRelease({ version: "9.8.7", out, extDir: fakeExtension(), macApp: fakeMacApp() });
+  assert.ok(r.files.includes("Crate Capture/Mac Capture.app/Contents/MacOS/MacCapture"), r.files.join("\n"));
+  const un = tmp("crate-unzip-");
+  execFileSync("unzip", ["-q", r.zip, "-d", un]);
+  assert.ok(fs.statSync(path.join(un, "Crate Capture/Mac Capture.app/Contents/MacOS/MacCapture")).mode & 0o100, "+x kept");
+  assert.deepEqual(checkLayout(un, "9.8.7", { requireMac: true }), []);
+
+  const bare = buildRelease({ version: "9.8.6", out, extDir: fakeExtension() });
+  const un2 = tmp("crate-unzip-");
+  execFileSync("unzip", ["-q", bare.zip, "-d", un2]);
+  assert.deepEqual(checkLayout(un2, "9.8.6"), [], "optional by default (make release without Swift)");
+  assert.deepEqual(checkLayout(un2, "9.8.6", { requireMac: true }), ["missing Crate Capture/Mac Capture.app"]);
+
+  const broken = fakeMacApp();
+  fs.rmSync(path.join(broken, "Contents", "_CodeSignature"), { recursive: true });
+  assert.throws(() => buildRelease({ version: "9.8.5", out, extDir: fakeExtension(), macApp: broken }), /missing Contents\/_CodeSignature/);
 });

@@ -5,7 +5,7 @@ NODE  ?= node
 EXT   := extension
 DEV   := device
 
-.PHONY: help release release-check setup doctor doctor-offline build extension device test test-device test-extension e2e cloud cloud-test cloud-e2e phone phone-test
+.PHONY: help release release-check setup doctor doctor-offline build extension device test test-device test-extension e2e cloud cloud-test cloud-e2e phone phone-test mac-capture mac-test
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -16,8 +16,8 @@ setup: ## Check Node, build the extension and the .amxd, print what the human do
 	@$(MAKE) --no-print-directory build
 	@$(NODE) -e 'import("./scripts/setup/lib.mjs").then((m) => console.log(m.nextSteps()))'
 
-release: extension ## Build dist/CrateCapture-<version>.zip + .sha256 (version: VERSION file, or VERSION=x.y.z)
-	$(NODE) scripts/release/build.mjs --skip-extension-build $(if $(VERSION),--version $(VERSION))
+release: extension ## Build dist/CrateCapture-<version>.zip + .sha256 (VERSION=x.y.z; MAC_APP="mac/build/Mac Capture.app" adds the helper)
+	$(NODE) scripts/release/build.mjs --skip-extension-build $(if $(VERSION),--version $(VERSION)) $(if $(MAC_APP),--mac-app "$(MAC_APP)")
 
 release-check: ## Unzip the release zip in a temp dir, quarantine it, run the device from it (port 47909, fake Live)
 	$(NODE) scripts/release/check_zip.mjs $(if $(ZIP),$(ZIP))
@@ -68,3 +68,13 @@ phone: ## Phone PWA: npm ci + vite build -> phone/dist (served by the cloud Work
 
 phone-test: ## Phone PWA: typecheck, vitest, then Playwright (mobile Chromium, muted, fake mic/camera) on the fake relay :47910
 	cd phone && npm ci --no-audit --no-fund && npx tsc --noEmit && npx vitest run && npm run e2e
+
+# Mac Capture (#203, docs/mac-capture.md): macOS 13+, Swift 5.9+. The build works with the Command Line Tools or
+# Xcode; the tests need Xcode (the Command Line Tools have no test frameworks). build-app.sh picks Xcode itself.
+MAC_DEV := $(shell test "$$(xcode-select -p 2>/dev/null)" = /Library/Developer/CommandLineTools && test -d /Applications/Xcode.app && echo /Applications/Xcode.app/Contents/Developer)
+
+mac-capture: ## Build "mac/build/Mac Capture.app" (ad-hoc signed, no quarantine): drag it to Applications
+	mac/scripts/build-app.sh $(if $(VERSION),--version $(VERSION))
+
+mac-test: ## Mac Capture unit tests (swift test; one test runs the fake device on port 47903, silent)
+	cd mac && $(if $(MAC_DEV),DEVELOPER_DIR=$(MAC_DEV)) swift test
