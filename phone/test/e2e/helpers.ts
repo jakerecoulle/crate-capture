@@ -59,26 +59,33 @@ export async function recordStatuses(page: Page) {
   return () => page.evaluate(() => (window as unknown as { __said: string[] }).__said);
 }
 
-/** The test browser's AudioContext rate: WAVs made at this rate decode and re-encode bit-exact. */
-let RATE = 48000;
-export async function detectRate(page: Page) {
-  RATE = await page.evaluate(async () => { const c = new AudioContext(); const r = c.sampleRate; await c.close(); return r; });
-  return RATE;
-}
-
-/** A 16-bit stereo PCM WAV of about `size` bytes, random (noise) samples, at the browser's rate. */
-export function wav(size: number, rate = RATE): Buffer {
-  const frames = Math.max(1, Math.floor((size - 44) / 4));
-  const data = randomBytes(frames * 4);
+/** A WAV header + `data` (PCM16 by default). */
+export function wavOf(data: Buffer, o: { rate?: number; ch?: number; bits?: number; format?: number } = {}): Buffer {
+  const { rate = 48000, ch = 2, bits = 16, format = 1 } = o;
+  const ba = (ch * bits) / 8;
   const h = Buffer.alloc(44);
   h.write('RIFF', 0); h.writeUInt32LE(36 + data.length, 4); h.write('WAVEfmt ', 8);
-  h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(2, 22); h.writeUInt32LE(rate, 24);
-  h.writeUInt32LE(rate * 4, 28); h.writeUInt16LE(4, 32); h.writeUInt16LE(16, 34); h.write('data', 36);
+  h.writeUInt32LE(16, 16); h.writeUInt16LE(format, 20); h.writeUInt16LE(ch, 22); h.writeUInt32LE(rate, 24);
+  h.writeUInt32LE(rate * ba, 28); h.writeUInt16LE(ba, 32); h.writeUInt16LE(bits, 34); h.write('data', 36);
   h.writeUInt32LE(data.length, 40);
   return Buffer.concat([h, data]);
 }
 
-/** An audio file for the picker: a WAV the PWA decodes and re-encodes to the same bytes. */
+/** A 16-bit stereo PCM WAV of about `size` bytes, random (noise) samples. */
+export const wav = (size: number, rate = 48000): Buffer => wavOf(randomBytes(Math.max(1, Math.floor((size - 44) / 4)) * 4), { rate });
+
+/** Count decodeAudioData calls in the page (to prove a path never decodes). */
+export async function countDecodes(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __decodes: number };
+    w.__decodes = 0;
+    const orig = BaseAudioContext.prototype.decodeAudioData;
+    BaseAudioContext.prototype.decodeAudioData = function (this: BaseAudioContext, ...a: Parameters<typeof orig>) { w.__decodes++; return orig.apply(this, a); } as typeof orig;
+  });
+  return () => page.evaluate(() => (window as unknown as { __decodes: number }).__decodes);
+}
+
+/** A PCM16 WAV the PWA passes through untouched (#166). */
 export const audioFile = (size: number, name = 'Voice memo.wav', mimeType = 'audio/wav') =>
   ({ name, mimeType, buffer: wav(size) });
 

@@ -41,3 +41,49 @@ export function defaultPhoneName(ua: string): string {
   if (/Android/.test(ua)) return 'Android phone';
   return 'Phone';
 }
+
+// ---------- where pairing may happen (#165) ----------
+
+export interface Env {
+  ua: string;
+  maxTouchPoints: number;
+  navigatorStandalone: boolean | undefined; // iOS Safari only: true inside a Home Screen web app
+  displayModeStandalone: boolean; // matchMedia('(display-mode: standalone)') (or fullscreen)
+}
+
+const iosUa = (ua: string, touch: number) => /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && touch > 1);
+
+/** True inside an installed (Home Screen) app. */
+export const isStandalone = (e: Env): boolean => e.navigatorStandalone === true || e.displayModeStandalone;
+
+/**
+ * iOS keeps a Home Screen web app's storage apart from Safari's, so a pairing claimed in Safari is
+ * invisible to the installed app. On iOS, pair only inside the installed app (its own QR scanner);
+ * in Safari show the install steps. Android and desktop Chrome share storage: claim from the link.
+ */
+export function pairMode(e: Env): 'claim' | 'install-first' {
+  return iosUa(e.ua, e.maxTouchPoints) && !isStandalone(e) ? 'install-first' : 'claim';
+}
+
+export function currentEnv(): Env {
+  const mm = (q: string) => typeof matchMedia === 'function' && matchMedia(q).matches;
+  return {
+    ua: navigator.userAgent,
+    maxTouchPoints: navigator.maxTouchPoints ?? 0,
+    navigatorStandalone: (navigator as Navigator & { standalone?: boolean }).standalone,
+    displayModeStandalone: mm('(display-mode: standalone)') || mm('(display-mode: fullscreen)'),
+  };
+}
+
+/** A scanned QR string → pair fragment, only if it is a pair link for this origin's /p. */
+export function parseScanned(text: string, origin: string): PairFragment | null {
+  let u: URL;
+  try {
+    u = new URL(text.trim());
+  } catch {
+    return null;
+  }
+  if (u.origin !== origin || u.pathname.replace(/\/+$/, '') !== '/p') return null;
+  const f = parsePairFragment(u.hash);
+  return f.code && f.k ? f : null;
+}

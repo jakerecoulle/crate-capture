@@ -1,6 +1,6 @@
 {
   "name": "Crate Capture",
-  "short_name": "Crate",
+  "short_name": "Crate Drop",
   "description": "Record or pick audio on your phone; it lands on a new track in Ableton Live.",
   "id": "/",
   "start_url": "/",

@@ -1,11 +1,14 @@
 // Crate Capture phone PWA. Strict-CSP friendly: no inline script, no innerHTML with data.
 import { ApiError, RelayApi } from './api';
 import { db, type DropRecord, type MacRecord } from './db';
-import { defaultPhoneName, displayCode, parsePairFragment, type PairFragment } from './pair';
+import {
+  currentEnv, defaultPhoneName, displayCode, isStandalone, pairMode, parsePairFragment, parseScanned, type PairFragment,
+} from './pair';
 import { fmtClock, startRecording, type Recording } from './recorder';
-import { FINAL_STATES, isSettled, statusLine } from './status';
+import { FINAL_STATES, isSettled, statusLine, type StatusLine } from './status';
 import { prepareDrop, uploadDrop } from './upload';
-import { toWav } from './wav';
+import { startScanner, type Scanner } from './scanner';
+import { MAX_SECONDS, prepareAudio, TooLongError } from './wav';
 
 const POLL_MS = 2000;
 const KEEP_DROPS = 50;
@@ -17,6 +20,11 @@ const show = (el: HTMLElement, on: boolean) => { el.hidden = !on; };
 const macOnline = new Map<string, boolean>();
 const inFlight = new Set<string>();
 let currentMacId: string | null = null;
+/** #168: a local message (can't read, too long, mic blocked) that stays until dismissed or a new action. */
+let notice: StatusLine | null = null;
+let preparing = false;
+const SECTIONS = ['pair', 'install', 'scan', 'empty', 'home'] as const;
+const only = (id: (typeof SECTIONS)[number]) => SECTIONS.forEach((s) => show($(s), s === id));
 
 // ---------------------------------------------------------------- boot
 
@@ -46,16 +54,20 @@ function pairError(msg: string | null) {
   show(el, !!msg);
 }
 
+function showEmpty(linkWithoutKey = false) {
+  if (pairMode(currentEnv()) === 'install-first') return only('install');
+  only('empty');
+  show($('pair-hint'), linkWithoutKey); // pairing is QR only
+  const open = $<HTMLButtonElement>('scan-open');
+  show(open, true);
+  open.onclick = () => void showScanner();
+}
+
 function showPair(f: PairFragment) {
-  show($('home'), false);
-  if (!f.code || !f.k) {
-    show($('empty'), true);
-    show($('pair'), false);
-    show($('pair-hint'), !!location.hash || !!f.code); // a link without its key: pairing is QR only
-    return;
-  }
-  show($('empty'), false);
-  show($('pair'), true);
+  if (!f.code || !f.k) return showEmpty(!!f.code);
+  // #165: on iOS, Safari's storage is not the Home Screen app's. Don't claim here: install first.
+  if (pairMode(currentEnv()) === 'install-first') return only('install');
+  only('pair');
   pairError(null);
   $('pair-title').textContent = `Pair with ${f.macName ?? 'your Mac'}`;
   $('pair-code').textContent = `Code ${displayCode(f.code)}: check your Mac shows the same.`;
@@ -80,6 +92,7 @@ function showPair(f: PairFragment) {
       await db.putMac(mac); // re-pairing the same Mac replaces its row
       await db.setKv('current_mac', mac.mac_id);
       $('pair-done-title').textContent = `Paired with ${mac.mac_name}`;
+      $('pair-done-sub').textContent = isStandalone(currentEnv()) ? 'Tap Start recording.' : 'Add to Home Screen for one-tap recording.';
       show($('pair-ask'), false);
       show($('pair-done'), true);
     } catch (e) {
@@ -100,14 +113,8 @@ function showPair(f: PairFragment) {
 
 async function showHome() {
   const macs = await db.macs();
-  show($('pair'), false);
-  if (!macs.length) {
-    show($('home'), false);
-    show($('empty'), true);
-    return;
-  }
-  show($('empty'), false);
-  show($('home'), true);
+  if (!macs.length) return showEmpty();
+  only('home');
   const saved = await db.getKv<string>('current_mac');
   currentMacId = macs.some((m) => m.mac_id === saved) ? saved! : macs[0].mac_id;
   wireHome();
@@ -120,19 +127,25 @@ async function showHome() {
 function wireHome() {
   const sel = $<HTMLSelectElement>('send-to');
   sel.onchange = async () => {
+    notice = null;
     currentMacId = sel.value;
     await db.setKv('current_mac', currentMacId);
     await render();
   };
   const file = $<HTMLInputElement>('file');
-  $('pick').onclick = () => file.click();
+  $('pick').onclick = () => { notice = null; void render(); file.click(); };
   file.onchange = async () => {
     const f = file.files?.[0];
     file.value = '';
     if (f) await send(f, f.name);
   };
   $('rec').onclick = toggleRecord;
+  $('status-dismiss').onclick = () => { notice = null; void render(); };
+  const more = $('scan-more');
+  show(more, pairMode(currentEnv()) === 'claim');
+  more.onclick = () => void showScanner();
   $('status-retry').onclick = async () => {
+    notice = null;
     const d = (await dropsForCurrent())[0];
     if (d) await retry(d);
   };
@@ -161,12 +174,16 @@ async function toggleRecord() {
   const btn = $<HTMLButtonElement>('rec');
   const timer = $('timer');
   if (!recording) {
+    notice = null;
     try {
       btn.disabled = true;
       recording = await startRecording();
-    } catch {
-      setStatus({ say: 'Microphone blocked', sub: 'Allow the microphone for this site, or pick a file.', tone: 'err', retry: false });
-      return;
+    } catch (e) {
+      const blocked = (e as DOMException)?.name === 'NotAllowedError';
+      notice = blocked
+        ? { say: 'Microphone blocked', sub: 'Allow the microphone for this site, or pick a file.', tone: 'err', retry: false }
+        : { say: "Can't record here", sub: 'Pick a file instead.', tone: 'err', retry: false };
+      return void render();
     } finally {
       btn.disabled = false;
     }
@@ -175,7 +192,11 @@ async function toggleRecord() {
     show(timer, true);
     const started = recording.startedAt;
     timer.textContent = fmtClock(0);
-    tick = window.setInterval(() => { timer.textContent = fmtClock(Date.now() - started); }, 250);
+    tick = window.setInterval(() => {
+      const ms = Date.now() - started;
+      timer.textContent = fmtClock(ms);
+      if (ms >= MAX_SECONDS * 1000) void toggleRecord(); // #167: stop at 5:00 and send
+    }, 250);
     setStatus({ say: 'Recording…', sub: 'Tap again to stop and send.', tone: 'busy', retry: false });
     return;
   }
@@ -185,8 +206,9 @@ async function toggleRecord() {
   btn.classList.remove('on');
   btn.setAttribute('aria-label', 'Record');
   show(timer, false);
+  const seconds = Math.min(MAX_SECONDS, (Date.now() - rec.startedAt) / 1000);
   const blob = await rec.stop();
-  await send(blob, `Phone memo ${stamp(new Date())}.wav`);
+  await send(blob, `Phone memo ${stamp(new Date())}.wav`, seconds);
 }
 
 function stamp(d: Date): string {
@@ -196,18 +218,25 @@ function stamp(d: Date): string {
 
 // ---------------------------------------------------------------- send / upload / poll
 
-async function send(source: Blob, title: string) {
+async function send(source: Blob, title: string, knownSeconds?: number) {
   const mac = await currentMac();
   if (!mac) return;
   if (mac.unpaired) return render();
-  // Contract rule 5: always send 16-bit PCM WAV, decoded here (Android webm/opus never reaches the Mac).
-  setStatus({ say: 'Getting it ready…', tone: 'busy', retry: false });
+  notice = null;
+  // Rule 5: always send 16-bit PCM WAV (PCM16 WAV as is, the rest decoded at 48 kHz); over 5:00 refused.
+  preparing = true;
+  await render();
   let blob: Blob;
   try {
-    blob = await toWav(source);
-  } catch {
-    setStatus({ say: "Couldn't read that audio", sub: 'Try another file, or record again.', tone: 'err', retry: false });
+    blob = await prepareAudio(source, { knownSeconds });
+  } catch (e) {
+    notice = e instanceof TooLongError
+      ? { say: 'Longer than 5:00 — nothing was sent', tone: 'err', retry: false }
+      : { say: "Couldn't read that audio", sub: 'Try another file, or record again.', tone: 'err', retry: false };
     return;
+  } finally {
+    preparing = false;
+    await render();
   }
   const drop = await prepareDrop(mac, { title, mime: 'audio/wav', bytes: blob.size });
   await db.putBlob(drop.drop_id, blob);
@@ -329,9 +358,37 @@ async function prune() {
   for (const d of old) await db.deleteDrop(d.drop_id);
 }
 
+// ---------------------------------------------------------------- in-app QR scanner (#165)
+
+let scanner: Scanner | null = null;
+
+async function showScanner() {
+  only('scan');
+  pairError(null);
+  const msg = $('scan-msg');
+  $('scan-cancel').onclick = () => { scanner?.stop(); scanner = null; location.replace('/'); };
+  let wrongAt = 0;
+  try {
+    scanner = await startScanner($<HTMLVideoElement>('scan-video'), (text) => {
+      const f = parseScanned(text, location.origin);
+      if (!f) {
+        if (Date.now() - wrongAt > 1500) { wrongAt = Date.now(); msg.textContent = "That QR code isn't a Crate Capture pairing code."; }
+        return;
+      }
+      scanner?.stop();
+      scanner = null;
+      history.replaceState(null, '', '/p');
+      showPair(f);
+    });
+  } catch {
+    msg.textContent = "Couldn't open the camera. Allow it for this app in Settings, then try again.";
+  }
+}
+
 // ---------------------------------------------------------------- share target (Android)
 
 async function importShared() {
+  if (location.search) history.replaceState(null, '', '/'); // drop ?shared=1 first
   if (!('caches' in window)) return;
   const cache = await caches.open('share-inbox');
   for (const req of await cache.keys()) {
@@ -342,7 +399,6 @@ async function importShared() {
     const name = decodeURIComponent(res.headers.get('X-Name') || 'Shared audio');
     await send(blob, name);
   }
-  if (location.search) history.replaceState(null, '', '/');
 }
 
 // ---------------------------------------------------------------- render
@@ -386,12 +442,15 @@ async function renderNow() {
   const led = $('mac-led');
   const online = currentMacId ? macOnline.get(currentMacId) : undefined;
   led.className = `led${mac?.unpaired ? ' err' : online ? '' : ' off'}`;
-  $<HTMLButtonElement>('rec').disabled = !mac || !!mac.unpaired;
-  $<HTMLButtonElement>('pick').disabled = !mac || !!mac.unpaired;
+  $<HTMLButtonElement>('rec').disabled = !mac || !!mac.unpaired || preparing;
+  $<HTMLButtonElement>('pick').disabled = !mac || !!mac.unpaired || preparing || !!recording;
   show($('forget-mac'), !!mac?.unpaired);
 
   const drops = (await db.drops()).filter((d) => d.mac_id === currentMacId);
+  show($('status-dismiss'), false);
   if (recording) { /* keep "Recording…" */ }
+  else if (preparing) setStatus({ say: 'Getting it ready…', tone: 'busy', retry: false });
+  else if (notice) { setStatus(notice); show($('status-dismiss'), true); }
   else if (mac?.unpaired) setStatus(statusLine({ state: 'local', error: { code: 'UNAUTHORIZED' } }));
   else if (drops[0]) setStatus(statusLine(drops[0]), drops[0].progress);
   else setStatus({ say: 'Ready', sub: 'Record or pick a file. It lands on a new track in Live.', tone: 'ok', retry: false });

@@ -23,11 +23,16 @@ describe('status strings (relay.md §3)', () => {
     expect(say({ state: 'waiting', mac_online: true })).toBe('Waiting on your Mac: press Drop in');
   });
   it('placed and duplicate', () => {
-    const result = { status: 'placed', track_number: 7, bar: 33, track_name: 'Phone memo' };
+    const result = { status: 'placed', track_number: 7, bar: 33 };
     expect(say({ state: 'placed', result })).toBe('On track 7 · bar 33 ✓');
     expect(say({ state: 'duplicate', result: { ...result, status: 'duplicate' } })).toBe('On track 7 · bar 33 ✓');
     expect(statusLine({ state: 'placed', result }).tone).toBe('ok');
     expect(say({ state: 'placed' })).toBe('In Live ✓');
+    expect(statusLine({ state: 'placed', result }).sub).toBeUndefined(); // rule 9: no names
+  });
+  it('rule 8: placed + WARP_STUCK keeps the placed line, adds the note, no Retry', () => {
+    const l = statusLine({ state: 'placed', result: { status: 'placed', code: 'WARP_STUCK', message: 'x', track_number: 2, bar: 5 } });
+    expect(l).toEqual({ say: 'On track 2 · bar 5 ✓', sub: 'Placed, but Live warped it. Turn Warp off on the clip.', tone: 'ok', retry: false });
   });
   it('failed: Retry only when the result is retryable (leader ruling 1)', () => {
     const l = statusLine({ state: 'failed', result: { status: 'failed', code: 'LIVE_BUSY', message: 'Live is busy.', retryable: true } });

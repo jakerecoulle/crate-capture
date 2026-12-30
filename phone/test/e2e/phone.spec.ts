@@ -1,7 +1,8 @@
 // Phone PWA end to end on mobile Chromium against test/fake-relay.mjs (port 47910).
+import { randomBytes } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import {
-  ack, audioFile, decryptStored, detectRate, guard, junkFile, wav, lastDropId, log, newMac, pair, pairingCode, pickFile, recordStatuses, type Mac,
+  ack, audioFile, countDecodes, decryptStored, guard, junkFile, wav, wavOf, lastDropId, log, newMac, pair, pairingCode, pickFile, recordStatuses, type Mac,
 } from './helpers';
 
 const MiB = 1024 * 1024;
@@ -15,7 +16,6 @@ test.beforeEach(async ({ request, page }) => {
   await request.post('/__test/reset');
   mac = await newMac(request);
   g = guard(page, () => [mac?.k]);
-  await detectRate(page);
 });
 test.afterEach(() => g.check());
 
@@ -26,7 +26,7 @@ test('pair, pick a file, upload encrypted, statuses through placed', async ({ pa
   await pickFile(page, audioFile(2 * MiB + 4321));
   await expect(say(page)).toHaveText('Your Mac is getting it…');
   const id = await lastDropId(request);
-  await ack(request, id, { status: 'placed', track_number: 7, track_name: 'Voice memo', bar: 33 });
+  await ack(request, id, { status: 'placed', track_number: 7, bar: 33 }); // rule 9: no names
   await expect(say(page)).toHaveText('On track 7 · bar 33 ✓');
 
   const seen = await said();
@@ -269,6 +269,60 @@ test('every upload is 16-bit WAV: a 6-channel file comes out stereo; junk says i
   expect(audio.readUInt16LE(20)).toBe(1);
   expect(audio.readUInt16LE(22)).toBe(2);
   expect(audio.readUInt16LE(34)).toBe(16);
-  const outRate = audio.readUInt32LE(24);
-  expect(audio.readUInt32LE(40) / (outRate * 4)).toBeCloseTo(frames / rate, 2); // same duration
+  expect(audio.readUInt32LE(24)).toBe(48000); // #166: decoded at 48 kHz
+  expect(audio.readUInt32LE(40) / (48000 * 4)).toBeCloseTo(frames / rate, 2); // same duration
+});
+
+test('#166: a PCM16 WAV goes untouched (its own rate, no decode)', async ({ page, request }) => {
+  const decodes = await countDecodes(page);
+  await pair(page, request, mac);
+  const file = { name: 'take 22k mono.wav', mimeType: 'audio/wav', buffer: wavOf(randomBytes(22050 * 2), { rate: 22050, ch: 1 }) };
+  await pickFile(page, file);
+  await expect(say(page)).toHaveText('Your Mac is getting it…');
+  const { audio, meta } = await decryptStored(request, await lastDropId(request), mac.k);
+  expect(audio.equals(file.buffer)).toBe(true);
+  expect(audio.readUInt32LE(24)).toBe(22050);
+  expect(meta.mime).toBe('audio/wav');
+  expect(await decodes()).toBe(0);
+});
+
+test('#167: over 5:00 is refused before any decode', async ({ page, request }) => {
+  const decodes = await countDecodes(page);
+  await pair(page, request, mac);
+  const long = wavOf(Buffer.alloc(8000 * 4 * 301), { rate: 8000, ch: 1, bits: 32, format: 3 }); // float: would need a decode
+  await pickFile(page, { name: 'long.wav', mimeType: 'audio/wav', buffer: long });
+  await expect(say(page)).toHaveText('Longer than 5:00 — nothing was sent');
+  expect(await decodes()).toBe(0);
+  expect((await log(request)).some((e) => e.startsWith('PUT /v1/drops/'))).toBe(false);
+});
+
+test('#168: an error stays through status polls until dismissed or a new action', async ({ page, request }) => {
+  await request.post(`/__test/macs/${mac.mac_id}/online`, { data: { online: false } });
+  await pair(page, request, mac);
+  await pickFile(page, audioFile(5000)); // keeps polling (Mac offline)
+  await expect(say(page)).toHaveText(OFFLINE);
+  await pickFile(page, junkFile(9000));
+  await expect(say(page)).toHaveText("Couldn't read that audio");
+  await page.waitForTimeout(4500); // two poll ticks
+  await expect(say(page)).toHaveText("Couldn't read that audio");
+  await page.locator('#status-dismiss').click();
+  await expect(say(page)).toHaveText(OFFLINE);
+  // A new action also clears it.
+  await pickFile(page, junkFile(9000));
+  await expect(say(page)).toHaveText("Couldn't read that audio");
+  await pickFile(page, audioFile(6000, 'next.wav'));
+  await expect(say(page)).toHaveText(OFFLINE);
+  await expect(page.locator('#sent li').first()).toContainText('next.wav');
+});
+
+test('rule 8: placed with WARP_STUCK shows the placed line and the note, no Retry', async ({ page, request }) => {
+  await pair(page, request, mac);
+  await pickFile(page, audioFile(5000));
+  await expect(say(page)).toHaveText('Your Mac is getting it…');
+  await ack(request, await lastDropId(request), {
+    status: 'placed', code: 'WARP_STUCK', message: 'Placed, but Live warped it. Turn Warp off on the clip.', track_number: 4, bar: 17,
+  });
+  await expect(say(page)).toHaveText('On track 4 · bar 17 ✓');
+  await expect(page.locator('#status-sub')).toHaveText('Placed, but Live warped it. Turn Warp off on the clip.');
+  await expect(page.locator('#status-retry')).toBeHidden();
 });

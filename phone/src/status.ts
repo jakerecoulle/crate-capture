@@ -9,7 +9,6 @@ export type DropState = 'local' | ServerState;
 export interface DropResult {
   status?: string;
   track_number?: number;
-  track_name?: string;
   bar?: number;
   code?: string;
   message?: string;
@@ -46,6 +45,8 @@ export const isSettled = (s: DropState): boolean => FINAL_STATES.has(s) || s ===
 
 export const pct = (p: number | undefined): number => Math.max(0, Math.min(100, Math.floor((p ?? 0) * 100)));
 
+export const WARP_NOTE = 'Placed, but Live warped it. Turn Warp off on the clip.';
+
 const trimDot = (s: string): string => s.trim().replace(/[.\s]+$/, '');
 
 export function statusLine(d: StatusInput): StatusLine {
@@ -64,11 +65,11 @@ export function statusLine(d: StatusInput): StatusLine {
       return { say: 'Waiting on your Mac: press Drop in', tone: 'wait', retry: false };
     case 'placed':
     case 'duplicate': {
+      // Rule 9: acks carry no names. Rule 8: WARP_STUCK is placed, with a note and no Retry.
       const r = d.result ?? {};
-      if (r.track_number != null && r.bar != null) {
-        return { say: `On track ${r.track_number} · bar ${r.bar} ✓`, sub: r.track_name, tone: 'ok', retry: false };
-      }
-      return { say: 'In Live ✓', sub: r.track_name, tone: 'ok', retry: false };
+      const sub = r.code === 'WARP_STUCK' ? WARP_NOTE : undefined;
+      const say = r.track_number != null && r.bar != null ? `On track ${r.track_number} · bar ${r.bar} ✓` : 'In Live ✓';
+      return { say, sub, tone: 'ok', retry: false };
     }
     case 'failed': {
       const reason = trimDot(d.result?.message || d.result?.code || 'unknown error');
