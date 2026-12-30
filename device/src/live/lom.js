@@ -56,6 +56,17 @@ function checkDeadline(ex) {
 }
 
 var SELF = this;
+// Max 9 v8 garbage-collects a Task nothing refers to, so it may never fire (and the queue sticks). Keep every
+// scheduled Task in TASKS until it has run.
+var TASKS = {};
+var TASK_SEQ = 0;
+function later(ms, fn) {
+    var key = "t" + (++TASK_SEQ);
+    var t = new Task(function () { delete TASKS[key]; fn(); }, SELF);
+    TASKS[key] = t;
+    t.schedule(ms);
+    return t;
+}
 
 // ---------------------------------------------------------------- small helpers
 function isArr(v) {
@@ -403,8 +414,7 @@ function pump(ex) {
             var r = HANDLERS[op[0]](ex, op);
             if (r && r.stop) { break; }
             if (r && r.waitMs) {
-                var t = new Task(function () { pump(ex); }, SELF);
-                t.schedule(r.waitMs);
+                later(r.waitMs, function () { pump(ex); });
                 return;
             }
         } catch (e) {
@@ -462,7 +472,7 @@ function drain() {
     if (!QUEUE.length) { BUSY = false; return; }
     BUSY = true;
     var job = QUEUE.shift();
-    var t = new Task(function () {
+    later(0, function () {
         // deferred: never runs inside an observer callback or the caller's stack. Whatever happens, the job
         // answers exactly once and the queue moves on (review M2).
         var answered = false;
@@ -478,8 +488,7 @@ function drain() {
             answer({ id: job.req && typeof job.req.id === "string" ? job.req.id : "", status: "error", engine: ENGINE, version: VERSION,
                 timing_ms: 0, error: { code: "EXEC_CRASHED", message: String(e && e.message ? e.message : e) } });
         }
-    }, SELF);
-    t.schedule(0);
+    });
 }
 
 function emitResult(res) {
