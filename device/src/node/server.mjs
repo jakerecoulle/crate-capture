@@ -5,12 +5,14 @@
 //   OPTIONS *              -> CORS preflight for accepted extension origins
 //   GET /pair, POST /pair/* -> the local pairing page (pair.mjs), with its own same-origin + token rules
 //   GET /report, POST /report/send -> "Report a problem" (report.mjs), same rules as /pair
-// Host must be exactly 127.0.0.1:<port>. http(s) Origins are refused everywhere; POST needs an extension Origin.
+// Host must be exactly 127.0.0.1:<port>. http(s) Origins are refused everywhere; POST needs an extension Origin,
+// or (#203) no Origin plus the per-install X-Crate-Helper-Token (Mac Capture, helper_token.mjs).
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { errorBody } from "./errors.mjs";
 import { checkPairRequest } from "./pair.mjs";
+import { HELPER_HEADER, tokenMatches } from "./helper_token.mjs";
 
 export const DEFAULT_PORT = 47823;
 export const MAX_BYTES = 200 * 1024 * 1024;
@@ -25,9 +27,17 @@ export class PortInUseError extends Error {
   }
 }
 
-export function checkRequest({ method, host, origin }, { port, allowedOrigins = [] }) {
+export function checkRequest({ method, host, origin, helperToken: sent }, { port, allowedOrigins = [], helperToken = null }) {
   if (host !== `127.0.0.1:${port}`) return { ok: false, why: `bad Host ${host}` };
-  if (origin === undefined || origin === "") {
+  const noOrigin = origin === undefined || origin === "";
+  if (sent !== undefined) {
+    // Native helper: never with an Origin (a browser always sends one), and only with this install's token.
+    if (!noOrigin) return { ok: false, why: "helper token with an Origin" };
+    if (!helperToken) return { ok: false, why: "helper token sent, but this device has none" };
+    if (!tokenMatches(sent, helperToken)) return { ok: false, why: "wrong helper token" };
+    return { ok: true, helper: true };
+  }
+  if (noOrigin) {
     return method === "GET" ? { ok: true } : { ok: false, why: "missing Origin" };
   }
   if (!EXT_ORIGIN.test(origin)) return { ok: false, why: `Origin ${origin} refused` };
@@ -37,6 +47,7 @@ export function checkRequest({ method, host, origin }, { port, allowedOrigins = 
 
 export function createDropServer({
   ingest, getStatus, port = DEFAULT_PORT, maxBytes = MAX_BYTES, allowedOrigins = [], incomingDir, log = () => {}, pairPage = null, reportPage = null,
+  helperToken = null,
 }) {
   let seq = 0;
   let boundPort = port;
@@ -60,13 +71,14 @@ export function createDropServer({
   // Over the cap by Content-Length: answer at once and close; never read 200 MB just to refuse it.
   const refuseNow = (res, req, id, code, ext) => { res.setHeader("Connection", "close"); fail(res, id, code, ext); res.on("finish", () => req.destroy()); };
 
-  async function handlePost(req, res, ext) {
+  async function handlePost(req, res, ext, helper) {
     const id = String(req.headers["x-drop-id"] ?? "");
     if (!ID_RE.test(id)) return refuse(res, req, id, "BAD_REQUEST", ext);
     let title = String(req.headers["x-drop-name"] ?? "");
     try { title = decodeURIComponent(title); } catch { /* keep raw */ }
     const source = String(req.headers["x-drop-source"] ?? "chrome");
-    if (source !== "chrome" && source !== "phone") return refuse(res, req, id, "BAD_REQUEST", ext);
+    // "mac" only from the native helper, and the helper only sends "mac"
+    if (helper ? source !== "mac" : source !== "chrome" && source !== "phone") return refuse(res, req, id, "BAD_REQUEST", ext);
     const atRaw = req.headers["x-drop-at"];
     const at = atRaw === undefined || atRaw === "" ? null : Number(atRaw);
     if (at !== null && !Number.isFinite(at)) return refuse(res, req, id, "BAD_REQUEST", ext);
@@ -120,7 +132,8 @@ export function createDropServer({
         if (!res.headersSent) { res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" }); res.end("error"); }
       });
     }
-    const chk = checkRequest({ method: req.method, host: req.headers.host, origin: req.headers.origin }, { port: boundPort, allowedOrigins });
+    const chk = checkRequest({ method: req.method, host: req.headers.host, origin: req.headers.origin, helperToken: req.headers[HELPER_HEADER] },
+      { port: boundPort, allowedOrigins, helperToken });
     if (!chk.ok) { log("WARN", `403 ${req.method} ${url.pathname}: ${chk.why}`); return refuse(res, req, "", "FORBIDDEN"); }
     const ext = chk.extOrigin;
     if (req.method === "OPTIONS") {
@@ -134,7 +147,7 @@ export function createDropServer({
       return Promise.resolve().then(getStatus).then((s) => send(res, 200, s, ext), (e) => fail(res, "", "LIVE_ERROR", ext, e.message));
     }
     if (req.method === "POST" && url.pathname === "/v2/drops") {
-      return handlePost(req, res, ext).catch((e) => { log("ERROR", `POST: ${e?.stack ?? e}`); if (!res.headersSent) fail(res, "", "LIVE_ERROR", ext, e.message); });
+      return handlePost(req, res, ext, chk.helper === true).catch((e) => { log("ERROR", `POST: ${e?.stack ?? e}`); if (!res.headersSent) fail(res, "", "LIVE_ERROR", ext, e.message); });
     }
     const m = /^\/v2\/drops\/([^/]+)$/.exec(url.pathname);
     if (req.method === "GET" && m) {

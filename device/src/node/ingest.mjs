@@ -1,7 +1,7 @@
 // ingest(drop): the one path into Live (B2/B3; relay.md §7 seam 1). Source-agnostic: the HTTP server calls it
 // for Chrome today; a phone relay calls it the same way later.
 //
-//   drop = {drop_id, source:"chrome"|"phone", title, created_at (ms), file (abs path of the received bytes),
+//   drop = {drop_id, source:"chrome"|"phone"|"mac", title, created_at (ms), file (abs path of the received bytes),
 //           pos_policy:"record_start"|"insert_marker", at_beats?, confirmed?}
 //   ingest(drop) -> Promise<{http, body, status, track, bar, code?}>
 //     body is the contract body (contracts/drop-v2.md): placed / duplicate / {id, code, message, fix}
@@ -187,7 +187,8 @@ export function createIngest({
     } catch (e) { log("ERROR", `write ${wavPath}: ${e.message}`); return errorBody(id, "DISK"); }
     await fs.rm(drop.file, { force: true }).catch(() => {});
 
-    if (drop.source !== "chrome" && !drop.confirmed && Number.isFinite(drop.created_at) && now() - drop.created_at > staleMs) {
+    // Chrome and Mac Capture never auto-send a stale take themselves (their outbox asks first)
+    if (drop.source !== "chrome" && drop.source !== "mac" && !drop.confirmed && Number.isFinite(drop.created_at) && now() - drop.created_at > staleMs) {
       waiting.set(id, { ...drop, file: wavPath, _trim: trim });
       setState(id, "waiting");
       return { http: 202, body: { id, state: "waiting" }, waitingOnly: true };
