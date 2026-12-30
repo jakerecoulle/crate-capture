@@ -101,6 +101,8 @@ test("caller secrets (user name, computer name) are redacted case-insensitively"
   const out = scrubText(`${who.toUpperCase()}'s MacBook Pro connected`, { secrets: [who, `${who}'s MacBook Pro`] });
   leaks(out.toLowerCase(), who);
   assert.match(out, /<redacted>/);
+  // secrets are applied last, so a home path or an email holding the user name is still caught whole
+  assert.equal(scrubText(`${who}@example.com ${home}/Music/a.wav`, { secrets: [who, home] }), "<email> <path>");
 });
 
 test("scrubbing is idempotent (the relay scrubs again)", () => {

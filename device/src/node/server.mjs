@@ -4,6 +4,7 @@
 //   GET  /v2/drops/{id}    -> 200 final | 202 in flight | last error | 404
 //   OPTIONS *              -> CORS preflight for accepted extension origins
 //   GET /pair, POST /pair/* -> the local pairing page (pair.mjs), with its own same-origin + token rules
+//   GET /report, POST /report/send -> "Report a problem" (report.mjs), same rules as /pair
 // Host must be exactly 127.0.0.1:<port>. http(s) Origins are refused everywhere; POST needs an extension Origin.
 import http from "node:http";
 import fs from "node:fs";
@@ -35,7 +36,7 @@ export function checkRequest({ method, host, origin }, { port, allowedOrigins = 
 }
 
 export function createDropServer({
-  ingest, getStatus, port = DEFAULT_PORT, maxBytes = MAX_BYTES, allowedOrigins = [], incomingDir, log = () => {}, pairPage = null,
+  ingest, getStatus, port = DEFAULT_PORT, maxBytes = MAX_BYTES, allowedOrigins = [], incomingDir, log = () => {}, pairPage = null, reportPage = null,
 }) {
   let seq = 0;
   let boundPort = port;
@@ -104,7 +105,9 @@ export function createDropServer({
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
-    if (pairPage && (url.pathname === "/pair" || url.pathname.startsWith("/pair/"))) {
+    const local = pairPage && (url.pathname === "/pair" || url.pathname.startsWith("/pair/")) ? pairPage
+      : reportPage && (url.pathname === "/report" || url.pathname.startsWith("/report/")) ? reportPage : null;
+    if (local) {
       const chk = checkPairRequest({ method: req.method, host: req.headers.host, origin: req.headers.origin, secFetchSite: req.headers["sec-fetch-site"] }, boundPort);
       if (!chk.ok) {
         log("WARN", `${chk.status ?? 403} ${req.method} ${url.pathname}: ${chk.why}`);
@@ -112,8 +115,8 @@ export function createDropServer({
         res.writeHead(chk.status ?? 403, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
         return res.end("Forbidden: open this page from the Crate Capture device.");
       }
-      return pairPage.handle(req, res, url).catch((e) => {
-        log("ERROR", `pair: ${e?.stack ?? e}`);
+      return local.handle(req, res, url).catch((e) => {
+        log("ERROR", `${url.pathname}: ${e?.stack ?? e}`);
         if (!res.headersSent) { res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" }); res.end("error"); }
       });
     }

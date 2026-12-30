@@ -29,10 +29,10 @@ export function checkPairRequest({ method, host, origin, secFetchSite }, port) {
   return { ok: false, why: `method ${method}`, status: 405 };
 }
 
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const when = (v) => { const t = Number.isFinite(v) ? v : Date.parse(v); return Number.isFinite(t) ? new Date(t).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : "—"; };
 
-const CSS = `
+export const PAGE_CSS = `
 :root{--chassis:#1A1C21;--panel:#23262D;--panel2:#2A2E36;--recess:#14161A;--silk:#8B909A;--dim:#5A5F69;--paper:#ECE9E2;
 --amber:#FFB21E;--amber-dim:#7A5512;--rose:#F0717A;--round:ui-rounded,"SF Pro Rounded",system-ui,-apple-system,sans-serif;
 --sans:system-ui,-apple-system,"Segoe UI",sans-serif;--seg:ui-monospace,"SF Mono",Menlo,monospace}
@@ -81,7 +81,7 @@ export function createPairPage({ relay, log = () => {}, now = () => Date.now() }
       "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'${nonce ? `; script-src 'nonce-${nonce}'` : ""}`,
     });
-    res.end(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Crate Capture · Pair a phone</title><style>${CSS}</style></head><body><div class="wrap"><h1><span class="led"></span>Pair a phone</h1><p class="lede">Record on your phone; it drops into Live on this Mac.</p>${body}</div></body></html>`);
+    res.end(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Crate Capture · Pair a phone</title><style>${PAGE_CSS}</style></head><body><div class="wrap"><h1><span class="led"></span>Pair a phone</h1><p class="lede">Record on your phone; it drops into Live on this Mac.</p>${body}</div></body></html>`);
   }
 
   async function renderMain(res, note) {

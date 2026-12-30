@@ -8,8 +8,9 @@ import path from "node:path";
 import { createLomBridge } from "./lombridge.mjs";
 import { createIngest, barOf } from "./ingest.mjs";
 import { createDropServer, DEFAULT_PORT } from "./server.mjs";
-import { createRelay } from "./relay.mjs";
+import { createRelay, defaultMacName } from "./relay.mjs";
 import { createPairPage } from "./pair.mjs";
+import { createReporter, createReportPage } from "./report.mjs";
 
 export const DEVICE_VERSION = "2.1.0";   // scripts/release/build.mjs rewrites this line in the zip's copy
 // The Crate Capture relay (#180): the phone works with no setup. config.json "relay_url" overrides it, "off" disables it.
@@ -43,13 +44,18 @@ export function createDevice({
   statusPollMs = 1000, ingestOpts = {}, onState = () => {}, onSong = () => {},
   // phone relay (contracts/relay-v1.md): relay_url from config.json; cloud.json lives in cloudDir
   relayUrl = null, cloudDir = supportDir(), relayOpts = {}, onRelay = () => {}, onPhonePaired = () => {},
+  // "Report a problem" (#183): device.log's tail goes into the report; reportOpts are for tests
+  logFile = null, reportOpts = {},
 }) {
   const lom = createLomBridge(lomSend, { log, abort: lomAbort });
-  let song = null, songAt = 0, pollTimer = null, polling = false, relay = null;
-  const ingest = createIngest({ root, lom, log, onState: (e) => { onState(e); relay?.onIngestState(e); }, ...ingestOpts });
+  let song = null, songAt = 0, pollTimer = null, polling = false, relay = null, reporter = null, macName = null;
+  const ingest = createIngest({ root, lom, log, onState: (e) => { onState(e); relay?.onIngestState(e); reporter?.onIngestState(e); }, ...ingestOpts });
   relay = createRelay({ relayUrl, dir: cloudDir, ingest, incomingDir: path.join(root, "incoming"), log, deviceVersion: DEVICE_VERSION,
     onStatus: onRelay, onPaired: onPhonePaired, ...relayOpts });
   const pairPage = createPairPage({ relay, log });
+  reporter = createReporter({ relayUrl, logFile, deviceVersion: DEVICE_VERSION, getStatus: () => status(),
+    extraSecrets: () => [macName ??= defaultMacName()], ...reportOpts });
+  const reportPage = createReportPage({ reporter, log });
   const status = () => ({
     api: 2, device_version: DEVICE_VERSION,
     live: song ? { tempo: song.tempo, sig: song.sig, playing: song.playing, song_beats: song.song_beats,
@@ -71,10 +77,11 @@ export function createDevice({
       else if (Date.now() - songAt > 5000) { song = null; onSong(null); }
     } finally { polling = false; }
   }
-  const server = createDropServer({ ingest, getStatus: status, port, allowedOrigins, incomingDir: path.join(root, "incoming"), log, pairPage });
+  const server = createDropServer({ ingest, getStatus: status, port, allowedOrigins, incomingDir: path.join(root, "incoming"), log, pairPage, reportPage });
   return {
-    lom, ingest, server, status, relay, pairPage,
+    lom, ingest, server, status, relay, pairPage, reporter, reportPage,
     pairUrl: () => `http://127.0.0.1:${server.port}/pair`,
+    reportUrl: () => `http://127.0.0.1:${server.port}/report`,
     onLomResult: (json) => lom.onResult(json),
     async start() {
       const p = await server.listen();
@@ -109,7 +116,7 @@ export async function startInMax() {
   const envPort = Number(process.env.CRATE_CAPTURE_PORT);
   dev = createDevice({
     ...(Number.isInteger(envPort) && envPort > 1024 && envPort < 65536 ? { port: envPort } : {}),
-    relayUrl: readConfig().relay_url,
+    relayUrl: readConfig().relay_url, logFile,
     lomSend: (json) => Max.outlet("exec", json), lomAbort: (id) => Max.outlet("abort", id), log: post,
     onState: (e) => { panel.onState(e); if (dev) panel.onWaiting(dev.ingest.waiting().length); },
     onSong: (s) => panel.onSong(s),
@@ -123,6 +130,10 @@ export async function startInMax() {
   // "Pair a phone": the local pairing page in the default browser
   Max.addHandler("pair", () => {
     execFile("/usr/bin/open", [dev.pairUrl()], (e) => { if (e) post("ERROR", `open /pair: ${e.message}`); });
+  });
+  // "Report a problem": the local report page (report.mjs) in the default browser
+  Max.addHandler("report", () => {
+    execFile("/usr/bin/open", [dev.reportUrl()], (e) => { if (e) post("ERROR", `open /report: ${e.message}`); });
   });
   try {
     const port = await dev.start();

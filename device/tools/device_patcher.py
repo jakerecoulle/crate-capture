@@ -11,6 +11,7 @@ Wiring:
      exec -> prepend exec -> lom.js ; abort -> prepend abort -> lom.js ;  ui -> route status activity waiting phone -> prepend set -> text boxes
   lom.js out 0 (/lom/result, /lom/log) -> node.script ; "Drop in" button -> drop_in -> node.script
   "Pair a phone" button -> pair -> node.script (Node opens http://127.0.0.1:47823/pair with `open`)
+  "Report a problem" button -> report -> node.script (Node opens http://127.0.0.1:47823/report with `open`)
 """
 
 import re
@@ -51,6 +52,8 @@ def patcher():
         box("m-dropin", "message", [110, 300, 60, 22], "drop_in", 2, 1),
         box("b-pair", "textbutton", [20, 340, 90, 20], "Pair a phone", 1, 3, ["", "", "int"], pres=[316, 108, 100, 18]),
         box("m-pair", "message", [120, 340, 40, 22], "pair", 2, 1),
+        box("b-report", "textbutton", [20, 380, 110, 20], "Report a problem", 1, 3, ["", "", "int"], pres=[316, 130, 110, 18]),
+        box("m-report", "message", [140, 380, 50, 22], "report", 2, 1),
     ]
     lines = [
         line("in", 0, "out", 0), line("in", 1, "out", 1),
@@ -61,6 +64,7 @@ def patcher():
         line("node-route", 2, "ui-route", 0), line("node-route", 3, "print", 0),
         line("b-dropin", 0, "m-dropin", 0), line("m-dropin", 0, "node", 0),
         line("b-pair", 0, "m-pair", 0), line("m-pair", 0, "node", 0),
+        line("b-report", 0, "m-report", 0), line("m-report", 0, "node", 0),
     ]
     for i, w in enumerate(WIDGETS):
         x = 240 + i * 90
@@ -93,7 +97,7 @@ def check(p):
     if not m or [w.strip().strip('"') for w in m.group(1).split(",")] != WIDGETS:
         errs.append("ui.mjs WIDGETS differ from the patcher's %s" % WIDGETS)
     dev = DEV_MJS.read_text(encoding="utf-8")
-    for h in ("/lom/result", "drop_in", "pair"):
+    for h in ("/lom/result", "drop_in", "pair", "report"):
         if 'addHandler("%s"' % h not in dev:
             errs.append("device.mjs has no handler for %s" % h)
     lomjs = LOM_SRC.read_text(encoding="utf-8")

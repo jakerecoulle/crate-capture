@@ -3,15 +3,19 @@
 import { Directory } from './directory';
 import { Mailbox, json } from './mailbox';
 import {
+  MAX_REPORT_BYTES, REPORTS_PER_CLIENT_DAY, REPORTS_PER_DAY, clean, createIssue, invalid, issueBody, issueTitle, newReportId,
+  type ReportsEnv,
+} from './reports';
+import {
   B64URL_RE, CLAIMS_PER_CLIENT, CLAIM_WINDOW_MS, CODE_RE, E, Err, HOUR, ID_RE, MAX_CHUNKS, MAX_CT_CHUNK, MAX_DROP_BYTES,
   MAX_META, PAIR_MS, PAIR_TRIES, RelayMode, SIGNUPS_PER_CLIENT_DAY, SIGNUPS_PER_CLIENT_HOUR, SIGNUPS_PER_DAY, TAG,
-  UUID7_RE, bearer, cleanName, iso, newCode, newId, newToken, nextMidnight, normCode, relayMode, secsUntil, sha256hex,
+  UUID7_RE, bearer, cleanName, err, iso, newCode, newId, newToken, nextMidnight, normCode, relayMode, secsUntil, sha256hex,
   utcDay,
 } from './util';
 
 export { Mailbox, Directory };
 
-interface Env {
+interface Env extends ReportsEnv {
   MAILBOX: DurableObjectNamespace<Mailbox>;
   DIRECTORY: DurableObjectNamespace<Directory>;
   ASSETS: Fetcher;
@@ -207,6 +211,35 @@ async function api(req: Request, env: Env, url: URL, mode: RelayMode, setRoute: 
       const r = await mailbox(env, mac).getChunk(token!, m[1].toLowerCase(), Number(m[2]));
       if (!r.ok) return fail(r);
       return new Response(r.v, { headers: { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' } });
+    }],
+    ['POST /v1/reports', /^\/v1\/reports$/, async () => {
+      // No token in this deploy: answer before reading or counting anything.
+      if (!env.GITHUB_REPORTS_TOKEN) return fail(err(503, 'REPORTS_OFF', 'Reports are turned off on this relay', 3600));
+      if (Number(req.headers.get('Content-Length') ?? 0) > MAX_REPORT_BYTES) return fail(err(413, 'TOO_LARGE', 'Too large: 256 KB per report'));
+      const buf = await readCapped(req, MAX_REPORT_BYTES);
+      if (!buf) return fail(err(413, 'TOO_LARGE', 'Too large: 256 KB per report'));
+      let b: unknown;
+      try { b = JSON.parse(new TextDecoder().decode(buf)); } catch { return fail(E.bad('body must be JSON')); }
+      const bad = invalid(b);
+      if (bad) return fail(E.bad(bad));
+      const who = await clientKey(env, req, now);
+      const midnight = nextMidnight(now);
+      const over = (await limit(env, `rl:reports-d:${who}`, REPORTS_PER_CLIENT_DAY, midnight, now, 'Too many reports from this network today: try again tomorrow'))
+        ?? (await limit(env, `rl:reports-all:${utcDay(now)}`, REPORTS_PER_DAY, midnight, now, 'The relay has taken all the reports it can today'));
+      if (over) return fail(over);
+      const report = clean(b as Record<string, unknown>);
+      const report_id = newReportId();
+      let gh;
+      try {
+        gh = await createIssue(env, issueTitle(report), issueBody(report, report_id, iso(now)), ['report', `area:${report.source}`]);
+      } catch {
+        gh = { ok: false as const, status: 0 };
+      }
+      if (!gh.ok) {
+        console.log(JSON.stringify({ route: 'POST /v1/reports', github: gh.status }));
+        return fail(err(502, 'REPORTS_FAILED', "Couldn't file the report right now: try again later"));
+      }
+      return Response.json({ report_id }, { status: 201 });
     }],
   ];
 
