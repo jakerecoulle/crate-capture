@@ -38,7 +38,7 @@ function world(fakeOpts = {}, ingestOpts = {}) {
   const file = (buf) => { const p = path.join(root, `in-${Math.random()}.part`); fs.writeFileSync(p, buf); return p; };
   const drop = (n, buf = tone({ seconds: 2, dbfs: -20, padSilenceS: 0.5 }), extra = {}) =>
     ({ drop_id: ID(n), source: "chrome", title: "Some Tab — YouTube", created_at: Date.now(), file: file(buf), pos_policy: "insert_marker", ...extra });
-  return { root, fake, lom, ing, drop, states, file };
+  return { root, fake, h, lom, ing, drop, states, file };
 }
 const inserts = (lom) => lom.reqs.filter((r) => r.mode === "insert");
 
@@ -328,4 +328,86 @@ test("bridge: expires_at is sent; on timeout it sends abort <id> and resolves ti
   assert.equal(r.timed_out, true);
   assert.ok(sent[0].expires_at > Date.now() - 1000);
   assert.deepEqual(aborted, ["x1"]);
+});
+
+// ---------------------------------------------------------------- #144: EXPIRED from lom.js (checked before each Live change)
+function expireAfter(w, callName) {
+  // Node's expires_at is real time; lom.js reads its own clock: move it past the deadline once callName happened.
+  // The test lom stands in for the bridge, so it adds expires_at the way lombridge.mjs does.
+  const real = Date.now, exec = w.lom.exec.bind(w.lom);
+  w.lom.exec = (req, timeoutMs = 10_000) => exec(req.mode === "insert" ? { ...req, expires_at: real() + timeoutMs } : req);
+  w.h.ctx.now = () => (w.fake.calls.some((c) => c.name === callName) ? real() + 60 * 60_000 : real());
+}
+
+test("#144: EXPIRED after our track was made -> LIVE_BUSY (true: no clip), track flagged, the retry reuses it", async () => {
+  const w = world();
+  expireAfter(w, "create_audio_track");
+  const r = await w.ing.ingest(w.drop(1));
+  assert.equal(r.http, 503); assert.equal(r.body.code, "LIVE_BUSY");
+  assert.equal(w.fake.tracks.length, 3);
+  assert.equal(w.fake.tracks[2].arr.length, 0, "no clip in Live");
+  assert.equal(w.fake.tracks[2].name, "? capture failed");
+  w.h.ctx.now = Date.now;
+  const ok = await w.ing.ingest(w.drop(1));
+  assert.equal(ok.body.state, "placed", JSON.stringify(ok.body));
+  assert.equal(w.fake.tracks.length, 3, "the flagged track is reused, no second track");
+  assert.equal(w.fake.tracks[2].name, "3 Audio");
+  assert.equal(inserts(w.lom).at(-1).ops[1][0], "reuse_track");
+});
+
+test("#144: EXPIRED after the clip landed -> WARP_STUCK with the clip's place (stored), never LIVE_BUSY", async () => {
+  const w = world();
+  expireAfter(w, "create_audio_clip");
+  const r = await w.ing.ingest(w.drop(1));
+  assert.equal(r.body.code, "WARP_STUCK");
+  assert.equal(r.body.track_number, 3); assert.ok(r.body.bar >= 1);
+  assert.equal(w.fake.tracks[2].arr.length, 1);
+  w.h.ctx.now = Date.now;
+  assert.deepEqual((await w.ing.ingest(w.drop(1))).body, r.body, "stored: replayed, no second insert");
+  assert.equal(inserts(w.lom).length, 1);
+});
+
+test("#145: the bridge forgets timed-out ids after 10 min", async () => {
+  let t = 1_000_000;
+  const b = createLomBridge(() => {}, { graceMs: 1, now: () => t });
+  await b.exec({ id: "a", mode: "status", ops: [["song_status"]] }, 1);
+  assert.equal(b.timedOutCount(), 1);
+  t += 11 * 60_000;
+  await b.exec({ id: "b", mode: "status", ops: [["song_status"]] }, 1);
+  assert.equal(b.timedOutCount(), 1, "a dropped, b kept");
+  b.onResult({ id: "b", status: "ok" });   // a late result removes it as before
+  assert.equal(b.timedOutCount(), 0);
+});
+
+// ---------------------------------------------------------------- #151 L7 (fake Live only): drop during Arrangement recording
+test("#151 L7: drop while Arrangement-recording -> waits (RECORDING, nothing touched), places after stop; the take is untouched", async () => {
+  const w = world({ playing: true, recordMode: 1, startTime: 32 }, { recordPollMs: 5 });
+  const armed = w.fake.tracks[0];
+  armed.arm = 1;
+  w.fake.recordingTracks.add(armed.id);
+  const take = w.fake.putArrangementClip(armed, "/takes/Take 1.wav", 32, { lengthSec: 1 });
+  const grow = setInterval(() => { take.end_time += 1; take.length += 1; }, 2);   // the take grows while recording
+  let rejected = 0, callsAtStop = -1, takeAtStop = null;
+  const realExec = w.lom.exec.bind(w.lom);
+  w.lom.exec = async (req) => {
+    const r = await realExec(req);
+    if (r?.error?.code === "RECORDING" && ++rejected === 3) {   // the user stops recording after a few polls
+      clearInterval(grow);
+      w.fake.stopPlaying(); w.fake.recordMode = 0; w.fake.recordingTracks.clear();
+      callsAtStop = w.fake.calls.length;
+      takeAtStop = JSON.stringify(Object.fromEntries(Object.entries(take).filter(([k]) => k !== "track")));
+    }
+    return r;
+  };
+  const r = await w.ing.ingest(w.drop(1));
+  clearInterval(grow);
+  assert.equal(rejected, 3);
+  assert.equal(callsAtStop, 0, "no Live change at all while recording");
+  assert.ok(w.states.includes("waiting_for_recording"));
+  assert.equal(r.body.state, "placed", JSON.stringify(r.body));
+  assert.equal(r.body.track_number, 3, "a new track, never the armed one");
+  assert.equal(r.body.beat_time, 32, "at the playhead after stop (back at the start marker)");
+  assert.equal(armed.arr.length, 1);
+  assert.equal(JSON.stringify(Object.fromEntries(Object.entries(take).filter(([k]) => k !== "track"))), takeAtStop, "the take is byte-for-byte untouched");
+  assert.ok(!w.fake.calls.some((c) => c.id === armed.id || c.id === take.id));
 });

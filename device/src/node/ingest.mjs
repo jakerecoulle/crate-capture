@@ -120,7 +120,7 @@ export function createIngest({
         flagged.has(id) ? ["reuse_track", flagged.get(id).track_id, flagged.get(id).orig_name, flagged.get(id).orig_color] : ["create_audio_track"],
         ["create_arrangement_clip", "$track", usePos, wavPath], ["set_unwarped", "$clip"], ["readback", {}]] };
       const r = await lom.exec(req, execTimeoutMs);
-      if (r.timed_out || r.error?.code === "EXPIRED") return errorBody(id, "LIVE_BUSY");
+      if (r.timed_out) return errorBody(id, "LIVE_BUSY");
       if (r.status === "error" && r.error?.code === "RECORDING") {
         if (now() - t0 > recordMaxMs) return errorBody(id, "RECORDING_TOO_LONG");
         setState(id, "waiting_for_recording");
@@ -137,6 +137,9 @@ export function createIngest({
         ...(typeof rb.arranger_visible === "boolean" ? { arranger_visible: rb.arranger_visible } : {}),
       } : null;
       const code = r.error?.code;
+      // #144: EXPIRED = lom.js stopped before its next Live change. No clip -> LIVE_BUSY (a track it made is
+      // flagged above, for reuse_track). The clip was already placed but not unwarped -> WARP_STUCK (stored).
+      if (code === "EXPIRED") return rb.clip_id && fields ? errorBody(id, "WARP_STUCK", null, fields) : errorBody(id, "LIVE_BUSY");
       if ((r.status === "ok" || r.status === "duplicate") && !fields) return errorBody(id, "LIVE_ERROR", `${r.status} without a track/clip readback`);
       if (r.status === "ok") return { http: 200, body: { id, state: "placed", ...fields } };
       if (r.status === "duplicate") return { http: 200, body: { id, state: "duplicate", ...fields } };

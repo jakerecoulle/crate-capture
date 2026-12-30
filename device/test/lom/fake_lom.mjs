@@ -224,7 +224,10 @@ export class FakeLive {
         }
         if (o.kind === "songview" && prop === "selected_track") return fake.selectedTrack ? ["id", fake.selectedTrack.id] : ["id", 0];
         if (o.kind === "appview" && prop === "focused_document_view") return [fake.view];
-        if (o.kind === "track" && prop === "arrangement_clips") return o.arr.flatMap((c) => ["id", c.id]);
+        if (o.kind === "track" && prop === "arrangement_clips") {
+          if (o.type === "group") throw new Error("group tracks have no arrangement_clips");   // modelled; lom.js copes
+          return o.arr.flatMap((c) => ["id", c.id]);
+        }
         if (o.kind === "track" && prop === "can_be_armed") return [o.type === "audio" || o.type === "midi" ? 1 : 0];
         if (o.kind === "track" && prop === "has_audio_input") return [o.type === "audio" ? 1 : 0];
         if (o.kind === "slot" && prop === "has_clip") return [o.clip ? 1 : 0];
