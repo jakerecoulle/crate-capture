@@ -69,3 +69,28 @@ pending per Mac → `RELAY_FULL`).
 - Worker: `wrangler dev` / Miniflare; no Cloudflare account needed until deploy.
 - Ports: relay tests 47905–47909, PWA tests 47910–47911. Never 47823. No audible sound.
 - No key-shaped strings in commits: tests generate tokens and keys at run time.
+
+## Leader rulings (2026-12-30, binding)
+1. **Retry keeps audio.** A `failed` ack with a retryable code (`LIVE_BUSY`, `LIVE_ERROR`, `CLIP_CREATE_FAILED`,
+   `DISK`, `TRACKS_CHANGED`, `WARP_STUCK`, `RECORDING_TOO_LONG`) keeps the chunks until the 7-day expiry;
+   `POST /v1/drops/{id}/retry` sets the state back to `uploaded` and pushes it again. A non-retryable failure
+   (`SILENT`, `TOO_LONG`, `BAD_AUDIO`, `TOO_LARGE`) deletes the chunks; its retry answers `409 CONFLICT`.
+   The ack's `result.retryable: bool` tells the DO and the phone which kind it is.
+2. **RELAY_FULL** is `429 {code:"RELAY_FULL"}` on `PUT /v1/drops/{id}` (2 GB pending for that Mac). Phone copy:
+   "Your Mac's inbox is full. Open Live with Crate Capture so it can empty, then try again."
+3. **`created_at`** is an ISO 8601 UTC string with milliseconds (`2026-12-30T02:21:21.321Z`) everywhere (meta, frames, status).
+4. **No typed-code pairing.** The code alone can't carry the key, so the PWA has no "type a code" entry; pairing
+   is QR only. The device still shows the code next to the QR so the user can check the phone shows the same one.
+5. **The phone always sends WAV.** The PWA decodes every recording or picked file in the browser
+   (`AudioContext.decodeAudioData`) and encodes 16-bit PCM WAV (source channels ≤ 2, decoded sample rate) before
+   encrypting, so Android WebM/Opus never reaches `afconvert` (#155). The device keeps its afconvert fallback.
+   `meta.mime` is then `audio/wav`; `meta.bytes` is the **plaintext** size.
+6. **Held drops survive restarts.** On every socket connect the DO also re-sends drops in state `waiting`;
+   the device re-holds them (10-min rule from `created_at`) until Drop in (#156).
+7. `/pair` on the device takes POSTs only from its own page (per-page token + Origin check). `GET /v2/status`
+   `phone` gains `relay` and `phones`; the extension ignores unknown fields.
+8. **WARP_STUCK is not a failure on the relay** (amends rule 1, #171). The clip IS in Live, so the device acks
+   `{status:"placed", code:"WARP_STUCK", message:"Placed, but Live warped it. Turn Warp off on the clip."}`; it is
+   final (chunks deleted). The phone shows the placed line plus that note, with no Retry.
+9. **Acks carry no names** (#172). `result` has `track_number` and `bar`, never `track_name` or any title;
+   the phone shows "On track 7 · bar 33" and already knows its own title.
