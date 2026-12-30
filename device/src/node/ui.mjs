@@ -26,7 +26,16 @@ export function activityText(e) {
   }
 }
 
-export function statusText({ listening, portError, song }) {
+/** "Update available: v2.3.0" (#193), or "" when there is no newer release. */
+export function updateText(u) { return u?.latest ? `Update available: v${u.latest}` : ""; }
+
+export function statusText({ listening, portError, song, update }) {
+  const base = statusBase({ listening, portError, song });
+  const up = updateText(update);
+  return up ? `${base} · ${up}` : base;
+}
+
+function statusBase({ listening, portError, song }) {
   if (portError) return portError;
   if (!listening) return "Starting…";
   if (!song) return "Listening on 127.0.0.1:" + listening + " · waiting for Live…";
@@ -51,7 +60,7 @@ export function phoneText(r) {
 }
 
 export function createPanel(out, { now = () => Date.now(), setTimer = setTimeout } = {}) {
-  const st = { listening: null, portError: null, song: null, activity: "", waiting: 0, relay: null, toast: "", lastSent: {} };
+  const st = { listening: null, portError: null, song: null, update: null, activity: "", waiting: 0, relay: null, toast: "", lastSent: {} };
   const send = (w, text) => { if (st.lastSent[w] !== text) { st.lastSent[w] = text; out(w, text || " "); } };
   const render = () => {
     send("status", statusText(st));
@@ -66,6 +75,7 @@ export function createPanel(out, { now = () => Date.now(), setTimer = setTimeout
     onSong(song) { st.song = song; render(); },
     onWaiting(n) { st.waiting = n; render(); },
     onRelay(r) { st.relay = r; render(); },
+    onUpdate(u) { st.update = u ?? null; render(); },
     onPhonePaired(name) {
       st.toast = `Phone: ${name} paired ✓`;
       toastAt = now() + TOAST_MS;

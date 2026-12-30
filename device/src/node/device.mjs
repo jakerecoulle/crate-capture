@@ -11,6 +11,7 @@ import { createDropServer, DEFAULT_PORT } from "./server.mjs";
 import { createRelay, defaultMacName } from "./relay.mjs";
 import { createPairPage } from "./pair.mjs";
 import { createReporter, createReportPage } from "./report.mjs";
+import { createUpdateChecker } from "./update.mjs";
 
 export const DEVICE_VERSION = "2.2.1";   // scripts/release/build.mjs rewrites this line in the zip's copy
 // The Crate Capture relay (#180): the phone works with no setup. config.json "relay_url" overrides it, "off" disables it.
@@ -32,10 +33,12 @@ export function relayUrlOf(v) {
 export function readConfig(dir = supportDir()) {
   let c;
   try { c = JSON.parse(fs.readFileSync(path.join(dir, "config.json"), "utf8")); } catch { c = null; }
-  if (!c || typeof c !== "object" || Array.isArray(c)) return { allowed_origins: [], relay_url: DEFAULT_RELAY_URL };
+  if (!c || typeof c !== "object" || Array.isArray(c)) return { allowed_origins: [], relay_url: DEFAULT_RELAY_URL, update_check: true };
   return {
     allowed_origins: Array.isArray(c.allowed_origins) ? c.allowed_origins.filter((o) => typeof o === "string") : [],
     relay_url: relayUrlOf(c.relay_url),
+    // "Update available" (#193): on unless config.json says update_check: false
+    update_check: c.update_check !== false,
   };
 }
 
@@ -46,6 +49,8 @@ export function createDevice({
   relayUrl = null, cloudDir = supportDir(), relayOpts = {}, onRelay = () => {}, onPhonePaired = () => {},
   // "Report a problem" (#183): device.log's tail goes into the report; reportOpts are for tests
   logFile = null, reportOpts = {},
+  // "Update available" (#193): off unless asked (tests never reach GitHub); startInMax turns it on per config.json
+  updateOpts = { enabled: false }, onUpdate = () => {},
 }) {
   const lom = createLomBridge(lomSend, { log, abort: lomAbort });
   let song = null, songAt = 0, pollTimer = null, polling = false, relay = null, reporter = null, macName = null;
@@ -56,6 +61,7 @@ export function createDevice({
   reporter = createReporter({ relayUrl, logFile, deviceVersion: DEVICE_VERSION, getStatus: () => status(),
     extraSecrets: () => [macName ??= defaultMacName()], ...reportOpts });
   const reportPage = createReportPage({ reporter, log });
+  const updater = createUpdateChecker({ currentVersion: DEVICE_VERSION, log, onChange: onUpdate, ...updateOpts });
   const status = () => ({
     api: 2, device_version: DEVICE_VERSION,
     live: song ? { tempo: song.tempo, sig: song.sig, playing: song.playing, song_beats: song.song_beats,
@@ -67,6 +73,7 @@ export function createDevice({
       return { enabled: r.relay !== "not_set_up", folder: null, watching: r.connected, waiting: ingest.waiting().filter((w) => w.source === "phone").length,
         relay: r.relay, phones: r.phones };
     })(),
+    update: updater.status(),
   });
   async function poll() {
     if (polling) return;
@@ -79,7 +86,7 @@ export function createDevice({
   }
   const server = createDropServer({ ingest, getStatus: status, port, allowedOrigins, incomingDir: path.join(root, "incoming"), log, pairPage, reportPage });
   return {
-    lom, ingest, server, status, relay, pairPage, reporter, reportPage,
+    lom, ingest, server, status, relay, pairPage, reporter, reportPage, updater,
     pairUrl: () => `http://127.0.0.1:${server.port}/pair`,
     reportUrl: () => `http://127.0.0.1:${server.port}/report`,
     onLomResult: (json) => lom.onResult(json),
@@ -87,10 +94,11 @@ export function createDevice({
       const p = await server.listen();
       if (statusPollMs > 0) { poll(); pollTimer = setInterval(poll, statusPollMs); }
       relay.start();
+      updater.start();
       return p;
     },
     poll,
-    async stop() { clearInterval(pollTimer); relay.stop(); await server.close(); },
+    async stop() { clearInterval(pollTimer); relay.stop(); updater.stop(); await server.close(); },
   };
 }
 
@@ -114,9 +122,12 @@ export async function startInMax() {
   let dev = null;
   // CRATE_CAPTURE_PORT: only for the release zip check (scripts/release/check_zip.mjs, test ports); Max never sets it.
   const envPort = Number(process.env.CRATE_CAPTURE_PORT);
+  const config = readConfig();
   dev = createDevice({
     ...(Number.isInteger(envPort) && envPort > 1024 && envPort < 65536 ? { port: envPort } : {}),
-    relayUrl: readConfig().relay_url, logFile,
+    relayUrl: config.relay_url, logFile,
+    updateOpts: { enabled: config.update_check, cacheFile: path.join(logDir, "update.json") },
+    onUpdate: (u) => panel.onUpdate(u),
     lomSend: (json) => Max.outlet("exec", json), lomAbort: (id) => Max.outlet("abort", id), log: post,
     onState: (e) => { panel.onState(e); if (dev) panel.onWaiting(dev.ingest.waiting().length); },
     onSong: (s) => panel.onSong(s),
