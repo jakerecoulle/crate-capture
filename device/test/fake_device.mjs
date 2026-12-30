@@ -14,7 +14,7 @@ import { FakeLive, loadLom } from "./lom/fake_lom.mjs";
 import { createDevice } from "../src/node/device.mjs";
 import { parseWav } from "../src/node/wavio.mjs";
 
-export async function startFakeDevice({ port = 47893, root, fake: fakeOpts = {}, hang = false, log = () => {}, ingestOpts = {} } = {}) {
+export async function startFakeDevice({ port = 47893, root, fake: fakeOpts = {}, hang = false, log = () => {}, ingestOpts = {}, relay = {} } = {}) {
   root ??= fs.mkdtempSync(path.join(os.tmpdir(), "crate-fake-device-"));
   const fake = new FakeLive({
     existingTracks: 2,
@@ -35,6 +35,7 @@ export async function startFakeDevice({ port = 47893, root, fake: fakeOpts = {},
     root, port, log, allowedOrigins: [], statusPollMs: 0, ingestOpts: { gapMs: 20, recordPollMs: 100, ...ingestOpts },
     lomSend: (json) => { if (!hang) setImmediate(() => { h.ctx.messagename = "exec"; h.ctx.exec(json); }); },
     lomAbort: (id) => { h.ctx.abort(id); },
+    ...relay,   // {relayUrl, cloudDir, relayOpts, onRelay, onPhonePaired} for the phone relay tests
   });
   let bound;
   try { bound = await dev.start(); } catch (e) { clearInterval(pump); throw e; }   // no stray timer keeps the process alive

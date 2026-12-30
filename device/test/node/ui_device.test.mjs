@@ -35,13 +35,13 @@ test("status line: starting, port in use, waiting for Live, ready with tempo and
   assert.match(statusText({ listening: 1, song: { tempo: 120, song_beats: 0, sig: [4, 4], record_mode: 1, playing: true } }), /recording$/);
 });
 
-test("panel: Phone row says coming soon; sends only changes; placed is held 4 s then cleared", () => {
+test("panel: Phone row says not set up (no relay_url); sends only changes; placed is held 4 s then cleared", () => {
   const out = [], timers = [];
   let t = 0;
   const p = createPanel((w, x) => out.push([w, x]), { now: () => t, setTimer: (fn, ms) => timers.push([fn, ms]) });
   p.render();
   assert.deepEqual(out.map((o) => o[0]).sort(), [...WIDGETS].sort());
-  assert.ok(out.some(([w, x]) => w === "phone" && x === "Phone: coming soon"));
+  assert.ok(out.some(([w, x]) => w === "phone" && x === "Phone: not set up"));
   const n = out.length;
   p.render();
   assert.equal(out.length, n, "no resend of unchanged text");

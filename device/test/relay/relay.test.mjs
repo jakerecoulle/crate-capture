@@ -1,0 +1,314 @@
+// relay.mjs (contracts/relay-v1.md) end to end: phone-side WebCrypto encryption -> fake relay (HTTP + WebSocket,
+// port 47906) -> the real device (server, ingest, lom.js on FakeLive, port 47907) -> ack. Never real Live, no sound.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { startFakeRelay } from "./fake_relay.mjs";
+import { encryptDrop, newKey, CHUNK } from "./phone_crypto.mjs";
+import { startFakeDevice } from "../fake_device.mjs";
+import { createRelay, decryptMeta, decryptChunk, unb64u, pairUrl, showCode, normCode, ackResult, extOf, RelayCryptoError } from "../../src/node/relay.mjs";
+import { phoneText, createPanel } from "../../src/node/ui.mjs";
+import { tone } from "../../src/node/wavio.mjs";
+
+const RELAY_PORT = 47906, DEVICE_PORT = 47907;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms = 5000, what = "condition") {
+  const t0 = Date.now();
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
+    await sleep(20);
+  }
+}
+const wav = (s = 2) => tone({ seconds: s, dbfs: -20, padSilenceS: 0.1 });
+
+async function rig({ fake = {}, relayOpts = {}, answerPings = true } = {}) {
+  const relay = await startFakeRelay({ port: RELAY_PORT, answerPings });
+  const cloudDir = fs.mkdtempSync(path.join(os.tmpdir(), "crate-cloud-"));
+  const statuses = [], paired = [], logs = [];
+  let d;
+  try {
+    d = await startFakeDevice({
+      port: DEVICE_PORT, fake: { songTime: 64, ...fake }, log: (l, m) => logs.push(`${l} ${m}`),
+      relay: { relayUrl: relay.url, cloudDir, onRelay: (s) => statuses.push(s.relay), onPhonePaired: (n) => paired.push(n),
+        relayOpts: { backoffMinMs: 50, backoffMaxMs: 300, pingMs: 200, macName: "Studio Mac", ...relayOpts } },
+    });
+  } catch (e) { await relay.close(); throw e; }
+  const r = d.dev.relay;
+  await r.ensureMac();
+  const mac = relay.mac();
+  await until(() => relay.connected(mac) && r.status().connected, 5000, "socket");
+  const cloud = () => JSON.parse(fs.readFileSync(path.join(cloudDir, "cloud.json"), "utf8"));
+  return {
+    relay, d, r, mac, cloudDir, cloud, statuses, paired, logs,
+    async close() { await d.stop(); await relay.close(); },
+  };
+}
+
+// raw HTTP so Host/Origin/Sec-Fetch-Site are exactly what a browser (or an attacker) sends
+function raw({ method = "GET", p = "/pair", headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: "127.0.0.1", port: DEVICE_PORT, method, path: p, headers: { Host: `127.0.0.1:${DEVICE_PORT}`, ...headers } }, (res) => {
+      let b = ""; res.setEncoding("utf8"); res.on("data", (c) => (b += c)); res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: b }));
+    });
+    req.on("error", reject);
+    if (body) req.write(body);
+    req.end();
+  });
+}
+const SELF = `http://127.0.0.1:${DEVICE_PORT}`;
+const form = (o) => ({ headers: { Origin: SELF, "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(o).toString() });
+const tokenOf = (html) => /name="token" value="([^"]+)"/.exec(html)?.[1];
+
+// ---------- crypto interop (no network) ----------
+
+test("crypto interop: WebCrypto (phone) encrypts 2.5 MiB, relay.mjs decrypts meta and every chunk", async () => {
+  const k = newKey();
+  const audio = Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(65536)));
+  const big = Buffer.concat(Array.from({ length: 40 }, () => audio)).subarray(0, Math.floor(2.5 * CHUNK));
+  const e = await encryptDrop(k, big, { title: "Idea #4 ✓", mime: "audio/mp4" });
+  assert.equal(e.chunks.length, 3);
+  assert.equal(e.chunks[0].length, CHUNK + 16);
+  const key = unb64u(k, 32);
+  const meta = decryptMeta(key, e.drop_id, e.meta);
+  assert.equal(meta.title, "Idea #4 ✓"); assert.equal(meta.mime, "audio/mp4"); assert.equal(meta.n, 3); assert.equal(meta.bytes, big.length);
+  const prefix = unb64u(meta.nonce_prefix, 8);
+  const out = Buffer.concat(e.chunks.map((c, i) => decryptChunk(key, e.drop_id, prefix, i, 3, c)));
+  assert.ok(out.equals(big));
+});
+
+test("crypto: a tampered chunk, swapped chunks, a wrong drop id or key, a tampered meta -> BAD_AUDIO", async () => {
+  const k = newKey();
+  const e = await encryptDrop(k, Buffer.alloc(CHUNK + 10, 7));
+  const key = unb64u(k, 32);
+  const meta = decryptMeta(key, e.drop_id, e.meta);
+  const prefix = unb64u(meta.nonce_prefix, 8);
+  const bad = (fn) => assert.throws(fn, (x) => x instanceof RelayCryptoError && x.code === "BAD_AUDIO");
+  const t = Buffer.from(e.chunks[0]); t[100] ^= 1;
+  bad(() => decryptChunk(key, e.drop_id, prefix, 0, 2, t));
+  bad(() => decryptChunk(key, e.drop_id, prefix, 0, 2, e.chunks[1]));           // order (iv + aad bind i)
+  bad(() => decryptChunk(key, e.drop_id, prefix, 1, 3, e.chunks[1]));           // n is in the aad
+  bad(() => decryptChunk(key, "0190a1b2-c3d4-7e5f-8a9b-000000000001", prefix, 0, 2, e.chunks[0]));
+  bad(() => decryptChunk(unb64u(newKey(), 32), e.drop_id, prefix, 0, 2, e.chunks[0]));
+  const m = Buffer.from(e.meta, "base64url"); m[20] ^= 1;
+  bad(() => decryptMeta(key, e.drop_id, m.toString("base64url")));
+  bad(() => decryptMeta(key, e.drop_id, "not base64url!"));
+});
+
+test("helpers: pair URL fragment, code display, ack mapping, mime -> extension", () => {
+  assert.equal(pairUrl("https://r.example.dev/", "k7q-4mz", "KEY_-x", "Jo’s Mac"), "https://r.example.dev/p#c=K7Q4MZ&k=KEY_-x&m=Jo%E2%80%99s%20Mac");
+  assert.equal(showCode("K7Q4MZ"), "K7Q-4MZ"); assert.equal(normCode("k7q-4mz"), "K7Q4MZ");
+  assert.deepEqual(ackResult({ state: "placed", track_number: 7, track_name: "Idea", bar: 33, file_path: "/x" }), { status: "placed", track_number: 7, track_name: "Idea", bar: 33 });
+  assert.equal(ackResult({ state: "placed", track_number: 7 }, { redelivery: true }).status, "duplicate");
+  assert.deepEqual(ackResult({ state: "waiting" }), { status: "waiting" });
+  assert.deepEqual(ackResult({ id: "x", code: "SILENT", message: "That was silent", fix: "…" }), { status: "failed", code: "SILENT", message: "That was silent" });
+  assert.equal(extOf("audio/mp4;codecs=mp4a.40.2"), "m4a"); assert.equal(extOf("audio/wav"), "wav"); assert.equal(extOf("audio/webm;codecs=opus"), "webm");
+});
+
+test("Phone row copy for every relay state, and the paired toast", () => {
+  assert.equal(phoneText(null), "Phone: not set up");
+  assert.equal(phoneText({ relay: "not_set_up" }), "Phone: not set up");
+  assert.equal(phoneText({ relay: "unpaired" }), "Phone: tap Pair a phone");
+  assert.equal(phoneText({ relay: "connected", phones: 2 }), "Phone: connected · 2 phones");
+  assert.equal(phoneText({ relay: "connected", phones: 1 }), "Phone: connected · 1 phone");
+  assert.equal(phoneText({ relay: "offline" }), "Phone: offline (retrying)");
+  const out = [], timers = []; let t = 0;
+  const p = createPanel((w, x) => out.push([w, x]), { now: () => t, setTimer: (fn, ms) => timers.push([fn, ms]) });
+  p.onRelay({ relay: "connected", phones: 1 });
+  p.onPhonePaired("Jo's iPhone");
+  assert.deepEqual(out.filter(([w]) => w === "phone").map(([, x]) => x).slice(-2), ["Phone: connected · 1 phone", "Phone: Jo's iPhone paired ✓"]);
+  t = 5000; timers.at(-1)[0]();
+  assert.equal(out.filter(([w]) => w === "phone").at(-1)[1], "Phone: connected · 1 phone");
+});
+
+// ---------- the device against the fake relay ----------
+
+test("first pairing registers the Mac: cloud.json 0600 with a 32-byte k_e2e; no relay_url -> not set up", async () => {
+  const x = await rig();
+  try {
+    const c = x.cloud();
+    assert.equal(fs.statSync(path.join(x.cloudDir, "cloud.json")).mode & 0o777, 0o600);
+    assert.equal(c.relay_url, x.relay.url); assert.equal(c.mac_id, x.mac); assert.equal(c.mac_name, "Studio Mac");
+    assert.equal(unb64u(c.k_e2e).length, 32);
+    assert.deepEqual(x.relay.hello.map((h) => typeof h.device_version), ["string"]);
+    assert.equal(x.r.status().relay, "unpaired", "connected, no phones yet");
+    assert.equal(x.d.dev.status().phone.relay, "unpaired");
+    assert.equal(x.d.dev.status().phone.enabled, true);
+  } finally { await x.close(); }
+  const d = await startFakeDevice({ port: DEVICE_PORT });
+  try {
+    assert.equal(d.dev.status().phone.relay, "not_set_up");
+    const page = await raw();
+    assert.equal(page.status, 200);
+    assert.match(page.body, /Phone: not set up/);
+    assert.match(page.body, /make setup RELAY_URL=/);
+  } finally { await d.stop(); }
+});
+
+test("drop -> decrypt -> ingest (source phone, playhead) -> ack placed; redelivery -> duplicate, no second track", async () => {
+  const x = await rig({ fake: { songTime: 64 } });
+  try {
+    const e = await encryptDrop(x.cloud().k_e2e, wav(2), { title: "Hum idea" });
+    const tracks0 = x.d.fake.tracks.length;
+    x.relay.addDrop(x.mac, e);
+    const a = await x.relay.waitAck((m) => m.drop_id === e.drop_id);
+    assert.equal(a.result.status, "placed", JSON.stringify(a));
+    assert.equal(a.result.bar, 17); assert.equal(a.result.track_number, tracks0 + 1);
+    assert.equal(x.d.fake.tracks.length, tracks0 + 1);
+    const leftovers = fs.readdirSync(path.join(x.d.root, "incoming")).filter((f) => f.startsWith(e.drop_id));
+    assert.deepEqual(leftovers, [], "no .part or temp file left");
+    x.relay.redeliver(e.drop_id);
+    const b = await x.relay.waitAck((m) => m.drop_id === e.drop_id && m !== a);
+    assert.deepEqual(b.result, { ...a.result, status: "duplicate" });
+    assert.equal(x.d.fake.tracks.length, tracks0 + 1, "no second insert");
+    assert.equal(x.relay.log.filter((l) => l.includes(`/drops/${e.drop_id}/chunks/`)).length, 1, "a redelivery does not refetch");
+  } finally { await x.close(); }
+});
+
+test("a tampered chunk through the full path -> ack failed BAD_AUDIO, nothing inserted", async () => {
+  const x = await rig();
+  try {
+    const e = await encryptDrop(x.cloud().k_e2e, wav(1));
+    e.chunks[0][5] ^= 0x80;
+    const n0 = x.d.fake.tracks.length;
+    x.relay.addDrop(x.mac, e);
+    const a = await x.relay.waitAck((m) => m.drop_id === e.drop_id);
+    assert.deepEqual(a.result, { status: "failed", code: "BAD_AUDIO", message: "Couldn't read that audio." });
+    assert.equal(x.d.fake.tracks.length, n0);
+  } finally { await x.close(); }
+});
+
+test("offline -> reconnect with backoff; a drop sent meanwhile is delivered on welcome", async () => {
+  const x = await rig();
+  try {
+    x.relay.dropSockets();
+    await until(() => x.r.status().relay === "offline", 3000, "offline");
+    const e = await encryptDrop(x.cloud().k_e2e, wav(1));
+    x.relay.addDrop(x.mac, e);           // stored: the Mac is offline
+    const a = await x.relay.waitAck((m) => m.drop_id === e.drop_id, 5000);
+    assert.equal(a.result.status, "placed");
+    assert.ok(x.statuses.includes("offline"));
+    assert.equal(x.r.status().connected, true);
+    assert.ok(x.relay.hello.length >= 2, "said hello again");
+  } finally { await x.close(); }
+});
+
+test("no pong for 2.5 pings -> the device drops the socket and reconnects", async () => {
+  const x = await rig({ answerPings: false });
+  try {
+    const n = x.relay.hello.length;
+    await until(() => x.relay.hello.length > n, 4000, "reconnect after silent pings");
+    assert.ok(x.logs.some((l) => /no pong/.test(l)));
+  } finally { await x.close(); }
+});
+
+test("ALREADY_CONNECTED: a second device for the same Mac is refused (4009) and shows in_use; the first stays", async () => {
+  const x = await rig();
+  const statuses = [];
+  const second = createRelay({ relayUrl: x.relay.url, dir: x.cloudDir, ingest: x.d.dev.ingest, incomingDir: path.join(x.d.root, "incoming2"),
+    backoffMinMs: 50, backoffMaxMs: 5000, onStatus: (s) => statuses.push(s.relay) });
+  try {
+    second.start();
+    await until(() => statuses.includes("in_use"), 3000, "in_use");
+    assert.equal(x.r.status().connected, true);
+    assert.equal(x.relay.connected(x.mac), true);
+    assert.equal(phoneText(second.status()), "Phone: linked to another Crate Capture (retrying)");
+  } finally { second.stop(); await x.close(); }
+});
+
+test("stale drop (> 10 min) -> ack waiting; Drop in -> ack placed; a redelivery while held -> waiting", async () => {
+  const x = await rig();
+  try {
+    const e = await encryptDrop(x.cloud().k_e2e, wav(1), { created_at: new Date(Date.now() - 11 * 60 * 1000).toISOString() });
+    const n0 = x.d.fake.tracks.length;
+    x.relay.addDrop(x.mac, e);
+    const w = await x.relay.waitAck((m) => m.drop_id === e.drop_id);
+    assert.equal(w.result.status, "waiting");
+    assert.equal(x.d.fake.tracks.length, n0);
+    assert.equal(x.d.dev.status().phone.waiting, 1);
+    x.relay.redeliver(e.drop_id);
+    await x.relay.waitAck((m) => m.drop_id === e.drop_id && m !== w && m.result.status === "waiting");
+    await x.d.dev.ingest.dropIn(e.drop_id);
+    const p = await x.relay.waitAck((m) => m.drop_id === e.drop_id && m.result.status === "placed");
+    assert.equal(p.result.track_number, n0 + 1);
+    assert.equal(x.relay.drops.get(e.drop_id).state, "placed");
+  } finally { await x.close(); }
+});
+
+test("phone_paired toast, phones count, Revoke from the /pair page (Origin + token) -> phone gone", async () => {
+  const x = await rig();
+  try {
+    x.relay.addPhone(x.mac, "Jo's iPhone");
+    await until(() => x.r.status().relay === "connected" && x.r.status().phones === 1, 3000, "1 phone");
+    assert.deepEqual(x.paired, ["Jo's iPhone"]);
+    const page = await raw({ headers: { "Sec-Fetch-Site": "none" } });
+    assert.equal(page.status, 200, page.body);
+    assert.match(page.headers["content-security-policy"], /frame-ancestors 'none'/);
+    assert.match(page.body, /<svg [^>]*aria-label="QR code"/);
+    assert.match(page.body, /class="code" id="code">[2-9A-Z]{3}-[2-9A-Z]{3}</);
+    assert.match(page.body, /Jo&#39;s iPhone/);
+    assert.ok(!page.body.includes(x.cloud().k_e2e), "the key is only inside the QR");
+    const pid = /name="phone_id" value="([^"]+)"/.exec(page.body)[1];
+    const r = await raw({ method: "POST", p: "/pair/revoke", ...form({ token: tokenOf(page.body), phone_id: pid }) });
+    assert.equal(r.status, 303); assert.equal(r.headers.location, "/pair");
+    assert.equal(x.relay.macs.get(x.mac).phones.size, 0);
+    assert.equal(x.r.status().relay, "unpaired");
+  } finally { await x.close(); }
+});
+
+test("/pair refuses cross-site: bad Host, foreign Origin, Sec-Fetch-Site cross-site, POST without Origin/token, reused token", async () => {
+  const x = await rig();
+  try {
+    x.relay.addPhone(x.mac);
+    await until(() => x.r.status().phones === 1, 3000, "phone");
+    assert.equal((await raw({ headers: { Host: "evil.example:47907" } })).status, 403, "DNS rebinding");
+    assert.equal((await raw({ headers: { Host: "localhost:47907" } })).status, 403);
+    assert.equal((await raw({ headers: { Origin: "https://evil.example" } })).status, 403);
+    assert.equal((await raw({ headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
+    assert.equal((await raw({ method: "PUT" })).status, 405);
+    const page = await raw();
+    const tok = tokenOf(page.body), pid = /name="phone_id" value="([^"]+)"/.exec(page.body)[1];
+    const body = new URLSearchParams({ token: tok, phone_id: pid }).toString();
+    const ct = { "Content-Type": "application/x-www-form-urlencoded" };
+    assert.equal((await raw({ method: "POST", p: "/pair/revoke", headers: ct, body })).status, 403, "no Origin");
+    assert.equal((await raw({ method: "POST", p: "/pair/revoke", headers: { ...ct, Origin: "https://evil.example" }, body })).status, 403);
+    assert.equal((await raw({ method: "POST", p: "/pair/revoke", headers: { ...ct, Origin: "null" }, body })).status, 403);
+    assert.equal((await raw({ method: "POST", p: "/pair/revoke", headers: { ...ct, Origin: SELF, "Sec-Fetch-Site": "cross-site" }, body })).status, 403);
+    assert.equal((await raw({ method: "POST", p: "/pair/revoke", ...form({ phone_id: pid }) })).status, 403, "no token");
+    assert.equal((await raw({ method: "POST", p: "/pair/revoke", ...form({ token: "forged", phone_id: pid }) })).status, 403, "forged token");
+    assert.equal((await raw({ method: "POST", p: "/pair/revoke", headers: { Origin: SELF, "Content-Type": "text/plain" }, body })).status, 415);
+    assert.equal(x.relay.macs.get(x.mac).phones.size, 1, "nothing revoked so far");
+    assert.equal((await raw({ method: "POST", p: "/pair/revoke", ...form({ token: tok, phone_id: pid }) })).status, 303);
+    assert.equal((await raw({ method: "POST", p: "/pair/revoke", ...form({ token: tok, phone_id: pid }) })).status, 403, "a token works once");
+    // the drop API keeps its own rules: a page Origin is still refused there
+    const st = await raw({ p: "/v2/status", headers: { Origin: SELF } });
+    assert.equal(st.status, 403);
+  } finally { await x.close(); }
+});
+
+test("Reset cloud link: DELETE /v1/macs/{id}, a new mac and a new k_e2e, phones gone, socket reconnects", async () => {
+  const x = await rig();
+  try {
+    x.relay.addPhone(x.mac);
+    await until(() => x.r.status().phones === 1, 3000, "phone");
+    const before = x.cloud();
+    const page = await raw();
+    const r = await raw({ method: "POST", p: "/pair/reset", ...form({ token: tokenOf(page.body) }) });
+    assert.equal(r.status, 303);
+    assert.ok(x.relay.log.includes(`DELETE /v1/macs/${before.mac_id}`));
+    assert.ok(!x.relay.macs.has(before.mac_id));
+    const after = x.cloud();
+    assert.notEqual(after.mac_id, before.mac_id); assert.notEqual(after.k_e2e, before.k_e2e); assert.notEqual(after.mac_secret, before.mac_secret);
+    assert.equal(fs.statSync(path.join(x.cloudDir, "cloud.json")).mode & 0o777, 0o600);
+    await until(() => x.relay.connected(after.mac_id), 3000, "new socket");
+    assert.equal(x.r.status().relay, "unpaired");
+    // an old phone's key no longer opens drops for this Mac
+    const e = await encryptDrop(before.k_e2e, wav(1));
+    x.relay.addDrop(after.mac_id, e);
+    assert.equal((await x.relay.waitAck((m) => m.drop_id === e.drop_id)).result.code, "BAD_AUDIO");
+  } finally { await x.close(); }
+});

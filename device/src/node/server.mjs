@@ -3,11 +3,13 @@
 //   POST /v2/drops         -> ingest(drop), synchronous; body streamed to <incoming>/<id>.<n>.part (cap 200 MB)
 //   GET  /v2/drops/{id}    -> 200 final | 202 in flight | last error | 404
 //   OPTIONS *              -> CORS preflight for accepted extension origins
+//   GET /pair, POST /pair/* -> the local pairing page (pair.mjs), with its own same-origin + token rules
 // Host must be exactly 127.0.0.1:<port>. http(s) Origins are refused everywhere; POST needs an extension Origin.
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { errorBody } from "./errors.mjs";
+import { checkPairRequest } from "./pair.mjs";
 
 export const DEFAULT_PORT = 47823;
 export const MAX_BYTES = 200 * 1024 * 1024;
@@ -33,7 +35,7 @@ export function checkRequest({ method, host, origin }, { port, allowedOrigins = 
 }
 
 export function createDropServer({
-  ingest, getStatus, port = DEFAULT_PORT, maxBytes = MAX_BYTES, allowedOrigins = [], incomingDir, log = () => {},
+  ingest, getStatus, port = DEFAULT_PORT, maxBytes = MAX_BYTES, allowedOrigins = [], incomingDir, log = () => {}, pairPage = null,
 }) {
   let seq = 0;
   let boundPort = port;
@@ -102,6 +104,19 @@ export function createDropServer({
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
+    if (pairPage && (url.pathname === "/pair" || url.pathname.startsWith("/pair/"))) {
+      const chk = checkPairRequest({ method: req.method, host: req.headers.host, origin: req.headers.origin, secFetchSite: req.headers["sec-fetch-site"] }, boundPort);
+      if (!chk.ok) {
+        log("WARN", `${chk.status ?? 403} ${req.method} ${url.pathname}: ${chk.why}`);
+        req.resume();
+        res.writeHead(chk.status ?? 403, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+        return res.end("Forbidden: open this page from the Crate Capture device.");
+      }
+      return pairPage.handle(req, res, url).catch((e) => {
+        log("ERROR", `pair: ${e?.stack ?? e}`);
+        if (!res.headersSent) { res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" }); res.end("error"); }
+      });
+    }
     const chk = checkRequest({ method: req.method, host: req.headers.host, origin: req.headers.origin }, { port: boundPort, allowedOrigins });
     if (!chk.ok) { log("WARN", `403 ${req.method} ${url.pathname}: ${chk.why}`); return refuse(res, req, "", "FORBIDDEN"); }
     const ext = chk.extOrigin;

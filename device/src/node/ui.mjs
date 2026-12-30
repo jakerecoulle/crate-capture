@@ -35,21 +35,41 @@ export function statusText({ listening, portError, song }) {
   return ["Live is listening", tempo, bar ? `bar ${bar}` : "", song.record_mode === 1 && song.playing ? "recording" : ""].filter(Boolean).join(" · ");
 }
 
+// The Phone row (relay.mjs status()). A "paired" toast wins for TOAST_MS.
+export const TOAST_MS = 5000;
+export function phoneText(r) {
+  switch (r?.relay) {
+    case "unsupported": return "Phone: needs a newer Max (Node 22)";
+    case "unpaired": return "Phone: tap Pair a phone";
+    case "offline": return "Phone: offline (retrying)";
+    case "in_use": return "Phone: linked to another Crate Capture (retrying)";
+    case "connected": return `Phone: connected · ${r.phones} phone${r.phones === 1 ? "" : "s"}`;
+    default: return "Phone: not set up";
+  }
+}
+
 export function createPanel(out, { now = () => Date.now(), setTimer = setTimeout } = {}) {
-  const st = { listening: null, portError: null, song: null, activity: "", waiting: 0, lastSent: {} };
+  const st = { listening: null, portError: null, song: null, activity: "", waiting: 0, relay: null, toast: "", lastSent: {} };
   const send = (w, text) => { if (st.lastSent[w] !== text) { st.lastSent[w] = text; out(w, text || " "); } };
   const render = () => {
     send("status", statusText(st));
     send("activity", st.activity);
     send("waiting", st.waiting ? `${st.waiting} clip${st.waiting > 1 ? "s" : ""} waiting · click Drop in` : "No clips waiting");
-    send("phone", "Phone: coming soon");
+    send("phone", st.toast || phoneText(st.relay));
   };
-  let clearAt = 0;
+  let clearAt = 0, toastAt = 0;
   return {
     onListening(port) { st.listening = port; st.portError = null; render(); },
     onPortInUse(msg) { st.portError = msg; render(); },
     onSong(song) { st.song = song; render(); },
     onWaiting(n) { st.waiting = n; render(); },
+    onRelay(r) { st.relay = r; render(); },
+    onPhonePaired(name) {
+      st.toast = `Phone: ${name} paired ✓`;
+      toastAt = now() + TOAST_MS;
+      setTimer(() => { if (now() >= toastAt) { st.toast = ""; render(); } }, TOAST_MS);
+      render();
+    },
     onState(e) {
       const t = activityText(e);
       if (t) st.activity = t;
