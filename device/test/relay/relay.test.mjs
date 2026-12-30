@@ -343,3 +343,27 @@ test("a long emoji Mac name is shortened so the pairing QR still fits (version <
     assert.match(page.body, /aria-label="QR code"/);
   } finally { await x.close(); }
 });
+
+test("#156: after a device restart the relay re-sends a waiting drop; the new device re-holds it, Drop in places it", async () => {
+  const x = await rig();
+  let d2 = null;
+  try {
+    const e = await encryptDrop(x.cloud().k_e2e, wav(1), { created_at: new Date(Date.now() - 15 * 60 * 1000).toISOString() });
+    x.relay.addDrop(x.mac, e);
+    await x.relay.waitAck((m) => m.drop_id === e.drop_id && m.result.status === "waiting");
+    const root = x.d.root;
+    await x.d.stop();                                    // Live closes: the held drop was only in memory
+    const acks0 = x.relay.acks.length;
+    d2 = await startFakeDevice({ port: DEVICE_PORT, root, fake: { songTime: 64 },
+      relay: { relayUrl: x.relay.url, cloudDir: x.cloudDir, relayOpts: { backoffMinMs: 50, backoffMaxMs: 300, pingMs: 200 } } });
+    const again = await x.relay.waitAck((m) => m.drop_id === e.drop_id && x.relay.acks.indexOf(m) >= acks0);
+    assert.equal(again.result.status, "waiting", "still stale by created_at: held again, not placed");
+    assert.deepEqual(d2.dev.ingest.waiting().map((w) => w.id), [e.drop_id]);
+    const before = d2.fake.tracks.length;
+    await d2.dev.ingest.dropIn(e.drop_id);
+    const p = await x.relay.waitAck((m) => m.drop_id === e.drop_id && m.result.status === "placed");
+    assert.equal(p.result.bar, 17);
+    assert.equal(d2.fake.tracks.length, before + 1, "placed only after Drop in");
+    assert.equal(x.relay.drops.get(e.drop_id).state, "placed");
+  } finally { await d2?.stop(); await x.relay.close(); }
+});

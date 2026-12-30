@@ -69,7 +69,7 @@ export async function startFakeRelay({ port = 47906, answerPings = true } = {}) 
   };
   const json = (res, code, body) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(body === undefined ? "" : JSON.stringify(body)); };
   const dropMsg = (id) => { const d = drops.get(id); return { t: "drop", drop_id: id, n: d.n, bytes: d.chunks.reduce((s, c) => s + c.length, 0), meta: d.meta, created_at: d.created_at }; };
-  const pending = (macId) => [...drops.entries()].filter(([, d]) => d.mac_id === macId && (d.state === "uploaded" || d.state === "delivering")).map(([id]) => id);
+  const pending = (macId) => [...drops.entries()].filter(([, d]) => d.mac_id === macId && (d.state === "uploaded" || d.state === "delivering" || d.state === "waiting")).map(([id]) => id);
 
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url, "http://x");
@@ -133,7 +133,8 @@ export async function startFakeRelay({ port = 47906, answerPings = true } = {}) 
         m.socket = s;
         hello.push(msg);
         s.send({ t: "welcome", mac_name: m.name });
-        for (const id of pending(macId)) { drops.get(id).state = "delivering"; s.send(dropMsg(id)); }
+        // ruling 7: waiting drops are re-sent on connect too (their state stays waiting)
+        for (const id of pending(macId)) { if (drops.get(id).state !== "waiting") drops.get(id).state = "delivering"; s.send(dropMsg(id)); }
         return;
       }
       if (msg.t === "ack") {
