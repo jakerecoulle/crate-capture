@@ -1,29 +1,29 @@
 # crate-capture
 
-Samplette → Ableton: capture a sample, analyze BPM/key with confidence alerts, drop it into Live as a warped track.
+Record what a Chrome tab plays and drop it into Ableton Live: a new audio track at the end of the set, the clip
+unwarped, at the playhead. Press ⌃⇧S to record, ⌃⇧S to stop.
+
+**Install:** follow [SETUP.md](SETUP.md) (written so a Claude Code agent can run it): `make setup`, two clicks
+for the human, then `make doctor`.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `contracts/` | JSON Schemas (`schemas/*.v1.json`) and valid/invalid examples shared by all three parts. See `docs/contract.md` |
-| `service/` | Local Python 3.12 service (uv). Vendored S-KEY in `service/vendor/skey` |
-| `extension/` | Chrome MV3 extension (WXT) |
-| `device/` | Max for Live device |
-| `docs/` | Setup, contract, confidence, operations |
+| `extension/` | Chrome MV3 extension (WXT): records the tab, keeps an outbox, POSTs the take to the device |
+| `device/` | Max for Live device: Node server on `127.0.0.1:47823`, trim, and `lom.js` inserting the clip |
+| `contracts/drop-v2.md` | The HTTP contract between the two, with every error code |
+| `scripts/setup/` | `make setup` / `make doctor` |
+| `docs/live-api-notes.md` | What the device relies on in Live's object model |
 
-## Quick start (service, dev)
+The v1 Python service (BPM/key analysis) was retired in v2; its code is at the `v1-final` tag.
 
-Needs [uv](https://docs.astral.sh/uv/) ≥ 0.14. uv installs Python 3.12 itself; the system `python3` is never used.
+## Develop
 
 ```bash
-make install        # uv sync --frozen (macOS arm64 or Linux x86_64; Linux pulls CPU-only torch)
-make test           # pytest, excluding slow and mac-only tests
-make lint
-make lock-check     # uv.lock matches pyproject.toml
+make test     # device + setup node tests, extension vitest
+make e2e      # extension e2e (headless Chromium, muted, fake device)
+make help
 ```
-
-Licences: Essentia is AGPL-3.0; the vendored S-KEY weights are non-commercial research only
-(`service/vendor/skey/NOTICE.md`). Fine for this personal, local tool; do not redistribute.
 
 Team workspace: `.team/`.

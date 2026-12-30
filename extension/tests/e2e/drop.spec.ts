@@ -177,10 +177,11 @@ test('offline: clip kept, "Live isn\'t listening", then Drop in when Live is bac
   try {
     await take(600);
     await waitState('offline');
-    const t = await screenText();
-    expect(t).toContain("Live isn't listening");
-    expect(t).toContain('Open Live and add Crate Capture to any track.');
-    expect(t).toContain('1 clip waiting');
+    // Retrying asserts (#148): the popup can be "offline" from the status poll before Stop has stored the take.
+    const screen = popup.locator('#screen');
+    await expect(screen).toContainText("Live isn't listening");
+    await expect(screen).toContainText('Open Live and add Crate Capture to any track.');
+    await expect(screen).toContainText('1 clip waiting');
     await shot('offline');
   } finally {
     await dev.up();

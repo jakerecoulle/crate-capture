@@ -1,6 +1,5 @@
 .DS_Store
 node_modules/
-.venv/
 __pycache__/
 *.pyc
 .output/
@@ -10,15 +9,3 @@ dist/
 !.env.example
 *.wav
 !**/fixtures/**/*.wav
-.pytest_cache/
-.ruff_cache/
-.hypothesis/
-*.egg-info/
-build/
-service/models/cache/
-/CrateCapture-Chrome/
-# test state must never land in the repo (F12 review B1): SQLite DBs and stray pytest fixture homes
-service/**/*.db
-service/**/*.sqlite
-service/**/*.sqlite3
-service/<pytest_fixture*

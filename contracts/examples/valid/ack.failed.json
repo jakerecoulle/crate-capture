@@ -1,8 +1,0 @@
-{
-  "instance": "5f0c2a8e-3b7d-4c1e-9a6f-2d8b0e4c7a11",
-  "status": "failed",
-  "error": {
-    "code": "WARP_FAILED",
-    "message": "set_warp_marker threw"
-  }
-}

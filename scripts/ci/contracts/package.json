@@ -1,8 +1,0 @@
-{
-  "name": "crate-capture-ci-contracts",
-  "private": true,
-  "type": "module",
-  "description": "F1: Node/ajv cross-check of contracts/examples (same verdicts as the Python jsonschema suite)",
-  "scripts": { "check": "node check.mjs" },
-  "dependencies": { "ajv": "^8.17.1" }
-}

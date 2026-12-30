@@ -29,7 +29,7 @@ test("activity copy for every drop state (§4) and every error code", () => {
 
 test("status line: starting, port in use, waiting for Live, ready with tempo and bar, recording", () => {
   assert.equal(statusText({}), "Starting…");
-  assert.equal(statusText({ portError: "Already running on another track — remove this one." }), "Already running on another track — remove this one.");
+  assert.equal(statusText({ portError: "Port 47823 busy: another Crate Capture or app. Run make doctor." }), "Port 47823 busy: another Crate Capture or app. Run make doctor.");
   assert.match(statusText({ listening: 47823 }), /waiting for Live/);
   assert.equal(statusText({ listening: 47823, song: { tempo: 120, song_beats: 128, sig: [4, 4] } }), "Live is listening · 120 BPM · bar 33");
   assert.match(statusText({ listening: 1, song: { tempo: 120, song_beats: 0, sig: [4, 4], record_mode: 1, playing: true } }), /recording$/);

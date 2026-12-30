@@ -168,7 +168,7 @@ test("200 MB cap: Content-Length over the cap -> 413 before reading; a streamed 
 test("port in use -> PortInUseError with the device message", async () => {
   const d = await dev(0);
   const s = createDropServer({ ingest: {}, getStatus: () => ({}), port: d.port, incomingDir: os.tmpdir() });
-  await assert.rejects(s.listen(), (e) => e instanceof PortInUseError && e.code === "PORT_IN_USE" && /Already running on another track/.test(e.message));
+  await assert.rejects(s.listen(), (e) => e instanceof PortInUseError && e.code === "PORT_IN_USE" && /^Port \d+ busy: another Crate Capture or app\. Run make doctor\.$/.test(e.message));
 });
 
 test("OPTIONS without an Origin: refused, no Access-Control-Allow-Origin header; stale .part files removed at start", async () => {
