@@ -1,5 +1,6 @@
 // Zero-setup check of the release zip (#180): proves the zip works with no `make setup` and no repo checkout.
-//   node scripts/release/check_zip.mjs [dist/CrateCapture-x.y.z.zip] [--port 47909] [--node /path/to/node]
+//   node scripts/release/check_zip.mjs [dist/CrateCapture-x.y.z.zip] [--port 47909] [--node /path/to/node] [--require-mac]
+// --require-mac: fail unless the zip has "Crate Capture/Mac Capture.app" (the release workflow passes it).
 //
 // 1. Unzips into a fresh temp dir (ditto on macOS, like Archive Utility; unzip elsewhere).
 // 2. macOS: sets com.apple.quarantine on every file, as a Safari/Chrome download does.
@@ -16,7 +17,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { REPO, TOP } from "./build.mjs";
+import { REPO, TOP, MAC_APP, checkMacApp } from "./build.mjs";
 
 const LIVE_NODE_GLOB_DIR = "/Applications";
 const LIVE_NODE_IN_APP = "Contents/App-Resources/Max/Max.app/Contents/Resources/C74/packages/Node for Max/source/bin/osx/node/node";
@@ -45,8 +46,11 @@ function listFiles(dir, base = dir) {
 }
 
 /** Layout and content checks on an unpacked zip. Returns a list of problems (empty = fine). */
-export function checkLayout(unpacked, version) {
+export function checkLayout(unpacked, version, { requireMac = false } = {}) {
   const files = listFiles(unpacked), problems = [];
+  const mac = path.join(unpacked, TOP, MAC_APP);
+  if (fs.existsSync(mac)) { try { checkMacApp(mac); } catch (e) { problems.push(e.message); } }
+  else if (requireMac) problems.push(`missing ${TOP}/${MAC_APP}`);
   for (const r of REQUIRED) if (!files.includes(r)) problems.push(`missing ${r}`);
   for (const f of files) {
     if (!f.startsWith(`${TOP}/`)) problems.push(`outside "${TOP}/": ${f}`);
@@ -162,7 +166,7 @@ export async function runDevice({ unpacked, work, nodeBin, port, version }) {
   }
 }
 
-export async function checkZip(zip, { port = 47909, nodes } = {}) {
+export async function checkZip(zip, { port = 47909, nodes, requireMac = false } = {}) {
   if (port < 47893 || port > 47911) throw new Error(`port ${port} is outside the test range 47893-47911`);
   const version = /CrateCapture-(.+)\.zip$/.exec(path.basename(zip))?.[1];
   if (!version) throw new Error(`${zip} is not named CrateCapture-<version>.zip`);
@@ -179,13 +183,13 @@ export async function checkZip(zip, { port = 47909, nodes } = {}) {
       const probe = execFileSync("xattr", ["-p", "com.apple.quarantine", path.join(unpacked, TOP, "Ableton Device", "node_main.mjs")], { encoding: "utf8" });
       quarantined = probe.startsWith("0083;");
     }
-    const problems = checkLayout(unpacked, version);
+    const problems = checkLayout(unpacked, version, { requireMac });
     if (problems.length) throw new Error(`layout:\n  ${problems.join("\n  ")}`);
     writeMaxStub(work, path.join(unpacked, TOP, "Ableton Device", "lom.js"), path.join(unpacked, TOP, "Ableton Device", "src", "node", "wavio.mjs"));
     const bins = nodes ?? [...new Set([liveNode(), process.execPath].filter(Boolean))];
     const runs = [];
     for (const nodeBin of bins) runs.push({ nodeBin, ...(await runDevice({ unpacked, work, nodeBin, port, version })) });
-    return { version, quarantined, files: listFiles(unpacked).length, runs };
+    return { version, quarantined, files: listFiles(unpacked).length, runs, mac: fs.existsSync(path.join(unpacked, TOP, MAC_APP)) };
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }
@@ -203,8 +207,9 @@ if (isMain) {
     if (!zip) { console.error("FAIL no dist/CrateCapture-*.zip: run make release first"); process.exit(1); }
   }
   try {
-    const r = await checkZip(path.resolve(zip), { port: Number(opt("--port") ?? 47909), ...(opt("--node") ? { nodes: [opt("--node")] } : {}) });
+    const r = await checkZip(path.resolve(zip), { port: Number(opt("--port") ?? 47909), requireMac: a.includes("--require-mac"), ...(opt("--node") ? { nodes: [opt("--node")] } : {}) });
     console.log(`PASS layout: ${r.files} files, version ${r.version}`);
+    console.log(r.mac ? `PASS ${MAC_APP}: Info.plist, executable, ad-hoc signature present` : `SKIP ${MAC_APP} (not in this zip)`);
     console.log(process.platform === "darwin" ? `PASS quarantine: com.apple.quarantine set on every file (${r.quarantined ? "verified" : "NOT verified"})` : "SKIP quarantine (not macOS)");
     for (const x of r.runs) {
       const who = x.nodeBin.includes("Node for Max") ? "Live's bundled Node" : "this Node";

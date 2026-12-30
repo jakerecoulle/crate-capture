@@ -48,7 +48,10 @@ public actor Outbox {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     let dec = JSONDecoder()
     dec.dateDecodingStrategy = .millisecondsSince1970
-    for f in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] where f.pathExtension == "json" {
+    let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+    // a take cut off by a quit or crash mid-recording (<id>.recording.wav) never reached the outbox: drop it
+    for f in files where f.lastPathComponent.hasSuffix(".recording.wav") { try? FileManager.default.removeItem(at: f) }
+    for f in files where f.pathExtension == "json" {
       guard let d = try? Data(contentsOf: f), var r = try? dec.decode(OutboxRecord.self, from: d) else { continue }
       if r.state == .sending { r.state = .waiting }   // the app quit mid-send: the device dedupes by id
       recs[r.id] = r
