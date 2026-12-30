@@ -13,7 +13,7 @@ import { createPairPage } from "./pair.mjs";
 import { createReporter, createReportPage } from "./report.mjs";
 import { createUpdateChecker } from "./update.mjs";
 
-export const DEVICE_VERSION = "2.2.1";   // scripts/release/build.mjs rewrites this line in the zip's copy
+export const DEVICE_VERSION = "2.3.0";   // scripts/release/build.mjs rewrites this line in the zip's copy
 // The Crate Capture relay (#180): the phone works with no setup. config.json "relay_url" overrides it, "off" disables it.
 export const DEFAULT_RELAY_URL = "https://crate-drop.ncllc.workers.dev";
 
