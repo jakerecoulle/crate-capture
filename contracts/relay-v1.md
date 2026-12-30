@@ -69,3 +69,15 @@ pending per Mac → `RELAY_FULL`).
 - Worker: `wrangler dev` / Miniflare; no Cloudflare account needed until deploy.
 - Ports: relay tests 47905–47909, PWA tests 47910–47911. Never 47823. No audible sound.
 - No key-shaped strings in commits: tests generate tokens and keys at run time.
+
+## Leader rulings (2026-12-30, binding)
+1. **Retry keeps audio.** A `failed` ack with a retryable code (`LIVE_BUSY`, `LIVE_ERROR`, `CLIP_CREATE_FAILED`,
+   `DISK`, `TRACKS_CHANGED`, `WARP_STUCK`, `RECORDING_TOO_LONG`) keeps the chunks until the 7-day expiry;
+   `POST /v1/drops/{id}/retry` sets the state back to `uploaded` and pushes it again. A non-retryable failure
+   (`SILENT`, `TOO_LONG`, `BAD_AUDIO`, `TOO_LARGE`) deletes the chunks; its retry answers `409 CONFLICT`.
+   The ack's `result.retryable: bool` tells the DO and the phone which kind it is.
+2. **RELAY_FULL** is `429 {code:"RELAY_FULL"}` on `PUT /v1/drops/{id}` (2 GB pending for that Mac). Phone copy:
+   "Your Mac's inbox is full. Open Live with Crate Capture so it can empty, then try again."
+3. **`created_at`** is an ISO 8601 UTC string with milliseconds (`2026-12-30T02:21:21.321Z`) everywhere (meta, frames, status).
+4. **No typed-code pairing.** The code alone can't carry the key, so the PWA has no "type a code" entry; pairing
+   is QR only. The device still shows the code next to the QR so the user can check the phone shows the same one.
