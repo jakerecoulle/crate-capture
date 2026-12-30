@@ -30,7 +30,8 @@
 // and name/colour/create_audio_clip on the track THIS request created, and warping/looping on the clip it created.
 // A failed insert never deletes anything: our own new track is renamed "? capture failed" and coloured red (D7).
 // While Live records in the Arrangement (record_mode 1 and playing) an insert is refused before any mutation
-// with RECORDING; Node waits and retries (D4).
+// with RECORDING; Node waits and retries (D4). Past the request's expires_at no further mutating op starts
+// (EXPIRED, see checkDeadline).
 
 autowatch = 1;
 inlets = 1;
@@ -45,14 +46,32 @@ var RED_RGB = 0xFF3636;
 var TRACK_FAILED_NAME = "? capture failed";
 var TOL_BEAT = 1e-6;
 var RED_INDEX = 14;          // Live 12.4.16 palette index of RED_RGB (docs/live-api-notes.md)
-var ABORTED = {};            // id -> true: Node gave up on it (timeout); never start mutating it
+var ABORTED = {};            // id -> epoch ms when Node gave up on it (timeout); never mutate for it again
+var ABORT_TTL_MS = 600000;   // #145: an entry is dropped when its request finishes or is dropped, else after 10 min
+var ABORT_MAX = 64;          //       and never more than this many (oldest dropped first)
 
-// Node sends expires_at (epoch ms): past it, or after "abort <id>", nothing is mutated (EXPIRED). Checked
-// before the first mutation only: once our track exists the insert runs to its end, so no half insert.
+// #144: Node sends expires_at (epoch ms). Past it, or after "abort <id>", lom.js starts no further Live change
+// for that request: the deadline is checked before EACH mutating op (create/reuse the track, rename it, create
+// the clip, set warping/looping), never in the middle of one. Stopping there is EXPIRED, handled like any error:
+// a track we made that has no clip yet is flagged "? capture failed" (red, never deleted) as for
+// CLIP_CREATE_FAILED; a clip already placed stays as it is (possibly still warped), and the retry's
+// find_arrangement_clip_by_path reports it as "duplicate".
 function checkDeadline(ex) {
-    if (ABORTED[ex.id]) { delete ABORTED[ex.id]; fail("EXPIRED", "Node gave up on this request"); }
+    if (ABORTED.hasOwnProperty(ex.id)) { delete ABORTED[ex.id]; fail("EXPIRED", "Node gave up on this request"); }
     var x = ex.req && ex.req.expires_at;
     if (typeof x === "number" && now() > x) { fail("EXPIRED", "past its deadline by " + (now() - x) + " ms"); }
+}
+
+function pruneAborted() {
+    var t = now(), keys = [], k;
+    for (k in ABORTED) {
+        if (!ABORTED.hasOwnProperty(k)) { continue; }
+        if (!(t - ABORTED[k] <= ABORT_TTL_MS)) { delete ABORTED[k]; } else { keys.push(k); }
+    }
+    if (keys.length > ABORT_MAX) {
+        keys.sort(function (a, b) { return ABORTED[a] - ABORTED[b]; });
+        for (var i = 0; i < keys.length - ABORT_MAX; i++) { delete ABORTED[keys[i]]; }
+    }
 }
 
 var SELF = this;
@@ -325,8 +344,9 @@ var HANDLERS = {
         mutSet(ex, "track", tr, "name", op[2]);
         mutSet(ex, "track", tr, "color", op[3]);
     },
-    set_track_name: function (ex, op) { mutSet(ex, "track", api("id " + ex.trackId), "name", op[2]); },
+    set_track_name: function (ex, op) { checkDeadline(ex); mutSet(ex, "track", api("id " + ex.trackId), "name", op[2]); },
     create_arrangement_clip: function (ex, op) {
+        checkDeadline(ex);
         var idx = trackIndex(ex.trackId);
         if (idx < 0) { fail("CLIP_CREATE_FAILED", "our new track vanished"); }
         var tr = api("live_set tracks " + idx);
@@ -347,6 +367,7 @@ var HANDLERS = {
     set_unwarped: function (ex) {
         var c = api("id " + ex.clipId);
         if (!ex.unwarpSet) {
+            checkDeadline(ex);   // the re-asks below belong to this same op and are not checked again
             mutSet(ex, "clip", c, "warping", 0);
             mutSet(ex, "clip", c, "looping", 0);
             ex.unwarpSet = true;
@@ -392,7 +413,8 @@ function readClip(ex) {
     return rb;
 }
 
-// D7: if our track exists but no clip landed on it, flag the track and never delete. A placed clip that failed
+// D7: if our track exists but no clip landed on it (CLIP_CREATE_FAILED, or EXPIRED between the track and the
+// clip), flag the track and never delete. A placed clip that failed
 // a later check (WARP_STUCK, TRACKS_CHANGED, READBACK_MISMATCH) stays as it is, for the user to see.
 function markFailed(ex) {
     if (!ex.trackOwned || ex.clipOwned) { return; }
@@ -439,7 +461,6 @@ function finish(ex) {
     if (!ex.song && typeof LiveAPI !== "undefined") { try { ex.song = songStatus(); } catch (e) { /* ignore */ } }
     if (ex.song) { res.song = ex.song; }
     if (ex.rb) { res.readback = ex.rb; }
-    delete ABORTED[ex.id];
     if (ex.flagged) { res.flagged_track = TRACK_FAILED_NAME; if (ex.flaggedFrom) { res.flagged = ex.flaggedFrom; } }
     if (ex.reused !== undefined) { res.reused_track = ex.reused; }
     if (ex.scanMs !== undefined) { res.scan_ms = ex.scanMs; }
@@ -479,6 +500,9 @@ function drain() {
         var answer = function (res) {
             if (answered) { return; }
             answered = true;
+            // #145: the request is done (or dropped): an abort for it is no longer needed
+            if (job.req && typeof job.req.id === "string") { delete ABORTED[job.req.id]; }
+            pruneAborted();
             try { job.done(res); } catch (e0) { log("result handler threw: " + e0); }
             drain();
         };
@@ -508,7 +532,7 @@ function exec(json) {
     enqueue(req, emitResult);
 }
 
-function abort(id) { ABORTED[String(id)] = true; }
+function abort(id) { ABORTED[String(id)] = now(); pruneAborted(); }
 
 function ping() {
     var ok = typeof LiveAPI !== "undefined";

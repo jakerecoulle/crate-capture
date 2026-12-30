@@ -28,3 +28,13 @@ The v1 notes (warp markers, the analysis colours, the v1 executor contract) are 
 - **Live selects the new track and scrolls the Arrangement to it.** Accepted behaviour.
 - Stopped, after a click at bar 17: `current_song_time` = `start_time` = 64, so a "playhead" drop lands at beat 64.
 - Not run (the template set had an armed track): inserts while playing (S1c/S5b) and with Back to Arrangement lit (S1d). The Live gate #128 covers them, along with S6 (snapshot timing) and S7 (Live's `file_path` for a non-ASCII name).
+
+## Deadline and abort (#144, #145)
+- Node sends `expires_at` with each insert. lom.js checks it (and `abort <id>`) before **each** mutating op: create or reuse the track, rename it, create the clip, set warping/looping. Past it, it starts no further Live change and answers `EXPIRED`. A Live call already running is not interrupted, and the unwarp re-asks belong to the op that already started.
+- `EXPIRED` after our track exists but before its clip: the track is flagged "? capture failed" (red, never deleted), as for `CLIP_CREATE_FAILED`; Node answers `LIVE_BUSY` and the retry reuses the track. After the clip landed: the clip stays (still warped) and Node answers `WARP_STUCK`.
+- Aborted ids are forgotten when their request finishes or is dropped, after 10 min, and beyond 64 entries (oldest first).
+
+## Fake-Live only (#151, not run in Live)
+These two Live-gate cases were not run in a real Live set (#128). They are covered by fake-Live tests only, so treat them as unverified in Live:
+- **L5, a 200-track set** (groups, grouped and frozen-flag tracks, MIDI tracks, 600 arrangement clips): the insert lands on a new last track, the other 200 tracks are unchanged, the readback matches, and the retry is a duplicate. It takes about 2,300 LOM accesses (`device/test/lom/lom.test.mjs`). How long one access takes in Live is not measured.
+- **L7, a drop during Arrangement recording**: lom.js answers `RECORDING` with no Live change; Node waits, then places the clip on a new track at the playhead once recording stops. The take and its armed track are untouched (`device/test/node/ingest.test.mjs`).

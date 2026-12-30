@@ -90,4 +90,8 @@ Every error body is `{id, code, message, fix}`. The extension shows an unknown c
 - Dedupe and readback match a clip's `file_path` by NFC-normalised equality, or by the ASCII drop folder `.../<X-Drop-Id>/<name>.wav`, so an NFD or symlink-resolved path from Live still dedupes.
 - The 5:00 limit (`TOO_LONG`) applies to the length AFTER the silence trim.
 - Phone drops ignore `X-Drop-At`: they always go to the playhead.
-- Internally Node sends lom.js an `expires_at` with each insert and `abort <id>` on a timeout, so a `LIVE_BUSY` answer is never followed by a late clip.
+- Internally Node sends lom.js an `expires_at` (now + the request timeout) with each insert, and `abort <id>` when it gives up; it answers `LIVE_BUSY` only after a further 5 s grace. lom.js checks the deadline before **each** Live change (create or reuse the track, create the clip, set warping/looping) and stops there with `EXPIRED`; a Live call already running is not interrupted. What that guarantees:
+  - No Live change for the drop starts after its deadline, except flagging our own clip-less track.
+  - A track made before the deadline but left without a clip is flagged "? capture failed" (red, never deleted), as for `CLIP_CREATE_FAILED`, the answer is `LIVE_BUSY`, and the retry reuses that track.
+  - If the deadline passes after the clip landed but before it was unwarped, the answer is `WARP_STUCK` (the clip is in Live, stored), not `LIVE_BUSY`.
+  - So a `LIVE_BUSY` answer is not followed by a late clip, unless one single Live call runs longer than the 5 s grace.

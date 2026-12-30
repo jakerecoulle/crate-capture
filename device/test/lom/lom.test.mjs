@@ -239,3 +239,155 @@ test("reuse_track: a foreign track id, or a track that is no longer our flagged 
   assert.equal(r2.reused_track, false);
   assert.equal(f2.tracks[1].name, "? capture failed");
 });
+
+// ---------------------------------------------------------------- #144: the deadline is checked before EACH mutating op
+// lom.js reads the clock through its global now(): the tests move it forward once a given Live call has happened.
+function lateAfter(h, fake, callName, t0 = 1_000_000) {
+  h.ctx.now = () => (fake.calls.some((c) => c.name === callName) ? t0 + 60_000 : t0);
+  return t0 + 10_000;   // expires_at: between the two clock values
+}
+
+test("#144: deadline passes once our track exists -> EXPIRED before the clip; track flagged like CLIP_CREATE_FAILED", () => {
+  const fake = new FakeLive({ files });
+  const h = loadLom(fake);
+  const before = JSON.parse(fake.snapshot());
+  const expires_at = lateAfter(h, fake, "create_audio_track");
+  h.send("exec", JSON.stringify({ ...insertReq(), expires_at }));
+  const res = h.results[0];
+  assert.equal(res.error.code, "EXPIRED");
+  assert.equal(res.error.op, "create_arrangement_clip");
+  assert.ok(!fake.calls.some((c) => c.name === "create_audio_clip" || c.name === "warping"), "no clip, no warping set");
+  assert.equal(fake.tracks.length, 3, "our track is kept, never deleted");
+  const t = fake.tracks.at(-1);
+  assert.equal(t.name, "? capture failed"); assert.equal(t.color, 0xff3636); assert.equal(t.arr.length, 0);
+  assert.equal(res.flagged_track, "? capture failed");
+  assert.equal(res.flagged.track_id, t.id);
+  assert.deepEqual(JSON.parse(fake.snapshot()).slice(0, 2), before, "no other track touched");
+});
+
+test("#144: deadline passes once the clip landed -> EXPIRED before setting warping; clip kept as placed, track not flagged", () => {
+  const fake = new FakeLive({ files });
+  const h = loadLom(fake);
+  const expires_at = lateAfter(h, fake, "create_audio_clip");
+  h.send("exec", JSON.stringify({ ...insertReq(), expires_at }));
+  const res = h.results[0];
+  assert.equal(res.error.code, "EXPIRED");
+  assert.equal(res.error.op, "set_unwarped");
+  assert.ok(!fake.calls.some((c) => c.name === "warping" || c.name === "looping"), "warping never set after the deadline");
+  const t = fake.tracks.at(-1);
+  assert.equal(t.arr.length, 1); assert.equal(t.arr[0].warping, 1);
+  assert.notEqual(t.name, "? capture failed");
+  assert.equal(res.flagged_track, undefined);
+  assert.ok(res.readback.clip_id > 0); assert.equal(res.readback.start_beat, 16);
+});
+
+test("#144: deadline passes after reuse_track restored our flagged track -> re-flagged with the original name kept", () => {
+  const fake = new FakeLive({ files, clipCreateError: "nope" });
+  const first = run(fake, insertReq()).res;
+  assert.equal(first.error.code, "CLIP_CREATE_FAILED");
+  fake.clipCreateError = null;
+  const h = loadLom(fake);
+  const expires_at = lateAfter(h, fake, "color");   // the flagging above set a colour too: count from now on
+  fake.calls.length = 0;
+  const f = first.flagged;
+  h.send("exec", JSON.stringify({ id: "d2", expires_at, ops: [["find_arrangement_clip_by_path", WAV], ["reuse_track", f.track_id, f.orig_name, f.orig_color],
+    ["create_arrangement_clip", "$track", 0, WAV], ["set_unwarped", "$clip"], ["readback", {}]] }));
+  const res = h.results[0];
+  assert.equal(res.error.code, "EXPIRED");
+  assert.equal(fake.tracks.length, 3, "no second track");
+  assert.equal(fake.tracks.at(-1).name, "? capture failed");
+  assert.equal(res.flagged.track_id, f.track_id);
+  assert.equal(res.flagged.orig_name, f.orig_name, "the retry after this still restores the user's name");
+});
+
+test("#144: a deadline that does not pass never stops an insert (slow unwarp retries included)", () => {
+  const fake = new FakeLive({ files, warpingDelayMs: 300 });
+  const { res } = run(fake, { ...insertReq(), expires_at: Date.now() + 60_000 });
+  assert.equal(res.status, "ok");
+});
+
+// ---------------------------------------------------------------- #145: ABORTED never grows without bound
+test("#145: an aborted id is removed when its request is dropped (EXPIRED) or finishes", () => {
+  const fake = new FakeLive({ files });
+  const h = loadLom(fake);
+  h.ctx.abort("q1");
+  h.send("exec", JSON.stringify(insertReq(0, { id: "q1" })));
+  assert.equal(h.results[0].error.code, "EXPIRED");
+  assert.deepEqual(Object.keys(h.ctx.ABORTED), []);
+  h.ctx.abort("s1");   // a status request never mutates, so the abort does not stop it; its answer clears the entry
+  h.send("exec", JSON.stringify({ id: "s1", mode: "status", ops: [["song_status"]] }));
+  assert.equal(h.results[1].status, "ok");
+  assert.deepEqual(Object.keys(h.ctx.ABORTED), []);
+});
+
+test("#145: aborts for ids lom.js never runs again are dropped after 10 min, and at most 64 are kept", () => {
+  const fake = new FakeLive({ files });
+  const h = loadLom(fake);
+  let t = 5_000_000;
+  h.ctx.now = () => t;
+  h.ctx.abort("gone");   // e.g. the result was already sent when Node gave up
+  t += 9 * 60_000; h.ctx.abort("x1");
+  assert.deepEqual(Object.keys(h.ctx.ABORTED).sort(), ["gone", "x1"]);
+  t += 2 * 60_000; h.ctx.abort("x2");
+  assert.deepEqual(Object.keys(h.ctx.ABORTED).sort(), ["x1", "x2"], "older than 10 min: dropped");
+  for (let i = 0; i < 100; i++) { t += 1; h.ctx.abort("c" + i); }
+  const keys = Object.keys(h.ctx.ABORTED);
+  assert.equal(keys.length, 64);
+  assert.ok(keys.includes("c99") && !keys.includes("x1"), "the oldest go first");
+  // a request that finishes prunes too
+  t += 11 * 60_000;
+  h.send("exec", JSON.stringify({ id: "s9", mode: "status", ops: [["song_status"]] }));
+  assert.deepEqual(Object.keys(h.ctx.ABORTED), []);
+});
+
+// ---------------------------------------------------------------- #151 L5: a 200-track set (fake Live only)
+function bigSet() {
+  const fake = new FakeLive({ files, existingTracks: 0, slots: 16 });
+  for (let g = 0; g < 20; g++) {
+    const grp = fake.newTrack(`Group ${g}`, { type: "group" });
+    grp.is_foldable = 1;
+    for (let k = 0; k < 9; k++) {
+      const t = fake.newTrack(`G${g} Audio ${k}`, { type: k % 3 === 2 ? "midi" : "audio" });
+      t.is_grouped = 1; t.group_track = grp.id;
+      if (k % 4 === 0) t.is_frozen = 1;   // frozen: Live refuses edits on it; lom.js never edits it anyway
+      for (let c = 0; c < 3; c++) fake.putArrangementClip(t, `/set/g${g}k${k}c${c}.wav`, c * 32, { lengthSec: 8 });
+      if (k === 1) fake.putClip(t, 0, WAV);   // a session clip of the same file must not count as a duplicate
+    }
+  }
+  assert.equal(fake.tracks.length, 200);
+  return fake;
+}
+
+test("#151 L5: 200-track set with groups and frozen tracks -> placed, snapshot and readback unchanged, within budget", () => {
+  const fake = bigSet();
+  const before = fake.snapshot();
+  const h = loadLom(fake);
+  let reads = 0;
+  const Base = h.ctx.LiveAPI;
+  h.ctx.LiveAPI = class extends Base {
+    constructor(...a) { super(...a); reads++; }
+    get(p) { reads++; return super.get(p); }
+  };
+  const t0 = performance.now();
+  h.send("exec", JSON.stringify(insertReq("playhead")));
+  const ms = performance.now() - t0;
+  const res = h.results[0];
+  assert.equal(res.status, "ok", JSON.stringify(res.error));
+  assert.equal(res.readback.others_unchanged, true);
+  assert.equal(res.readback.track_index, 200);
+  assert.equal(res.readback.warping, 0); assert.equal(res.readback.looping, 0);
+  assert.equal(res.readback.file_path, WAV);
+  assert.equal(fake.tracks.length, 201);
+  assert.equal(JSON.stringify(JSON.parse(fake.snapshot()).slice(0, 200)), before, "the 200 tracks are byte-for-byte unchanged");
+  assert.ok(fake.calls.every((c) => c.id === 1 || c.id === fake.tracks[200].id || fake.tracks[200].arr.some((x) => x.id === c.id)),
+    "only the song, our track and our clip were mutated");
+  // Budget: the request timeout is 10 s. LOM accesses grow linearly (2 snapshots + the newest-first dedupe scan);
+  // at an assumed 1 ms each in Live (not measured there) this stays far below it.
+  if (process.env.LOM_BENCH) console.log(`L5: ${reads} LOM accesses, ${ms.toFixed(1)} ms`);
+  assert.ok(reads < 4000, `LOM accesses ${reads}`);
+  assert.ok(ms < 1000, `executor took ${ms.toFixed(0)} ms on the fake`);
+  // and the retry on the same big set is a duplicate, found without a second track
+  h.send("exec", JSON.stringify(insertReq("playhead", { id: "d2" })));
+  assert.equal(h.results[1].status, "duplicate");
+  assert.equal(fake.tracks.length, 201);
+});
