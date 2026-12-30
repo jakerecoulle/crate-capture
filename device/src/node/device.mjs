@@ -60,7 +60,17 @@ export function createDevice({
 
 export async function startInMax() {
   const Max = (await import("max-api")).default;
-  const post = (level, msg) => { if (level !== "DEBUG") Max.post(`[crate-capture ${level}] ${msg}`); };
+  // device.log (rotated at 1 MB) next to drops, so a human or their Claude can read what happened.
+  const logDir = path.join(os.homedir(), "Library", "Application Support", "CrateCapture");
+  const logFile = path.join(logDir, "device.log");
+  const toFile = (line) => {
+    try {
+      fs.mkdirSync(logDir, { recursive: true });
+      if (fs.existsSync(logFile) && fs.statSync(logFile).size > 1e6) fs.renameSync(logFile, logFile + ".1");
+      fs.appendFileSync(logFile, `${new Date().toISOString()} ${line}\n`);
+    } catch { /* logging must never break the device */ }
+  };
+  const post = (level, msg) => { toFile(`${level} ${msg}`); if (level !== "DEBUG") Max.post(`[crate-capture ${level}] ${msg}`); };
   process.on("uncaughtException", (e) => { post("ERROR", `uncaught: ${e?.stack ?? e}`); });
   process.on("unhandledRejection", (e) => { post("ERROR", `unhandled rejection: ${e?.stack ?? e}`); });
   const ui = await import("./ui.mjs");
@@ -73,12 +83,14 @@ export async function startInMax() {
   });
   panel.render();
   Max.addHandler("/lom/result", (...a) => dev.onLomResult(a.join(" ")));
-  Max.addHandler("/lom/log", () => {});
+  Max.addHandler("/lom/log", (...a) => toFile(`LOM ${a.join(" ")}`));
   Max.addHandler("drop_in", () => { for (const w of dev.ingest.waiting()) dev.ingest.dropIn(w.id); panel.onWaiting(0); });
   try {
     const port = await dev.start();
     post("INFO", `device ${DEVICE_VERSION} listening on 127.0.0.1:${port}`);
     panel.onListening(port);
+    // Startup probe: lom.js answers a bad request with BAD_JSON, so device.log shows whether it is alive.
+    setTimeout(() => { toFile("PROBE exec not-json"); Max.outlet("exec", "not-json"); }, 1500);
   } catch (e) {
     post("ERROR", e.message);
     panel.onPortInUse(e.code === "PORT_IN_USE" ? e.message : `Couldn't start: ${e.message}`);
