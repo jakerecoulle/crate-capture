@@ -24,6 +24,7 @@ export const MAX_DROP_BYTES = 100 * 1024 * 1024;
 export const PAIR_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const B64U = /^[A-Za-z0-9_-]+$/;
 const DROP_ID = /^[0-9A-Za-z][0-9A-Za-z-]{7,63}$/;
+const MAX_PAIR_URL = 213;
 const PHONE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 export class RelayCryptoError extends Error {
@@ -140,6 +141,7 @@ export function createRelay({
   let ws = null, stopped = true, attempt = 0, retryTimer = null, pingTimer = null, lastSeen = 0, lastStatus = "";
   const processing = new Map();
   const waitingIds = new Set();
+  const unsent = new Map();   // drop_id -> ack result made while the socket was down; sent after the next welcome
 
   function status() {
     const relay = !base ? "not_set_up"
@@ -238,6 +240,7 @@ export function createRelay({
         attempt = 0; st.conflict = false; st.connected = true; st.lastError = null;
         log("INFO", `relay: connected as ${m.mac_name ?? cloud?.mac_name}`);
         emit();
+        for (const [id, result] of [...unsent]) { unsent.delete(id); ack(id, result); }
         phones().catch((e) => log("WARN", `relay: phones: ${e.message}`));
         return;
       case "error":
@@ -256,8 +259,12 @@ export function createRelay({
     }
   }
   function ack(id, result) {
-    if (!send({ t: "ack", drop_id: id, result })) log("WARN", `relay: ack ${id} ${result.status} not sent (socket down); the relay redelivers`);
-    else log("INFO", `relay: ack ${id} ${result.status}${result.code ? ` ${result.code}` : ""}`);
+    if (!send({ t: "ack", drop_id: id, result })) {
+      // A held (waiting) drop is not redelivered, so its final ack must not be lost; others are kept too (cheap).
+      unsent.set(id, result);
+      if (unsent.size > 500) unsent.delete(unsent.keys().next().value);
+      log("WARN", `relay: ack ${id} ${result.status} held until the socket is back`);
+    } else log("INFO", `relay: ack ${id} ${result.status}${result.code ? ` ${result.code}` : ""}`);
   }
 
   // ---- drops ----
@@ -339,7 +346,10 @@ export function createRelay({
     const code = normCode(r?.code);
     if (code.length !== 6 || [...code].some((c) => !PAIR_ALPHABET.includes(c))) throw new RelayHttpError(500, "BAD_RESPONSE", "bad pairing code");
     const expires = toMs(r.expires_at) ?? Date.now() + 10 * 60 * 1000;
-    return { code, display: showCode(code), expires_at: expires, url: pairUrl(base, code, cloud.k_e2e, cloud.mac_name) };
+    // The QR holds at most 213 bytes (version 10-M): shorten a long (or emoji-heavy) Mac name to fit.
+    let name = Array.from(cloud.mac_name ?? "");
+    while (name.length > 1 && Buffer.byteLength(pairUrl(base, code, cloud.k_e2e, name.join(""))) > MAX_PAIR_URL) name = name.slice(0, -1);
+    return { code, display: showCode(code), expires_at: expires, url: pairUrl(base, code, cloud.k_e2e, name.join("")) };
   }
   async function phones() {
     if (!cloud) return [];

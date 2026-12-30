@@ -1,0 +1,24 @@
+# #154 bench (2026-12-29, Node 24.13, macOS, M-series)
+
+## Drop through the real device (fake relay 47906, device + lom.js on FakeLive 47907)
+`node device/test/relay/bench_relay.mjs --m4a <8 s AAC .m4a> --webm <8 s libopus .webm>` (fixtures made with ffmpeg in a temp folder)
+
+| Drop | Size | Chunks | Phone encrypt (WebCrypto) | Upload complete → ack | Ack |
+|---|---|---|---|---|---|
+| WAV 5 s | 1.3 MB | 2 | 2 ms | 35 ms | placed, bar 17 |
+| WAV 60 s | 15.9 MB | 16 | 6 ms | 59 ms | placed |
+| WAV 170 s | 45.0 MB | 43 | 18 ms | 132 ms | placed |
+| m4a (afconvert) | 0.1 MB | 1 | 1 ms | 53 ms | placed |
+| webm/opus (afconvert) | 0.1 MB | 1 | 0 ms | 43 ms | **failed BAD_AUDIO**: afconvert has no WebM reader → #155 |
+
+Loopback only: real-world time is the download from Cloudflare. relay.mjs holds one 1 MiB chunk at a time.
+
+## QR code decodes on a real reader
+Pairing URLs (`https://crate-drop.ncllc.workers.dev/p#c=…&k=<43 chars>&m=…`, 93–154 bytes, versions 6–9) plus random
+strings of 20–213 bytes, rendered to PNG and read by macOS CoreImage `CIDetector`: **20/20 decoded exactly**.
+Unit tests also compare 5 whole matrices (v1, v2, v6, v7, v10, mask choice included) bit for bit with CoreImage's
+`CIQRCodeGenerator` (`device/test/relay/qr_vectors.json`).
+
+## Tests
+`make test-device`: 116 tests pass (relay 16, QR 10, setup relay 4, plus the existing suites). Ran the relay
+files 3× in a row: no flakes. Ports 47906–47908 only. No sound, never real Live.

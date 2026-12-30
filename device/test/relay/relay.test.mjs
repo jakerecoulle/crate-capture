@@ -312,3 +312,30 @@ test("Reset cloud link: DELETE /v1/macs/{id}, a new mac and a new k_e2e, phones 
     assert.equal((await x.relay.waitAck((m) => m.drop_id === e.drop_id)).result.code, "BAD_AUDIO");
   } finally { await x.close(); }
 });
+
+test("Drop in while the socket is down: the final ack is held and sent after the next welcome", async () => {
+  const x = await rig({ relayOpts: { backoffMinMs: 800, backoffMaxMs: 1000 } });
+  try {
+    const e = await encryptDrop(x.cloud().k_e2e, wav(1), { created_at: Date.now() - 20 * 60 * 1000 });
+    x.relay.addDrop(x.mac, e);
+    await x.relay.waitAck((m) => m.drop_id === e.drop_id && m.result.status === "waiting");
+    x.relay.dropSockets();
+    await until(() => x.r.status().relay === "offline", 2000, "offline");
+    await x.d.dev.ingest.dropIn(e.drop_id);
+    assert.ok(x.logs.some((l) => /held until the socket is back/.test(l)));
+    const p = await x.relay.waitAck((m) => m.drop_id === e.drop_id && m.result.status === "placed", 5000);
+    assert.equal(typeof p.result.track_number, "number");
+  } finally { await x.close(); }
+});
+
+test("a long emoji Mac name is shortened so the pairing QR still fits (version <= 10)", async () => {
+  const x = await rig({ relayOpts: { macName: "🎛️".repeat(40) } });
+  try {
+    const pr = await x.r.pairing();
+    assert.ok(Buffer.byteLength(pr.url) <= 213, `${Buffer.byteLength(pr.url)} bytes`);
+    assert.match(pr.url, new RegExp(`#c=${pr.code}&k=${x.cloud().k_e2e}&m=%F0`));
+    const page = await raw();
+    assert.equal(page.status, 200);
+    assert.match(page.body, /aria-label="QR code"/);
+  } finally { await x.close(); }
+});
