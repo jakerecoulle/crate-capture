@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" font-family="system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
+<defs>
+<radialGradient id="glow" cx=".8" cy=".5" r=".7"><stop offset="0" stop-color="#2A2E36"/><stop offset="1" stop-color="#1A1C21"/></radialGradient>
+<marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#FFB21E"/></marker>
+</defs>
+<rect width="1200" height="630" fill="url(#glow)"/>
+<rect x="0" y="0" width="1200" height="10" fill="#FFB21E"/>
+<circle cx="88" cy="110" r="9" fill="#FFB21E"/>
+<text x="110" y="119" fill="#8B909A" font-size="24" font-weight="700" letter-spacing="5">CRATE CAPTURE</text>
+<text x="76" y="230" fill="#ECE9E2" font-size="72" font-weight="700">Grab any sound.</text>
+<text x="76" y="316" fill="#FFB21E" font-size="72" font-weight="700">It lands in Live.</text>
+<text x="78" y="392" fill="#ECE9E2" font-size="28">From a Chrome tab or your phone, straight</text>
+<text x="78" y="430" fill="#ECE9E2" font-size="28">into Ableton Live at the playhead.</text>
+<g font-size="22" fill="#8B909A">
+<rect x="76" y="494" width="128" height="48" rx="24" fill="#23262D"/><text x="140" y="525" text-anchor="middle">Mac</text>
+<rect x="216" y="494" width="160" height="48" rx="24" fill="#23262D"/><text x="296" y="525" text-anchor="middle">Live 12</text>
+<rect x="388" y="494" width="150" height="48" rx="24" fill="#23262D"/><text x="463" y="525" text-anchor="middle">Chrome</text>
+<rect x="550" y="494" width="180" height="48" rx="24" fill="#23262D"/><text x="640" y="525" text-anchor="middle">Free · MIT</text>
+</g>
+<!-- mini Live panel -->
+<rect x="800" y="150" width="340" height="330" rx="18" fill="#23262D"/>
+<path d="M800 192v-24a18 18 0 0 1 18-18h304a18 18 0 0 1 18 18v24z" fill="#2A2E36"/>
+<circle cx="826" cy="171" r="6" fill="#FFB21E"/>
+<text x="842" y="178" fill="#ECE9E2" font-size="19" font-weight="700">Live is listening</text>
+<rect x="818" y="208" width="304" height="252" rx="10" fill="#14161A"/>
+<rect x="828" y="220" width="284" height="48" rx="5" fill="#1E2026"/>
+<rect x="836" y="227" width="80" height="34" rx="3" fill="#5A5F69"/><rect x="930" y="227" width="80" height="34" rx="3" fill="#5A5F69"/>
+<rect x="828" y="278" width="284" height="48" rx="5" fill="#1E2026"/>
+<rect x="870" y="285" width="120" height="34" rx="3" fill="#4A4F58"/>
+<rect x="828" y="336" width="284" height="110" rx="5" fill="#2A2E36" stroke="#FFB21E" stroke-width="2.5"/>
+<rect x="990" y="346" width="114" height="90" rx="4" fill="#FFB21E"/>
+<path d="M996 391h6l3-22 4 44 4-32 3 24 3-14 3 10 4-28 4 40 3-24 3 14 4-10 3 6 4-22 4 30 3-16 3 8 4-8 3 4 4-14 4 20 3-8 3 4h8" fill="none" stroke="#1A1C21" stroke-width="2.2" stroke-linejoin="round"/>
+<text x="842" y="384" fill="#FFB21E" font-size="17" font-weight="700">New track</text>
+<text x="842" y="408" fill="#8B909A" font-size="14">at the playhead</text>
+<path d="M990 214V452" stroke="#F0717A" stroke-width="2.5"/>
+<path d="M981 208h18l-9 10z" fill="#F0717A"/>
+<text x="1140" y="560" fill="#8B909A" font-size="20" text-anchor="end">jakerecoulle.github.io/crate-capture</text>
+</svg>

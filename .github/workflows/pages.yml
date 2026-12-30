@@ -1,0 +1,43 @@
+# Pages (#200): deploys the static landing page in site/ to GitHub Pages.
+# Runs on pushes to main that touch site/** and by hand (Actions > pages > Run workflow).
+# Needs Settings > Pages > Source = "GitHub Actions" (set once by the maintainer).
+name: pages
+
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', 'docs/architecture.svg', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Diagram copy matches docs/architecture.svg
+        run: cmp docs/architecture.svg site/assets/architecture.svg
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

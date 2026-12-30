@@ -1,5 +1,7 @@
 # Crate Capture
 
+Website: https://jakerecoulle.github.io/crate-capture/
+
 **Grab any sound playing in Chrome, or record one on your phone, and it lands in your Ableton Live set as a new
 audio track at the playhead. It's unwarped and trimmed, ready to chop.**
 
@@ -31,12 +33,18 @@ message means.
 
 ## How it works
 
+![How Crate Capture gets audio into Live: Chrome tab to extension to the Max for Live device over localhost, and phone to an encrypted Cloudflare relay to the device over a WebSocket, then the Live Object Model adds a new track at the playhead](docs/architecture.svg)
+
+<details><summary>Text version</summary>
+
 ```
 Chrome extension ──HTTP (localhost)──► Max for Live device ──Live Object Model──► new track + clip
    (records tab)                        (Node server, trim)     (lom.js, Max v8)
 
 Phone web app ──E2E-encrypted chunks──► Cloudflare Worker + Durable Object ──WebSocket──► device
 ```
+
+</details>
 
 | Path | What |
 |---|---|
@@ -45,7 +53,8 @@ Phone web app ──E2E-encrypted chunks──► Cloudflare Worker + Durable Ob
 | `cloud/` | Relay: a Cloudflare Worker with one Durable Object mailbox per Mac. It has rate limits and caps, and serves the phone app |
 | `phone/` | Installable web app (PWA): QR pairing, recording, AES-256-GCM encryption, and chunked upload |
 | `contracts/` | The HTTP and relay contracts, with every error code |
-| `docs/` | The user guide page, Live API notes, and [how this was built](docs/how-it-was-built.md) |
+| `docs/` | The user guide page, Live API notes, the architecture diagram, and [how this was built](docs/how-it-was-built.md) |
+| `site/` | The landing page, deployed to GitHub Pages by `.github/workflows/pages.yml` |
 
 ## For developers
 
