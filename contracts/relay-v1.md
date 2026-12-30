@@ -81,3 +81,11 @@ pending per Mac → `RELAY_FULL`).
 3. **`created_at`** is an ISO 8601 UTC string with milliseconds (`2026-12-30T02:21:21.321Z`) everywhere (meta, frames, status).
 4. **No typed-code pairing.** The code alone can't carry the key, so the PWA has no "type a code" entry; pairing
    is QR only. The device still shows the code next to the QR so the user can check the phone shows the same one.
+5. **The phone always sends WAV.** The PWA decodes every recording or picked file in the browser
+   (`AudioContext.decodeAudioData`) and encodes 16-bit PCM WAV (source channels ≤ 2, decoded sample rate) before
+   encrypting, so Android WebM/Opus never reaches `afconvert` (#155). The device keeps its afconvert fallback.
+   `meta.mime` is then `audio/wav`; `meta.bytes` is the **plaintext** size.
+6. **Held drops survive restarts.** On every socket connect the DO also re-sends drops in state `waiting`;
+   the device re-holds them (10-min rule from `created_at`) until Drop in (#156).
+7. `/pair` on the device takes POSTs only from its own page (per-page token + Origin check). `GET /v2/status`
+   `phone` gains `relay` and `phones`; the extension ignores unknown fields.
