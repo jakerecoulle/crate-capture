@@ -2,7 +2,8 @@
 // single Mac's Mailbox cannot answer. Keys (idFromName):
 //   code:<CODE>      pairing code -> mac_id (unique across Macs), per-code try counter
 //   tok:<sha256hex>  token hash -> mac_id (routing only; the Mailbox still authenticates)
-//   rl:<bucket>:<ip> fixed-window rate limit counter
+//   rl:<bucket>:<key> fixed-window rate limit counter; <key> is a client hash (never a raw IP) or a UTC day
+//   salt:<day>       that UTC day's random salt for client hashes; deleted 2 days later
 // Instances with a lifetime (codes, rate limits) delete themselves with an alarm.
 import { DurableObject } from 'cloudflare:workers';
 
@@ -79,18 +80,31 @@ export class Directory extends DurableObject {
   }
 
   // --- rate limits ---
-  /** Fixed window. True if this hit is allowed. */
-  async hit(limit: number, windowMs: number, now: number): Promise<boolean> {
-    let start = Number(this.get('start') ?? 0);
+  /** Fixed window. Counts this hit; ok if it is within `limit`. A new window (when the last one has ended)
+   *  ends at `resetAt`: now + window for a rolling bucket, the next UTC midnight for a daily one. */
+  async hit(limit: number, resetAt: number, now: number): Promise<{ ok: boolean; reset_at: number }> {
+    let end = Number(this.get('end') ?? 0);
     let n = Number(this.get('n') ?? 0);
-    if (now - start >= windowMs) {
-      start = now;
+    if (now >= end) {
+      end = resetAt;
       n = 0;
     }
     n += 1;
-    this.set('start', start);
+    this.set('end', end);
     this.set('n', n);
-    await this.dieAt(start + windowMs);
-    return n <= limit;
+    await this.dieAt(end);
+    return { ok: n <= limit, reset_at: end };
+  }
+
+  // --- client-hash salt ---
+  /** This instance's random salt (hex), made on first use. Lives two days, so yesterday's hashes stop linking. */
+  async salt(now: number): Promise<string> {
+    let s = this.get('salt');
+    if (!s) {
+      s = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, '0')).join('');
+      this.set('salt', s);
+      await this.dieAt(now + 2 * 24 * 3600_000);
+    }
+    return s;
   }
 }

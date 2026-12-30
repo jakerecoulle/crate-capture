@@ -3,8 +3,10 @@
 import { Directory } from './directory';
 import { Mailbox, json } from './mailbox';
 import {
-  B64URL_RE, CODE_RE, E, Err, HOUR, ID_RE, MAX_CHUNKS, MAX_CT_CHUNK, MAX_DROP_BYTES, MAX_META, PAIR_MS, PAIR_TRIES,
-  TAG, UUID7_RE, bearer, cleanName, iso, newCode, newId, newToken, normCode, sha256hex,
+  B64URL_RE, CLAIMS_PER_CLIENT, CLAIM_WINDOW_MS, CODE_RE, E, Err, HOUR, ID_RE, MAX_CHUNKS, MAX_CT_CHUNK, MAX_DROP_BYTES,
+  MAX_META, PAIR_MS, PAIR_TRIES, RelayMode, SIGNUPS_PER_CLIENT_DAY, SIGNUPS_PER_CLIENT_HOUR, SIGNUPS_PER_DAY, TAG,
+  UUID7_RE, bearer, cleanName, iso, newCode, newId, newToken, nextMidnight, normCode, relayMode, secsUntil, sha256hex,
+  utcDay,
 } from './util';
 
 export { Mailbox, Directory };
@@ -15,10 +17,9 @@ interface Env {
   ASSETS: Fetcher;
   /** Origins allowed by CORS besides the Worker's own, comma-separated. */
   ALLOWED_ORIGINS?: string;
+  /** on | paused | off (wrangler.toml [vars]); see contracts/relay-v1.md "Hardening". */
+  RELAY_MODE?: string;
 }
-
-const MACS_PER_IP_HOUR = 10;
-const CLAIMS_PER_IP_HOUR = PAIR_TRIES;
 
 const CSP = [
   "default-src 'self'", "script-src 'self'", "style-src 'self'", "img-src 'self' data: blob:",
@@ -39,8 +40,22 @@ const SECURITY: Record<string, string> = {
 
 const mailbox = (env: Env, macId: string) => env.MAILBOX.get(env.MAILBOX.idFromName(macId));
 const dir = (env: Env, key: string) => env.DIRECTORY.get(env.DIRECTORY.idFromName(key));
-const ip = (req: Request) => req.headers.get('CF-Connecting-IP') ?? 'local';
 const fail = (e: Err) => json(e);
+
+// Client keys: SHA-256(daily salt ‖ CF-Connecting-IP). The salt is random per UTC day, kept in a Directory
+// instance that deletes itself after two days, and cached here; the raw IP is never stored or logged.
+let saltCache: { day: string; salt: string } | null = null;
+async function clientKey(env: Env, req: Request, now: number): Promise<string> {
+  const day = utcDay(now);
+  if (saltCache?.day !== day) saltCache = { day, salt: await dir(env, `salt:${day}`).salt(now) };
+  return sha256hex(`${saltCache.salt}:${req.headers.get('CF-Connecting-IP') ?? 'local'}`);
+}
+
+/** Counts one hit on a Directory bucket; the 429 (with retry_after) if it is over. */
+async function limit(env: Env, bucket: string, max: number, resetAt: number, now: number, msg: string): Promise<Err | null> {
+  const r = await dir(env, bucket).hit(max, resetAt, now);
+  return r.ok ? null : E.rate(msg, secsUntil(r.reset_at, now));
+}
 
 async function body(req: Request): Promise<Record<string, unknown> | null> {
   const len = Number(req.headers.get('Content-Length') ?? 0);
@@ -63,15 +78,23 @@ async function routeToken(env: Env, token: string | null): Promise<string | null
 
 type Route = { name: string; run: (m: RegExpExecArray) => Promise<Response> };
 
-async function api(req: Request, env: Env, url: URL, setRoute: (r: string) => void): Promise<Response> {
+async function api(req: Request, env: Env, url: URL, mode: RelayMode, setRoute: (r: string) => void): Promise<Response> {
   const method = req.method;
   const path = url.pathname;
   const now = Date.now();
   const token = bearer(req);
+  const paused = () => (mode === 'paused' ? fail(E.paused('paused')) : null);
 
   const routes: [string, RegExp, Route['run']][] = [
     ['POST /v1/macs', /^\/v1\/macs$/, async () => {
-      if (!(await dir(env, `rl:macs:${ip(req)}`).hit(MACS_PER_IP_HOUR, HOUR, now))) return fail(E.rate());
+      const stop = paused();
+      if (stop) return stop;
+      const who = await clientKey(env, req, now);
+      const midnight = nextMidnight(now);
+      const over = (await limit(env, `rl:macs-h:${who}`, SIGNUPS_PER_CLIENT_HOUR, now + HOUR, now, 'Too many new Macs from this network: try again later'))
+        ?? (await limit(env, `rl:macs-d:${who}`, SIGNUPS_PER_CLIENT_DAY, midnight, now, 'Too many new Macs from this network today'))
+        ?? (await limit(env, `rl:macs-all:${utcDay(now)}`, SIGNUPS_PER_DAY, midnight, now, 'The relay has taken all the new Macs it can today'));
+      if (over) return fail(over);
       const b = await body(req);
       const name = cleanName(b?.name);
       if (!name) return fail(E.bad('name: 1-64 characters'));
@@ -96,14 +119,16 @@ async function api(req: Request, env: Env, url: URL, setRoute: (r: string) => vo
       return fail(E.conflict('No free pairing code, try again'));
     }],
     ['POST /v1/pair/claim', /^\/v1\/pair\/claim$/, async () => {
-      if (!(await dir(env, `rl:claim:${ip(req)}`).hit(CLAIMS_PER_IP_HOUR, HOUR, now))) return fail(E.rate());
+      const who = await clientKey(env, req, now);
+      const over = await limit(env, `rl:claim-c:${who}`, CLAIMS_PER_CLIENT, now + CLAIM_WINDOW_MS, now, 'Too many pairing tries: wait a few minutes');
+      if (over) return fail(over);
       const b = await body(req);
       const code = normCode(b?.code);
       const phoneName = cleanName(b?.phone_name);
       if (!b || !phoneName) return fail(E.bad('code and phone_name (1-64 characters) are required'));
       if (!CODE_RE.test(code)) return fail(E.pairCode());
       const where = await dir(env, `code:${code}`).attempt(PAIR_TRIES, now);
-      if (where === 'limited') return fail(E.rate('Too many tries for this code'));
+      if (where === 'limited') return fail(E.rate('Too many tries for this code', secsUntil(now + HOUR, now)));
       if (where === 'none') return fail(E.pairCode());
       const r = await mailbox(env, where.mac_id).claim(code, phoneName);
       if (!r.ok) return fail(r);
@@ -136,6 +161,8 @@ async function api(req: Request, env: Env, url: URL, setRoute: (r: string) => vo
       return mailbox(env, m[1]).fetch(req);
     }],
     ['PUT /v1/drops/:drop', /^\/v1\/drops\/([^/]+)$/, async (m) => {
+      const stop = paused();
+      if (stop) return stop;
       const mac = await routeToken(env, token);
       if (!mac) return fail(E.unauth());
       if (!UUID7_RE.test(m[1])) return fail(E.bad('drop_id must be a UUIDv7'));
@@ -150,6 +177,8 @@ async function api(req: Request, env: Env, url: URL, setRoute: (r: string) => vo
       return json(await mailbox(env, mac).putDrop(token!, m[1].toLowerCase(), meta, n, bytes));
     }],
     ['PUT /v1/drops/:drop/chunks/:i', /^\/v1\/drops\/([^/]+)\/chunks\/(\d{1,3})$/, async (m) => {
+      const stop = paused();
+      if (stop) return stop;
       const mac = await routeToken(env, token);
       if (!mac) return fail(E.unauth());
       if (!UUID7_RE.test(m[1])) return fail(E.notFound());
@@ -237,16 +266,36 @@ function withHeaders(res: Response, cors: string | null, api: boolean): Response
   return out;
 }
 
+/** RELAY_MODE=off: what a person who opens the pairing link sees. Plain HTML, no scripts or styles (CSP). */
+const OFF_PAGE = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Crate Capture relay is off</title></head><body><h1>This relay is off for now</h1>
+<p>The person who runs this shared relay has switched it off. Recordings already on your phone stay there.</p>
+<p>Try again later, or ask them when it will be back.</p></body></html>`;
+
+function offResponse(req: Request, url: URL, isApi: boolean): Response {
+  if (isApi) return json(E.paused('off'));
+  const p = url.pathname;
+  const notice = req.method === 'GET' && (p === '/p' || p === '/p/');
+  return new Response(req.method === 'HEAD' ? null : OFF_PAGE, {
+    status: notice ? 200 : 503,
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...(notice ? {} : { 'Retry-After': '3600' }) },
+  });
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const rid = req.headers.get('cf-ray') ?? crypto.randomUUID();
     const url = new URL(req.url);
     const isApi = url.pathname === '/v1' || url.pathname.startsWith('/v1/');
+    const mode = relayMode(env.RELAY_MODE);
     let route = isApi ? 'api:unknown' : 'assets';
     const cors = isApi ? allowedOrigin(req, env, url) : null;
     let res: Response;
     try {
-      if (isApi && req.method === 'OPTIONS') {
+      if (mode === 'off' && !(isApi && req.method === 'OPTIONS')) {
+        route = 'off';
+        res = offResponse(req, url, isApi);
+      } else if (isApi && req.method === 'OPTIONS') {
         // Preflight: answered only for the PWA's own origin (and configured dev origins).
         route = 'OPTIONS /v1/*';
         res = new Response(null, { status: 204 });
@@ -256,7 +305,7 @@ export default {
           res.headers.set('Access-Control-Max-Age', '600');
         }
       } else if (isApi) {
-        res = await api(req, env, url, (r) => (route = r));
+        res = await api(req, env, url, mode, (r) => (route = r));
       } else {
         res = await env.ASSETS.fetch(req);
       }
@@ -265,7 +314,7 @@ export default {
     }
     res = withHeaders(res, cors, isApi);
     // Never bodies, tokens, names or ids: request id, route template, status and byte counts only.
-    console.log(JSON.stringify({ rid, route, status: res.status, in: Number(req.headers.get('Content-Length') ?? 0), out: Number(res.headers.get('Content-Length') ?? 0) }));
+    console.log(JSON.stringify({ rid, route, mode, status: res.status, in: Number(req.headers.get('Content-Length') ?? 0), out: Number(res.headers.get('Content-Length') ?? 0) }));
     return res;
   },
 } satisfies ExportedHandler<Env>;
