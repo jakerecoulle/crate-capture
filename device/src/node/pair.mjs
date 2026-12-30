@@ -52,6 +52,7 @@ td.n{font-weight:600}td.s{color:var(--silk);font-size:13px}td.a{text-align:right
 .btn{font:600 13px var(--sans);color:var(--paper);background:var(--panel2);border:1px solid #3A3F48;border-radius:10px;padding:7px 12px;cursor:pointer;text-decoration:none;display:inline-block}
 .btn:hover{border-color:var(--amber-dim)}.btn:focus-visible{outline:2px solid var(--amber);outline-offset:3px}
 .btn.amber{background:var(--amber);color:#2A1C00;border-color:var(--amber)}.btn.rose{color:var(--rose);border-color:#5A2E33}
+.ok{display:flex;align-items:center;gap:10px;font-weight:600;padding:14px 18px;border-color:var(--amber-dim)}
 .muted{color:var(--dim)}.err{color:var(--rose)}form{display:inline;margin:0}
 .foot{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
 code{font-family:var(--seg);background:var(--recess);padding:2px 6px;border-radius:6px}`;
@@ -77,7 +78,7 @@ export function createPairPage({ relay, log = () => {}, now = () => Date.now() }
     res.writeHead(status, {
       "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "same-origin",   // no-referrer makes browsers send "Origin: null" on the page's own form POSTs
       "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'${nonce ? `; script-src 'nonce-${nonce}'` : ""}`,
+      "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'${nonce ? `; script-src 'nonce-${nonce}'` : ""}`,
     });
     res.end(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Crate Capture · Pair a phone</title><style>${CSS}</style></head><body><div class="wrap"><h1><span class="led"></span>Pair a phone</h1><p class="lede">Record on your phone; it drops into Live on this Mac.</p>${body}</div></body></html>`);
   }
@@ -100,9 +101,11 @@ export function createPairPage({ relay, log = () => {}, now = () => Date.now() }
     const nonce = crypto.randomBytes(16).toString("base64");
     const rows = list.length ? list.map((p) => `<tr><td class="n">${esc(p.phone_name)}</td><td class="s">paired ${esc(when(p.paired_at))}<br>last used ${esc(p.last_used_at ? when(p.last_used_at) : "never")}</td><td class="a"><form method="post" action="/pair/revoke"><input type="hidden" name="token" value="${tok}"><input type="hidden" name="phone_id" value="${esc(p.phone_id)}"><button class="btn rose" type="submit">Revoke</button></form></td></tr>`).join("")
       : `<tr><td class="muted" colspan="3">No phones yet.</td></tr>`;
-    page(res, `${note ? `<p class="muted">${esc(note)}</p>` : ""}
+    const ps = relay.pairState?.() ?? { gen: 0, paired: [] };
+    const banner = ps.paired.map((n) => `<div class="card ok">${esc(n)} paired ✓</div>`).join("");
+    page(res, `${note ? `<p class="muted">${esc(note)}</p>` : ""}${banner}
 <div class="card pair"><div class="qr">${qrSvg(pr.url, { border: 2, scale: 4 })}</div>
-<div><div class="muted">Your phone shows the same code</div><div class="code" id="code">${esc(pr.display)}</div><div class="timer" id="timer" data-exp="${pr.expires_at}">valid 10:00</div>
+<div><div class="muted">Your phone shows the same code</div><div class="code" id="code">${esc(pr.display)}</div><div class="timer" id="timer" data-exp="${pr.expires_at}" data-gen="${pr.gen ?? ps.gen}">valid 10:00</div>
 <ol class="steps"><li>Open the <b>Camera</b> on your phone and point it at the code.</li><li>Tap the link, then <b>Add to Home Screen</b>.</li><li>The device says <b>&lt;phone&gt; paired ✓</b>.</li></ol>
 <form method="post" action="/pair/new"><input type="hidden" name="token" value="${tok}"><button class="btn" type="submit">New code</button></form></div></div>
 <div class="card"><h2>Phones</h2><table>${rows}</table></div>
@@ -110,7 +113,11 @@ export function createPairPage({ relay, log = () => {}, now = () => Date.now() }
 <form method="post" action="/pair/reset" id="reset"><input type="hidden" name="token" value="${tok}"><button class="btn rose" type="submit">Reset cloud link</button></form></div>
 <script nonce="${nonce}">
 (function(){var t=document.getElementById("timer"),exp=+t.dataset.exp;
-function tick(){var s=Math.max(0,Math.round((exp-Date.now())/1000));if(!s){t.textContent="Code expired: press New code";t.className="timer out";return}
+var gen=+t.dataset.gen,busy=false;
+// #173: a code is single use. When a phone pairs (or another tab makes a code) gen changes: reload for a new QR.
+function poll(){if(busy)return;busy=true;fetch("/pair/state",{cache:"no-store"}).then(function(r){return r.json()}).then(function(j){busy=false;if(j.gen!==gen)location.reload()},function(){busy=false})}
+setInterval(poll,2000);
+function tick(){var s=Math.max(0,Math.round((exp-Date.now())/1000));if(s<=55){t.textContent="Getting a new code…";location.reload();return}
 t.textContent="valid "+Math.floor(s/60)+":"+String(s%60).padStart(2,"0");setTimeout(tick,1000)}tick();
 document.getElementById("reset").addEventListener("submit",function(e){if(!confirm("Unpair every phone and make a new key?"))e.preventDefault()})})();
 </script>`, { nonce });
@@ -130,6 +137,10 @@ document.getElementById("reset").addEventListener("submit",function(e){if(!confi
     // The server has already run checkPairRequest.
     async handle(req, res, url) {
       if (req.method === "GET" && url.pathname === "/pair") return renderMain(res);
+      if (req.method === "GET" && url.pathname === "/pair/state") {
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+        return res.end(JSON.stringify(relay?.pairState?.() ?? { gen: 0, paired: [] }));
+      }
       if (req.method === "POST" && (url.pathname === "/pair/revoke" || url.pathname === "/pair/reset" || url.pathname === "/pair/new")) {
         if (!/^application\/x-www-form-urlencoded\b/.test(req.headers["content-type"] ?? "")) { req.resume(); return refuse(res, 415, "form expected"); }
         let form;

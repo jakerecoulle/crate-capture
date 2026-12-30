@@ -35,3 +35,7 @@ The reviewer's harness (real Worker + DO ↔ real device on FakeLive :47907): **
 
 `extra.mjs` race: one Mac registered; the socket's mac equals the cloud.json mac; both tabs show the same code; the phone pairs and the device counts 1 phone.
 The "no `track_name` in acks" check passes. `make test-device`: 122/122.
+
+## #173 in a real browser
+Opened /pair in the browser pane with the fake relay. A fake phone claimed the code shown 6 s later. Within the next 2 s poll
+the page reloaded by itself with a new code and the banner "Jo's iPhone paired ✓", and the phone appeared in the list.

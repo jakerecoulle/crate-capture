@@ -448,3 +448,30 @@ test("/pair: a reload keeps the live code; New code (POST, token) makes another"
     assert.equal((await raw({ method: "POST", p: "/pair/new", ...form({ token: "forged" }) })).status, 403);
   } finally { await x.close(); }
 });
+
+test("#173: two phones back to back: the open page gets a fresh code after each pairing and shows who paired", async () => {
+  const x = await rig();
+  try {
+    const code = (h) => /id="code">([^<]+)</.exec(h)[1].replace("-", "");
+    const gen = (h) => Number(/data-gen="(\d+)"/.exec(h)[1]);
+    const state = async () => JSON.parse((await raw({ p: "/pair/state", headers: { "Sec-Fetch-Site": "same-origin" } })).body);
+    const p1 = await raw();
+    assert.match(p1.headers["content-security-policy"], /connect-src 'self'/);
+    assert.equal((await state()).gen, gen(p1.body));
+    assert.ok(x.relay.claim(code(p1.body), "Jo's iPhone").ok);
+    // the open page's poll sees gen change, reloads, and gets a new code (the old one is spent)
+    await until(async () => (await state()).gen !== gen(p1.body), 3000, "gen change");
+    const p2 = await raw();
+    assert.notEqual(code(p2.body), code(p1.body));
+    assert.match(p2.body, /Jo&#39;s iPhone paired ✓/);
+    assert.equal(x.relay.claim(code(p1.body), "Again").ok, false, "a used code stays dead");
+    assert.ok(x.relay.claim(code(p2.body), "Studio iPad").ok);
+    await until(async () => (await state()).gen !== gen(p2.body), 3000, "gen change 2");
+    const p3 = await raw();
+    assert.match(p3.body, /Studio iPad paired ✓/);
+    assert.deepEqual((await state()).paired, ["Jo's iPhone", "Studio iPad"]);
+    await until(() => x.r.status().phones === 2, 3000, "2 phones");
+    assert.equal(x.r.status().relay, "connected");
+    assert.equal((await raw({ p: "/pair/state", headers: { Origin: "https://evil.example" } })).status, 403);
+  } finally { await x.close(); }
+});

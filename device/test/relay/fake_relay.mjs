@@ -160,6 +160,16 @@ export async function startFakeRelay({ port = 47906, answerPings = true } = {}) 
       macs.get(macId).socket?.send({ t: "phone_paired", phone_id: id, phone_name: name });
       return id;
     },
+    // POST /v1/pair/claim as the contract has it: single use, the current code only
+    claim(code, name) {
+      for (const [macId, m] of macs) {
+        if (m.pairing && m.pairing.code === code && Date.parse(m.pairing.expires_at) > Date.now()) {
+          m.pairing = null;
+          return { ok: true, phone_id: this.addPhone(macId, name) };
+        }
+      }
+      return { ok: false, code: "PAIR_CODE" };
+    },
     // a complete upload: stored, then pushed if the Mac is online
     addDrop(macId, { drop_id, meta, chunks, created_at = new Date().toISOString(), chunkDelayMs = 0 }) {
       drops.set(drop_id, { mac_id: macId, meta, chunks, n: chunks.length, created_at, state: "uploaded", chunkDelayMs });

@@ -277,6 +277,10 @@ export function createRelay({
       case "phone_paired":
         log("INFO", `relay: phone paired (${String(m.phone_id ?? "?").slice(0, 32)})`);
         st.phones = (st.phones ?? 0) + 1;
+        // the code is single use (#173): the next /pair view needs a new one; open pages see gen change and redraw
+        lastPairing = null; pairGen++;
+        recentPaired.push({ name: String(m.phone_name ?? "Phone"), at: Date.now() });
+        while (recentPaired.length > 10) recentPaired.shift();
         emit();
         onPaired(String(m.phone_name ?? "Phone"));
         phones().catch(() => {});
@@ -367,7 +371,8 @@ export function createRelay({
 
   // ---- pairing and phones (the /pair page) ----
   // The code shown stays valid across reloads and other tabs; only "New code" (or expiry) mints another (review D4).
-  let lastPairing = null, minting = null;
+  let lastPairing = null, minting = null, pairGen = 0;
+  const recentPaired = [];
   async function pairing({ fresh = false } = {}) {
     await ensureMac();
     if (!fresh && lastPairing && lastPairing.mac_id === cloud.mac_id && lastPairing.expires_at - Date.now() > 60000) return lastPairing;
@@ -383,7 +388,8 @@ export function createRelay({
     // The QR holds at most 213 bytes (version 10-M): shorten a long (or emoji-heavy) Mac name to fit.
     let name = Array.from(cloud.mac_name ?? "");
     while (name.length > 1 && Buffer.byteLength(pairUrl(base, code, cloud.k_e2e, name.join(""))) > MAX_PAIR_URL) name = name.slice(0, -1);
-    lastPairing = { code, display: showCode(code), expires_at: expires, url: pairUrl(base, code, cloud.k_e2e, name.join("")), mac_id: cloud.mac_id };
+    pairGen++;
+    lastPairing = { gen: pairGen, code, display: showCode(code), expires_at: expires, url: pairUrl(base, code, cloud.k_e2e, name.join("")), mac_id: cloud.mac_id };
     return lastPairing;
   }
   async function phones() {
@@ -425,6 +431,8 @@ export function createRelay({
       if (sock) { closed(sock, "stop"); try { sock.close(1000, "bye"); } catch { /* gone */ } }
     },
     pairing, phones, revoke, reset, ensureMac,
+    // what an open /pair page polls: gen changes when its code is used up or replaced; names paired in the last 2 min
+    pairState: () => ({ gen: pairGen, paired: recentPaired.filter((p) => Date.now() - p.at < 120000).map((p) => p.name) }),
     // ingest's onState: a held ("waiting") phone drop that Drop in finished gets its final ack
     onIngestState(e) {
       if (e?.state === "done" && waitingIds.has(e.id) && e.body?.state !== "waiting") { waitingIds.delete(e.id); ack(e.id, ackResult(e.body)); }
