@@ -93,3 +93,5 @@ R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
 - 2026-12-29 Leader: drop-v2 contract += song_beats, X-Drop-At, 202 placing/waiting, duplicate 200, arranger_visible; hotkey Ctrl+Shift+S (Chrome refuses Option).
 - 2026-12-29 Stopped v1 service (port 47823 now free for the v2 device).
 - 2026-12-29 Spikes #123 PASS (exact placement, unwarped, 1 undo step); playing case deferred to #128.
+- 2026-12-30 First real end-to-end capture worked for the user (after #150 lom.js Task-GC fix).
+- 2026-12-30 Live gate #128 PASS (L1–L4, L6, L8, L9 + retries/silent/too-long/origin); L5/L7 deferred to #151. Iteration 1 done.
