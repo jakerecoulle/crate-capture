@@ -89,3 +89,8 @@ pending per Mac → `RELAY_FULL`).
    the device re-holds them (10-min rule from `created_at`) until Drop in (#156).
 7. `/pair` on the device takes POSTs only from its own page (per-page token + Origin check). `GET /v2/status`
    `phone` gains `relay` and `phones`; the extension ignores unknown fields.
+8. **WARP_STUCK is not a failure on the relay** (amends rule 1, #171). The clip IS in Live, so the device acks
+   `{status:"placed", code:"WARP_STUCK", message:"Placed, but Live warped it. Turn Warp off on the clip."}`; it is
+   final (chunks deleted). The phone shows the placed line plus that note, with no Retry.
+9. **Acks carry no names** (#172). `result` has `track_number` and `bar`, never `track_name` or any title;
+   the phone shows "On track 7 · bar 33" and already knows its own title.
