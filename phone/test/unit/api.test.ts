@@ -35,6 +35,8 @@ describe('RelayApi', () => {
     expect((await err(413)).code).toBe('TOO_LARGE');
     expect((await err(404, { code: 'PAIR_CODE' })).code).toBe('PAIR_CODE');
     expect((await err(502)).code).toBe('SERVER');
+    expect((await err(429, { code: 'DAILY_LIMIT', message: 'm', retry_after: 60 })).code).toBe('DAILY_LIMIT');
+    expect((await err(503, { code: 'RELAY_PAUSED', message: 'm', retry_after: 3600 })).code).toBe('RELAY_PAUSED');
   });
   it('network failure is NETWORK', async () => {
     const api = new RelayApi('', (async () => { throw new TypeError('Failed to fetch'); }) as typeof fetch);

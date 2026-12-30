@@ -43,6 +43,8 @@ export function phoneText(r) {
     case "unpaired": return "Phone: tap Pair a phone";
     case "offline": return "Phone: offline (retrying)";
     case "in_use": return "Phone: linked to another Crate Capture (retrying)";
+    case "limited": return "Phone: the relay is busy. Try Pair a phone later";
+    case "paused": return "Phone: the shared relay is paused. Try later";
     case "connected": return `Phone: connected · ${r.phones} phone${r.phones === 1 ? "" : "s"}`;
     default: return "Phone: not set up";
   }

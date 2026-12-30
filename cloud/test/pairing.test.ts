@@ -67,18 +67,22 @@ describe('pairing', () => {
     expect((await call('POST', '/v1/pair/claim', { body: { code, phone_name: 'A' } })).status).toBe(404);
   });
 
-  it('allows 5 tries per IP, then 429', async () => {
+  it('allows 20 claim tries per client per 10 minutes, then 429 with retry_after', async () => {
     const ip = '203.0.113.7';
-    for (let k = 0; k < 5; k++) {
-      const r = await call('POST', '/v1/pair/claim', { ip, body: { code: 'ZZZ-ZZ' + (k + 2), phone_name: 'A' } });
+    for (let k = 0; k < 20; k++) {
+      // a fresh code each time, so the per-code limit (5) never bites
+      const r = await call('POST', '/v1/pair/claim', { ip, body: { code: `ZZ${'23456789ABCDEFGHJKMNPQRSTUVWXYZ'[k]}-Z22`, phone_name: 'A' } });
       expect(r.status).toBe(404);
     }
     const mac = await newMac();
     const { code } = await newCodeFor(mac);
     const r = await call('POST', '/v1/pair/claim', { ip, body: { code, phone_name: 'A' } });
     expect(r.status).toBe(429);
-    expect(await r.json()).toMatchObject({ code: 'RATE_LIMITED' });
-    // The code is still good from another IP.
+    const j = (await r.json()) as { code: string; retry_after: number };
+    expect(j.code).toBe('RATE_LIMITED');
+    expect(j.retry_after).toBeGreaterThan(500);
+    expect(j.retry_after).toBeLessThanOrEqual(600);
+    // The code is still good from another client.
     expect((await call('POST', '/v1/pair/claim', { body: { code, phone_name: 'A' } })).status).toBe(201);
   });
 
@@ -92,13 +96,6 @@ describe('pairing', () => {
     expect((await call('POST', '/v1/pair/claim', { body: { code: '000-000', phone_name: 'A' } })).status).toBe(404);
     expect((await call('POST', '/v1/pair/claim', { body: { code: 'ABC-234' } })).status).toBe(400);
     expect((await call('POST', '/v1/pair/claim', { body: 'not json' })).status).toBe(400);
-  });
-
-  it('POST /v1/macs is limited to 10 per hour per IP', async () => {
-    const ip = '203.0.113.99';
-    for (let k = 0; k < 10; k++) await newMac('M', ip);
-    const r = await call('POST', '/v1/macs', { ip, body: { name: 'M' } });
-    expect(r.status).toBe(429);
   });
 
   it('POST /v1/macs needs a name', async () => {

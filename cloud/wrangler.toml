@@ -31,6 +31,9 @@ new_sqlite_classes = ["Mailbox", "Directory"]
 # Origins allowed by CORS besides the Worker's own (comma-separated): the deployed PWA. Local dev and
 # tests are same-origin (127.0.0.1:47905), so they need no entry here.
 ALLOWED_ORIGINS = "https://crate-drop.ncllc.workers.dev"
+# The off switch (DEPLOY.md "Running it for others"): on | paused | off. paused = no new Macs or uploads,
+# deliveries to Macs continue. off = every API call 503, /p shows a notice. Edit, then `npx wrangler deploy`.
+RELAY_MODE = "on"
 
 # Only our own console.log lines (request id, route, status, bytes). Automatic invocation logs are
 # off because they would record URLs and headers.

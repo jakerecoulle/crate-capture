@@ -35,8 +35,9 @@ export interface UploadDeps {
   retries?: number; // per chunk, for network/5xx errors
 }
 
+// RELAY_PAUSED is a 503 that lasts hours: not worth retrying in a loop.
 const transient = (e: unknown): boolean =>
-  e instanceof ApiError && (e.status === 0 || e.status >= 500 || e.code === 'NETWORK' || e.code === 'SERVER');
+  e instanceof ApiError && e.code !== 'RELAY_PAUSED' && (e.status === 0 || e.status >= 500 || e.code === 'NETWORK' || e.code === 'SERVER');
 
 /**
  * Upload (or resume) one drop. Never throws: on error the drop gets `error` and stays resumable.

@@ -59,7 +59,7 @@ describe('http', () => {
     expect(lines.length).toBeGreaterThanOrEqual(4);
     const all = lines.join('\n');
     for (const secret of [mac.mac_secret, p.phone_token, 'Very Private', mac.mac_id, p.phone_id]) expect(all).not.toContain(secret);
-    for (const l of lines) expect(Object.keys(JSON.parse(l)).sort()).toEqual(['in', 'out', 'rid', 'route', 'status']);
+    for (const l of lines) expect(Object.keys(JSON.parse(l)).sort()).toEqual(['in', 'mode', 'out', 'rid', 'route', 'status']);
     expect(lines.map((l) => JSON.parse(l).route)).toContain('POST /v1/pair/claim');
   });
 });

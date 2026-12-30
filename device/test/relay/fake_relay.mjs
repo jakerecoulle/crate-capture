@@ -62,6 +62,7 @@ export async function startFakeRelay({ port = 47906, answerPings = true } = {}) 
   const log = [];
   const hello = [];
   let ackWaiters = [];
+  const ctl = { refuseSignup: null };   // {status, code, retry_after?}: POST /v1/macs answers that (hardening tests)
 
   const auth = (req, macId) => {
     const m = macs.get(macId);
@@ -78,6 +79,7 @@ export async function startFakeRelay({ port = 47906, answerPings = true } = {}) 
     let body = "";
     for await (const c of req) body += c;
     if (req.method === "POST" && u.pathname === "/v1/macs") {
+      if (ctl.refuseSignup) { const x = ctl.refuseSignup; return json(res, x.status, { code: x.code, message: "refused", ...(x.retry_after ? { retry_after: x.retry_after } : {}) }); }
       const { name } = JSON.parse(body || "{}");
       const id = rand(16);
       macs.set(id, { secret: rand(32), name, phones: new Map(), socket: null, pairing: null });
@@ -150,7 +152,7 @@ export async function startFakeRelay({ port = 47906, answerPings = true } = {}) 
   await new Promise((r, j) => { server.once("error", j); server.listen(port, "127.0.0.1", r); });
   const url = `http://127.0.0.1:${port}`;
   return {
-    url, macs, drops, acks, log, hello,
+    url, macs, drops, acks, log, hello, ctl,
     mac() { return [...macs.entries()][0]?.[0]; },
     socketOf: (macId) => macs.get(macId)?.socket ?? null,
     connected: (macId) => !!macs.get(macId)?.socket?.open,

@@ -2,9 +2,10 @@
 // the pairing code, the phones, the drops and their encrypted chunks in SQLite, and the Mac's
 // single WebSocket (hibernation API). The server never sees plaintext audio, titles or keys.
 import { DurableObject } from 'cloudflare:workers';
+import type { Directory } from './directory';
 import {
-  DROPS_PER_HOUR, E, Err, HOUR, KEEP_MS, MAX_CT_CHUNK, MAX_PENDING_BYTES, REDELIVER_MS, Res,
-  bearer, iso, newId, newToken, ok, sameHash, sha256hex,
+  BYTES_PER_MAC_DAY, DROPS_PER_HOUR, DROPS_PER_MAC_DAY, E, Err, HOUR, IDLE_MS, KEEP_MS, MAX_CT_CHUNK, MAX_PENDING_BYTES,
+  REDELIVER_MS, Res, bearer, dayStart, iso, newId, newToken, nextMidnight, ok, sameHash, secsUntil, sha256hex,
 } from './util';
 
 export type DropRow = {
@@ -24,10 +25,12 @@ export const STALE_SOCKET_MS = 90_000;
 
 export class Mailbox extends DurableObject {
   private sql: SqlStorage;
+  private directory?: DurableObjectNamespace<Directory>;
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env as never);
     this.sql = ctx.storage.sql;
+    this.directory = (env as { DIRECTORY?: DurableObjectNamespace<Directory> } | undefined)?.DIRECTORY;
     this.schema();
     // Answered by the runtime without waking the object: free keep-alives.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
@@ -104,9 +107,22 @@ export class Mailbox extends DurableObject {
     this.sql.exec("UPDATE drops SET state = 'delivering', pushed_at = ? WHERE drop_id = ?", now, d.drop_id);
   }
 
-  /** One alarm covers redelivery (60 s), expiry of undelivered audio and of status rows (7 days). */
+  /** When this Mac's device last opened its socket (or the Mac was made). Macs from before the hardening
+   *  have none: the first schedule() stamps now, so they get the full 60 days from then. */
+  private lastSeen(now: number): number | null {
+    if (!this.metaGet('mac_id')) return null;
+    const v = this.metaGet('last_seen');
+    if (v !== null) return Number(v);
+    this.metaSet('last_seen', String(now));
+    return now;
+  }
+
+  /** One alarm covers redelivery (60 s), expiry of undelivered audio and of status rows (7 days), and the
+   *  idle-Mac cleanup (60 days without a socket). */
   private async schedule() {
     const t: number[] = [];
+    const seen = this.lastSeen(Date.now());
+    if (seen !== null) t.push(seen + IDLE_MS);
     const exp = this.sql.exec<{ t: number | null }>('SELECT min(expires_at) AS t FROM drops').one().t;
     if (exp !== null) t.push(exp);
     const pair = this.sql.exec<{ t: number | null }>('SELECT min(expires_at) AS t FROM pairing').one().t;
@@ -121,6 +137,11 @@ export class Mailbox extends DurableObject {
 
   async alarm() {
     const now = Date.now();
+    const seen = this.lastSeen(now);
+    if (seen !== null && now >= seen + IDLE_MS) {
+      if (this.ctx.getWebSockets().length) this.metaSet('last_seen', String(now)); // a socket held open all along
+      else return this.forget();
+    }
     // Undelivered audio past 7 days: delete chunks, keep an `expired` status row for 7 more days.
     const due = this.sql.exec<{ drop_id: string }>(`SELECT drop_id FROM drops WHERE ${HOLDS} AND expires_at <= ?`, now).toArray();
     for (const { drop_id } of due) {
@@ -141,11 +162,26 @@ export class Mailbox extends DurableObject {
     await this.schedule();
   }
 
+  /** Idle cleanup: drop the Directory routes for the Mac and every phone, then every row. If a route call
+   *  throws, the alarm is retried and nothing is lost. */
+  private async forget() {
+    const phones = this.sql.exec<{ token_hash: string }>('SELECT token_hash FROM phones').toArray().map((p) => p.token_hash);
+    const secret = this.metaGet('secret_hash');
+    const hashes = secret ? [secret, ...phones] : phones;
+    const dir = this.directory;
+    if (dir) await Promise.all(hashes.map((h) => dir.get(dir.idFromName(`tok:${h}`)).dropRoute()));
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    this.schema();
+  }
+
   // ---------- Mac ----------
   async init(macId: string, macName: string, secretHash: string): Promise<void> {
     this.metaSet('mac_id', macId);
     this.metaSet('mac_name', macName);
     this.metaSet('secret_hash', secretHash);
+    this.metaSet('last_seen', String(Date.now()));
+    await this.schedule();
   }
 
   async checkMac(token: string): Promise<boolean> {
@@ -226,10 +262,17 @@ export class Mailbox extends DurableObject {
       const all = Array.from({ length: d.n }, (_, k) => k);
       return ok({ state: d.state, have: d.state === 'expired' ? [] : all });
     }
-    const recent = this.sql.exec<{ c: number }>('SELECT count(*) AS c FROM drops WHERE phone_id = ? AND created_at > ?', who.phone_id, now - HOUR).one().c;
-    if (recent >= DROPS_PER_HOUR) return E.rate('60 drops per hour per phone');
+    const recent = this.sql.exec<{ c: number; t: number | null }>('SELECT count(*) AS c, min(created_at) AS t FROM drops WHERE phone_id = ? AND created_at > ?',
+      who.phone_id, now - HOUR).one();
+    if (recent.c >= DROPS_PER_HOUR) return E.rate('60 drops per hour per phone', secsUntil((recent.t ?? now) + HOUR, now));
+    // Hardening: per Mac per UTC day (every phone together), counted from the drop rows (kept >= 7 days).
+    const today = this.sql.exec<{ c: number; s: number | null }>('SELECT count(*) AS c, sum(bytes) AS s FROM drops WHERE created_at >= ?', dayStart(now)).one();
+    const wait = secsUntil(nextMidnight(now), now);
+    if (today.c >= DROPS_PER_MAC_DAY) return E.daily(`${DROPS_PER_MAC_DAY} drops a day per Mac`, wait);
+    if ((today.s ?? 0) + bytes > BYTES_PER_MAC_DAY) return E.daily('2 GB a day per Mac', wait);
     const pending = this.sql.exec<{ s: number | null }>(`SELECT sum(bytes) AS s FROM drops WHERE ${HOLDS}`).one().s ?? 0;
-    if (pending + bytes > MAX_PENDING_BYTES) return E.full();
+    // Pending audio drains as soon as the device is online; otherwise suggest an hour.
+    if (pending + bytes > MAX_PENDING_BYTES) return E.full(this.socket() ? 60 : 3600);
     this.sql.exec("INSERT INTO drops (drop_id, phone_id, state, n, bytes, meta, created_at, expires_at) VALUES (?, ?, 'uploading', ?, ?, ?, ?, ?)",
       dropId, who.phone_id, n, bytes, meta, now, now + KEEP_MS);
     await this.schedule();
@@ -303,6 +346,8 @@ export class Mailbox extends DurableObject {
     if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return json(E.bad('Expected a WebSocket upgrade'));
     if (!(await this.mac(bearer(req)))) return json(E.unauth());
     const now = Date.now();
+    this.metaSet('last_seen', String(now)); // the device is alive: restarts the 60-day idle clock
+    await this.schedule();
     for (const old of this.ctx.getWebSockets()) {
       const a = old.deserializeAttachment() as Attach | null;
       const seen = Math.max(a?.at ?? 0, this.ctx.getWebSocketAutoResponseTimestamp(old)?.getTime() ?? 0);
@@ -391,6 +436,10 @@ export class Mailbox extends DurableObject {
 }
 
 export function json(r: Err | { ok: true; v: unknown }, status = 200): Response {
-  if (!r.ok) return Response.json({ code: r.code, message: r.message }, { status: r.status });
+  if (!r.ok) {
+    if (r.retry_after === undefined) return Response.json({ code: r.code, message: r.message }, { status: r.status });
+    return Response.json({ code: r.code, message: r.message, retry_after: r.retry_after },
+      { status: r.status, headers: { 'Retry-After': String(r.retry_after) } });
+  }
   return Response.json(r.v, { status });
 }

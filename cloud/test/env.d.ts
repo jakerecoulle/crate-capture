@@ -4,5 +4,6 @@ declare namespace Cloudflare {
     DIRECTORY: DurableObjectNamespace<import('../src/directory').Directory>;
     ASSETS: Fetcher;
     ALLOWED_ORIGINS?: string;
+    RELAY_MODE?: string;
   }
 }

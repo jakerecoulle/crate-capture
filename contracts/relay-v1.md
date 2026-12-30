@@ -24,9 +24,9 @@ Spec: `.team/v2/design/relay.md` (§1–4). This file is the binding wire format
 ## HTTP API (Worker), JSON bodies, CORS only for the PWA's own origin
 | Method + path | Auth | Request → Response |
 |---|---|---|
-| `POST /v1/macs` | none (rate-limited per IP: 10/h) | `{name}` → `201 {mac_id, mac_secret}` |
+| `POST /v1/macs` | none (rate-limited: see Hardening) | `{name}` → `201 {mac_id, mac_secret}` |
 | `POST /v1/macs/{mac_id}/pairing` | mac | → `201 {code, expires_at}` (10 min, single use; a new one replaces the old) |
-| `POST /v1/pair/claim` | none (5 tries per code and per IP) | `{code, phone_name}` → `201 {phone_id, phone_token, mac_id, mac_name}`; bad/expired → `404 {code:"PAIR_CODE"}` |
+| `POST /v1/pair/claim` | none (5 tries per code; per client: see Hardening) | `{code, phone_name}` → `201 {phone_id, phone_token, mac_id, mac_name}`; bad/expired → `404 {code:"PAIR_CODE"}` |
 | `GET /v1/macs/{mac_id}/phones` | mac | → `{phones:[{phone_id, phone_name, paired_at, last_used_at}]}` |
 | `DELETE /v1/macs/{mac_id}/phones/{phone_id}` | mac | → `204` (revoke: that token gets 401 next call) |
 | `DELETE /v1/macs/{mac_id}` | mac | → `204`, wipes the Durable Object (reset cloud link) |
@@ -40,8 +40,8 @@ Spec: `.team/v2/design/relay.md` (§1–4). This file is the binding wire format
 Phone `state`: `uploading` → `uploaded` → `delivering` (pushed to the socket) → `placed` | `duplicate` |
 `waiting` (device held it: "press Drop in") | `failed` (with `result.code`, `result.message`) | `expired`.
 Errors: `{code, message}` with 400 `BAD_REQUEST`, 401 `UNAUTHORIZED`, 404 `NOT_FOUND`/`PAIR_CODE`,
-409 `CONFLICT`, 413 `TOO_LARGE` (100 MB per drop), 429 `RATE_LIMITED` (60 drops/h per phone; 2 GB
-pending per Mac → `RELAY_FULL`).
+409 `CONFLICT`, 413 `TOO_LARGE` (100 MB per drop), 429 `RATE_LIMITED` (60 drops/h per phone), 429
+`RELAY_FULL` and `DAILY_LIMIT`, 503 `RELAY_PAUSED` (see Hardening, which supersedes the 2 GB figure).
 
 ## WebSocket (device ↔ Durable Object), JSON text frames
 - Device → DO on connect: `{t:"hello", device_version}`. DO → device: `{t:"welcome", mac_name}`, then
@@ -94,3 +94,40 @@ pending per Mac → `RELAY_FULL`).
    final (chunks deleted). The phone shows the placed line plus that note, with no Retry.
 9. **Acks carry no names** (#172). `result` has `track_number` and `bar`, never `track_name` or any title;
    the phone shows "On track 7 · bar 33" and already knows its own title.
+
+## Hardening (2026-12-29, #178): safe for strangers on the free Workers plan
+No paid-only features: every limit is a counter in the existing Durable Objects. No class is renamed or
+deleted, so paired Macs and phones keep working across the deploy; old Macs need no migration.
+
+**Client key.** `SHA-256(salt ‖ ":" ‖ CF-Connecting-IP)`, hex. The salt is 32 random bytes per UTC day, made
+on first use in the `Directory` instance `salt:<YYYY-MM-DD>`, which deletes itself after two days. Raw IPs are
+never stored or logged (counter instances are named `rl:<bucket>:<client key>`).
+
+| Limit | Value | Over → |
+|---|---|---|
+| New Macs (`POST /v1/macs`) per client | 5 per hour, 20 per UTC day | 429 `RATE_LIMITED` |
+| New Macs, whole relay | 500 per UTC day | 429 `RATE_LIMITED` |
+| Pair-claim tries per client | 20 per 10 min (each code still allows 5 tries) | 429 `RATE_LIMITED` |
+| Drops started per Mac (all phones) | 200 per UTC day | 429 `DAILY_LIMIT` |
+| Ciphertext declared per Mac (`X-Bytes`) | 2 GiB per UTC day | 429 `DAILY_LIMIT` |
+| Audio pending per Mac (replaces ruling 2's 2 GB) | 500 MiB | 429 `RELAY_FULL` |
+| Drops per phone (unchanged) | 60 per hour | 429 `RATE_LIMITED` |
+
+- Every 429 and 503 body is `{code, message, retry_after}` (whole seconds) and carries `Retry-After`.
+  `DAILY_LIMIT` waits until the next UTC midnight; `RELAY_FULL` says 60 s when the Mac is online, else 3600.
+- Daily counts come from the drop rows (kept ≥ 7 days), checked when a drop is created; a resumed upload is not counted again.
+- **Idle Macs.** `last_seen` (Mailbox `meta`) is set when the Mac is made and on every socket connect. The
+  Mailbox alarm deletes the whole Mailbox 60 days after `last_seen`, after removing the `tok:` routing entries
+  for the Mac secret and every phone. A socket still open at that moment restarts the clock instead. Macs made
+  before this change get `last_seen` = their next activity; one that never comes back keeps its (small) rows.
+- **`RELAY_MODE`** (`wrangler.toml` `[vars]`, default `on`): `on` | `paused` | `off`; unknown values act as `off`.
+  - `paused`: `POST /v1/macs`, `PUT /v1/drops/{id}` and chunk PUTs answer 503 `RELAY_PAUSED`. Sockets,
+    deliveries, status, Retry, pairing codes and claims keep working.
+  - `off`: every API call answers 503 `RELAY_PAUSED` (message "The shared relay is off for now"). `GET /p`
+    answers 200 with a plain notice page; other pages 503. CORS preflights still answer. Stored data is untouched.
+- Phone copy: `DAILY_LIMIT` "Daily limit reached — try again tomorrow."; `RELAY_PAUSED` "The shared relay is
+  paused. Try again later."; both with "Your recording is saved on this phone." and Retry. `RELAY_PAUSED` is not
+  retried automatically. `RELAY_FULL` keeps ruling 2's copy.
+- Device: a 429/503 on `POST /v1/macs` sets the Phone row to "the relay is busy" / "the shared relay is
+  paused", shows the same in plain words on `/pair`, and does not ask again until `retry_after` (default 1 h,
+  at most 1 day). The socket's existing backoff (≤ 60 s) covers `off`.

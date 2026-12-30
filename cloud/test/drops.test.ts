@@ -93,18 +93,20 @@ describe('caps', () => {
     expect((await call('PUT', `/v1/drops/${id}/chunks/0`, { token: t, body: new Uint8Array(CT + 1) })).status).toBe(413);
   });
 
-  it('429 RELAY_FULL past 2 GB pending per Mac; finished drops do not count', async () => {
+  it('429 RELAY_FULL past 500 MiB pending per Mac, with retry_after; finished drops do not count', async () => {
     const { mac, t } = await setup();
     const now = Date.now();
-    for (let k = 0; k < 20; k++) {
+    // seeded yesterday so they count as pending but not against today's 2 GB
+    for (let k = 0; k < 4; k++) {
       await sql(mac.mac_id, "INSERT INTO drops (drop_id, phone_id, state, n, bytes, created_at, expires_at) VALUES (?, 'other', 'uploaded', 100, ?, ?, ?)",
-        `seed-${k}`, 100 * CT, now - 2 * 3600_000, now + 3600_000);
+        `seed-${k}`, 100 * CT, now - 26 * 3600_000, now + 3600_000);
     }
-    // 20 x ~100 MiB pending: a small one still fits under 2 GiB, a full-size one does not.
+    // 4 x ~100 MiB pending: a small one still fits under 500 MiB, a full-size one does not.
     expect((await declare(t, 2, 2 * CT)).status).toBe(200);
     const big = await declare(t, 100, 100 * CT);
     expect(big.status).toBe(429);
-    expect(await big.json()).toMatchObject({ code: 'RELAY_FULL' });
+    expect(big.headers.get('Retry-After')).toBe('3600'); // the Mac is offline
+    expect(await big.json()).toMatchObject({ code: 'RELAY_FULL', retry_after: 3600 });
     await sql(mac.mac_id, "UPDATE drops SET state = 'placed' WHERE phone_id = 'other'");
     expect((await declare(t, 100, 100 * CT)).status).toBe(200);
   });
@@ -189,11 +191,11 @@ describe('retry (leader ruling 1)', () => {
     expect((await call('POST', `/v1/drops/${id}/retry`, { token: t })).status).toBe(409);
   });
 
-  it('retryable failures count against the 2 GB pending cap', async () => {
+  it('retryable failures count against the 500 MiB pending cap', async () => {
     const { mac, t } = await failedDrop(true);
     const [row] = await sql(mac.mac_id, 'SELECT bytes FROM drops');
     await sql(mac.mac_id, "INSERT INTO drops (drop_id, phone_id, state, n, bytes, created_at, expires_at) VALUES ('seed', 'other', 'uploaded', 1, ?, 0, ?)",
-      2 * 1024 * 1024 * 1024 - Number(row.bytes) - 10, Date.now() + 3600_000);
+      500 * 1024 * 1024 - Number(row.bytes) - 10, Date.now() + 3600_000);
     const r = await declare(t, 1, 17);
     expect(r.status).toBe(429);
     expect(await r.json()).toMatchObject({ code: 'RELAY_FULL' });

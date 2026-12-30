@@ -8,6 +8,7 @@
 // same-origin (POST) or none/same-origin (GET). The page is never framed (CSP frame-ancestors, X-Frame-Options).
 import crypto from "node:crypto";
 import { qrSvg } from "./qr.mjs";
+import { relayRefusalText } from "./relay.mjs";
 
 const MAX_FORM = 4096;
 const TOKEN_TTL_MS = 30 * 60 * 1000;
@@ -96,6 +97,11 @@ export function createPairPage({ relay, log = () => {}, now = () => Date.now() }
     catch (e) { err = e; log("WARN", `pair page: ${e.message}`); }
     const tok = mint();
     if (err) {
+      const plain = relayRefusalText(err);
+      if (plain) {
+        const title = err.code === "RELAY_PAUSED" ? "The shared relay is paused" : "The shared relay is busy";
+        return page(res, `<div class="card"><h2 class="err">${title}</h2><p>${esc(plain)}</p><p class="muted">Nothing is wrong with this Mac. Live and Crate Capture keep working without the phone.</p><p><a class="btn amber" href="/pair">Try again</a></p></div>`, { status: 503 });
+      }
       return page(res, `<div class="card"><h2 class="err">Couldn't reach the relay</h2><p class="muted">${esc(err.message)}</p><p><a class="btn amber" href="/pair">Try again</a></p></div>`, { status: 502 });
     }
     const nonce = crypto.randomBytes(16).toString("base64");
