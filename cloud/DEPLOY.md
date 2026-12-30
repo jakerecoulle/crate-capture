@@ -24,7 +24,7 @@ Notes
   rename or delete those classes without a new migration: that deletes every Mac's data.
 - Routing (approved): phone routes carry no `mac_id`, so the Worker finds the Mac's Mailbox through a
   `Directory` entry keyed by `SHA-256(token)`. It is routing only; the Mailbox still checks the token.
-- No secrets to set: the Worker holds no keys. Tokens are made per Mac and per phone at run time.
+- One optional secret, for problem reports (below). Otherwise the Worker holds no keys: tokens are made per Mac and per phone at run time.
 - Logs: `npx wrangler tail` shows one JSON line per request (`rid, route, status, in, out`).
   Automatic invocation logs are off (`wrangler.toml`), so URLs and headers are not recorded.
 - Roll back: `npx wrangler rollback`.
@@ -71,3 +71,24 @@ every day. Limits reset at midnight UTC. To change one, edit `cloud/src/util.ts`
 `npx wrangler tail` shows one line per request with `status` and `mode`; many `429`s mean the limits are
 working. The Cloudflare dashboard (Workers & Pages → crate-drop → Metrics) shows requests per day against the
 free allowance.
+
+## Problem reports (optional)
+
+"Report a problem" (device, Chrome popup, phone) sends a scrubbed report to `POST /v1/reports`; the relay files it
+as an issue in a **private** repo. Without the secret, reports answer `REPORTS_OFF` and the apps say
+"Reports are turned off". Nothing is stored on the relay.
+
+| Step | Do | Success |
+|---|---|---|
+| 1. Reports repo | Create a **private** repo for reports (default name in `wrangler.toml`: `REPORTS_REPO = "jakerecoulle/crate-capture-private"`; edit it if yours differs) | the repo exists |
+| 2. Token | GitHub → Settings → Developer settings → **Fine-grained tokens** → Generate. Repository access: **only** the reports repo. Permissions: **Issues: Read and write** (nothing else). Pick an expiry and note it | the token page lists one repo and one permission |
+| 3. Secret | From `cloud/`: `npx wrangler secret put GITHUB_REPORTS_TOKEN` and paste the token | `npx wrangler secret list` shows `GITHUB_REPORTS_TOKEN` |
+| 4. Deploy | `npx wrangler deploy` (only needed if you changed `REPORTS_REPO`; secrets apply at once) | prints the Worker URL |
+| 5. Check | Press **Report a problem** on the device and Send | the page shows a report id, and an issue titled `[report] device …` appears in the reports repo |
+
+- Labels `report` and `area:<source>` are added when the repo has them (create them once); otherwise the issue is
+  filed without labels.
+- Limits: 5 reports a day per network, 500 a day in all (contracts/relay-v1.md "Reports").
+- To turn reports off: `npx wrangler secret delete GITHUB_REPORTS_TOKEN`. When the token expires, reports answer
+  `REPORTS_FAILED` until you put a new one.
+- Never commit the token. It lives only in the Worker's secrets.

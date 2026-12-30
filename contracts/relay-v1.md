@@ -131,3 +131,35 @@ never stored or logged (counter instances are named `rl:<bucket>:<client key>`).
 - Device: a 429/503 on `POST /v1/macs` sets the Phone row to "the relay is busy" / "the shared relay is
   paused", shows the same in plain words on `/pair`, and does not ask again until `retry_after` (default 1 h,
   at most 1 day). The socket's existing backoff (≤ 60 s) covers `off`.
+
+## Reports (2026-12-29, #183): "Report a problem"
+A user-sent support report becomes an issue in a **private** repo. The relay stores nothing; it never sees audio.
+
+| Method + path | Auth | Request → Response |
+|---|---|---|
+| `POST /v1/reports` | none (rate-limited) | JSON ≤ 256 KB → `201 {report_id}` (`r-` + 8 characters) |
+
+- **Body:** `{source: "device"|"extension"|"phone", versions: {app, …}, os, note, errors: [{code, at, ms, …}], log_tail: [lines] | "text", …}`
+  (at most 30 top-level fields). Bad shape → 400 `BAD_REQUEST`; over 256 KB → 413 `TOO_LARGE`.
+- **Scrubber** (`device/src/node/scrub.mjs`; `cloud/src/scrub.mjs` and `phone/src/scrub.mjs` are byte-identical copies,
+  a test checks). The sender scrubs, and the relay scrubs again: home and other absolute paths, emails, IPv4/IPv6
+  (not 127.0.0.1), `Bearer …`, base64url tokens over 20 characters (UUIDs stay), pairing codes, URL query strings
+  and fragments, and caller secrets (user name, computer name, Mac and phone names) are replaced by `<path>`,
+  `<email>`, `<ip>`, `<token>`, `<code>`, `?<q>`, `<redacted>`. Track and tab titles become `title#<7 base36>` (FNV-1a,
+  stable). Keys like `*token*`, `*secret*`, `k_e2e` are dropped. Caps: note 2000 characters, 300 log lines of 500,
+  arrays 50, depth 5, 200 000 characters of JSON (oldest log lines go first).
+- **Limits:** 5 per UTC day per client key (as Hardening), 500 per UTC day for the whole relay → 429 `RATE_LIMITED`.
+- **Switches:** no `GITHUB_REPORTS_TOKEN` secret → 503 `REPORTS_OFF` ("Reports are turned off on this relay"), checked
+  first. `RELAY_MODE=off` → 503 `RELAY_PAUSED` as every API call; `paused` still takes reports (that is when people
+  need them). GitHub failing → 502 `REPORTS_FAILED`.
+- **Issue:** in `REPORTS_REPO` (wrangler `[vars]`, default `jakerecoulle/crate-capture-private`). Title
+  `[report] <source> <first error code or "no error"> v<versions.app>`; body opens "## In plain words" with a readable
+  summary and the note in a fenced block (no mentions), then the report JSON in a collapsed `<details>`. Labels
+  `report` and `area:<source>` (a 422 is retried without labels).
+- **Device:** the "Report a problem" button opens `http://127.0.0.1:47823/report` (same Host/Origin/token rules as
+  `/pair`): the exact scrubbed report, a note box and Send. `POST /report/send` posts to `<relay_url>/v1/reports` and
+  shows the id or the error in plain words. `relay_url: "off"` → "Reports are turned off", nothing sent.
+- **Extension:** the popup's "Report a problem" opens the device's `/report` when `GET /v2/status` answers, else its
+  own help page (how to report from the device or the phone).
+- **Phone:** "Report a problem" at the bottom of the app: phone-side state only (app version, user agent, Mac counts,
+  recent drops' codes and timings, this session's event log), same preview → note → Send.
