@@ -22,6 +22,8 @@ Notes
 - Free plan: SQLite Durable Objects are included; no card needed.
 - The first deploy applies migration `v1` (creates the `Mailbox` and `Directory` classes). Never
   rename or delete those classes without a new migration: that deletes every Mac's data.
+- Routing (approved): phone routes carry no `mac_id`, so the Worker finds the Mac's Mailbox through a
+  `Directory` entry keyed by `SHA-256(token)`. It is routing only; the Mailbox still checks the token.
 - No secrets to set: the Worker holds no keys. Tokens are made per Mac and per phone at run time.
 - Logs: `npx wrangler tail` shows one JSON line per request (`rid, route, status, in, out`).
   Automatic invocation logs are off (`wrangler.toml`), so URLs and headers are not recorded.

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { call, newCodeFor, newMac, openSocket, pairPhone } from './helpers';
 
 const dirStub = (key: string) => env.DIRECTORY.get(env.DIRECTORY.idFromName(key));
+const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
 const mbStub = (macId: string) => env.MAILBOX.get(env.MAILBOX.idFromName(macId));
 
 describe('pairing', () => {
@@ -12,8 +13,9 @@ describe('pairing', () => {
     expect(mac.mac_secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const { code, expires_at } = await newCodeFor(mac);
     expect(code).toMatch(/^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{3}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{3}$/);
-    expect(expires_at - Date.now()).toBeGreaterThan(9 * 60_000);
-    expect(expires_at - Date.now()).toBeLessThanOrEqual(10 * 60_000);
+    expect(expires_at).toMatch(ISO);
+    expect(Date.parse(expires_at) - Date.now()).toBeGreaterThan(9 * 60_000);
+    expect(Date.parse(expires_at) - Date.now()).toBeLessThanOrEqual(10 * 60_000);
   });
 
   it('claims with or without the dash, lowercase too, and tells the device', async () => {
@@ -112,5 +114,11 @@ describe('pairing', () => {
     expect(phones).toHaveLength(1);
     expect(phones[0]).toMatchObject({ phone_id: p.phone_id, phone_name: 'Pixel' });
     expect(Object.keys(phones[0]).sort()).toEqual(['last_used_at', 'paired_at', 'phone_id', 'phone_name']);
+    expect(phones[0].paired_at).toMatch(ISO);
+    expect(phones[0].last_used_at).toBeNull();
+    // a phone call stamps last_used_at
+    await call('GET', `/v1/drops/${'0190a000-0000-7000-8000-000000000000'}`, { token: p.phone_token });
+    const again = (await (await call('GET', `/v1/macs/${mac.mac_id}/phones`, { token: mac.mac_secret })).json()) as { phones: Record<string, unknown>[] };
+    expect(again.phones[0].last_used_at).toMatch(ISO);
   });
 });

@@ -4,7 +4,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
   DROPS_PER_HOUR, E, Err, HOUR, KEEP_MS, MAX_CT_CHUNK, MAX_PENDING_BYTES, REDELIVER_MS, Res,
-  bearer, newId, newToken, ok, sameHash, sha256hex,
+  bearer, iso, newId, newToken, ok, sameHash, sha256hex,
 } from './util';
 
 export type DropRow = {
@@ -97,7 +97,7 @@ export class Mailbox extends DurableObject {
     }
   }
   private frame(d: DropRow) {
-    return { t: 'drop', drop_id: d.drop_id, n: d.n, bytes: d.bytes, meta: d.meta, created_at: new Date(d.created_at).toISOString() };
+    return { t: 'drop', drop_id: d.drop_id, n: d.n, bytes: d.bytes, meta: d.meta, created_at: iso(d.created_at) };
   }
   private pushDrop(ws: WebSocket, d: DropRow, now: number) {
     this.send(ws, this.frame(d));
@@ -163,7 +163,8 @@ export class Mailbox extends DurableObject {
 
   async listPhones(token: string): Promise<Res<{ phones: unknown[] }>> {
     if (!(await this.mac(token))) return E.unauth();
-    const phones = this.sql.exec('SELECT phone_id, phone_name, paired_at, last_used_at FROM phones ORDER BY paired_at').toArray();
+    const phones = this.sql.exec<PhoneRow>('SELECT phone_id, phone_name, paired_at, last_used_at FROM phones ORDER BY paired_at').toArray()
+      .map((p) => ({ phone_id: p.phone_id, phone_name: p.phone_name, paired_at: iso(p.paired_at), last_used_at: p.last_used_at === null ? null : iso(p.last_used_at) }));
     return ok({ phones });
   }
 

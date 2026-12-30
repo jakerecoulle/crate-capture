@@ -51,6 +51,9 @@ export function b64urlDecode(s: string): Uint8Array {
   return Uint8Array.from(b, (c) => c.charCodeAt(0));
 }
 
+/** Client-visible times are ISO 8601 UTC with ms (ruling 3); SQLite keeps epoch ms. */
+export const iso = (ms: number) => new Date(ms).toISOString();
+
 export const randomBytes = (n: number) => crypto.getRandomValues(new Uint8Array(n));
 export const newId = () => b64url(randomBytes(16));
 export const newToken = () => b64url(randomBytes(32));

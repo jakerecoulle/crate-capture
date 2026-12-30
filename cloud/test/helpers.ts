@@ -31,7 +31,7 @@ export async function newMac(name = 'Studio Mac', ip?: string) {
 export async function newCodeFor(mac: { mac_id: string; mac_secret: string }) {
   const r = await call('POST', `/v1/macs/${mac.mac_id}/pairing`, { token: mac.mac_secret });
   expect(r.status).toBe(201);
-  return (await r.json()) as { code: string; expires_at: number };
+  return (await r.json()) as { code: string; expires_at: string };
 }
 
 export async function pairPhone(mac: { mac_id: string; mac_secret: string }, phone_name = 'Test Phone') {

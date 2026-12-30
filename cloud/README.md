@@ -28,7 +28,7 @@ cd cloud && npm run dev   # wrangler dev on 47905 by hand
   itself (expiry, single use), so the index is never the only guard.
 - **Token routing: a deterministic DO per token hash** (`tok:<sha256(token)>` → `mac_id`). The phone
   routes (`/v1/drops/…`) carry no `mac_id`, so the Worker needs this to find the Mailbox. It is
-  routing only: the Mailbox authenticates every call against its own hashes (SHA-256, constant-time
+  routing only (approved by the leader): the Mailbox authenticates every call against its own hashes (SHA-256, constant-time
   compare with `crypto.subtle.timingSafeEqual`). Revoke and reset delete the routing entries too.
 - **Rate limits:** `POST /v1/macs` 10/h per IP and claims 5/h per IP (`Directory` `rl:<bucket>:<ip>`,
   fixed window); 5 tries per code; 60 new drops/h per phone and 2 GB pending per Mac (in the Mailbox).

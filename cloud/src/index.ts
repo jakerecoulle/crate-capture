@@ -4,7 +4,7 @@ import { Directory } from './directory';
 import { Mailbox, json } from './mailbox';
 import {
   B64URL_RE, CODE_RE, E, Err, HOUR, ID_RE, MAX_CHUNKS, MAX_CT_CHUNK, MAX_DROP_BYTES, MAX_META, PAIR_MS, PAIR_TRIES,
-  TAG, UUID7_RE, bearer, cleanName, newCode, newId, newToken, normCode, sha256hex,
+  TAG, UUID7_RE, bearer, cleanName, iso, newCode, newId, newToken, normCode, sha256hex,
 } from './util';
 
 export { Mailbox, Directory };
@@ -91,7 +91,7 @@ async function api(req: Request, env: Env, url: URL, setRoute: (r: string) => vo
         const code = newCode();
         if (!(await dir(env, `code:${code}`).reserve(m[1], expires_at, now))) continue;
         if (!(await mb.setPairing(token, code, expires_at))) return fail(E.unauth());
-        return Response.json({ code: `${code.slice(0, 3)}-${code.slice(3)}`, expires_at }, { status: 201 });
+        return Response.json({ code: `${code.slice(0, 3)}-${code.slice(3)}`, expires_at: iso(expires_at) }, { status: 201 });
       }
       return fail(E.conflict('No free pairing code, try again'));
     }],
