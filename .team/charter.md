@@ -103,3 +103,4 @@ R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
 - 2026-12-30 Relay deployed to https://crate-drop.ncllc.workers.dev (version 96b9edbb); live e2e PASS. Phone PRs #158 #162 #163 #175 merged.
 - 2026-12-30 Iteration 2 DONE: user's real iPhone paired (Home Screen app + in-app QR) and a recording landed in Live first try.
 - 2026-12-30 Contract: a deadline that expires after the clip landed answers WARP_STUCK (clip is in Live), not LIVE_BUSY. PR #177.
+- 2026-12-30 Repo made public: scrubbed full history (no-reply email, no paths, no library titles, no S-KEY weights) at jakerecoulle/crate-capture; original kept as private crate-capture-private. Issue numbers preserved; old PRs are pr-archive placeholders. Local main tracks the public repo; a pre-push hook blocks old history and personal emails.
