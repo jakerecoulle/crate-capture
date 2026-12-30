@@ -9,3 +9,5 @@ dist/
 !.env.example
 *.wav
 !**/fixtures/**/*.wav
+cloud/.assets/
+cloud/.wrangler/
