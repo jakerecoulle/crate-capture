@@ -1,0 +1,106 @@
+# Weekly flaky-test hunt: runs each unit suite many times on a fresh runner and records every test that
+# failed at least once. If any did, it opens one issue labelled `flaky` listing them (test, suite, fails/runs);
+# the daily fixer picks those up. A test that fails every run is a real failure; regular CI catches that.
+name: flaky-hunt
+
+on:
+  schedule:
+    - cron: '41 6 * * 0'   # Sundays, 06:41 UTC
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: 'Runs per suite'
+        default: '15'
+
+permissions:
+  contents: read
+
+jobs:
+  hunt:
+    name: hunt ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [node, extension, cloud, phone]
+    env:
+      RUNS: ${{ inputs.runs || '15' }}
+      SUITE: ${{ matrix.suite }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.suite == 'node' && '22' || '24' }}
+      - name: Install
+        if: matrix.suite != 'node'
+        working-directory: ${{ matrix.suite }}
+        run: |
+          npm ci --no-audit --no-fund
+          if [ "$SUITE" = extension ]; then npx wxt prepare; fi
+          if [ "$SUITE" = cloud ]; then node scripts/prepare-assets.mjs; fi
+      - name: Run ${{ env.RUNS }} times
+        run: |
+          mkdir -p out
+          for i in $(seq 1 "$RUNS"); do
+            if [ "$SUITE" = node ]; then
+              mapfile -t files < <(find device/test scripts -name '*.test.mjs' -type f | sort)
+              node --test --test-reporter=tap "${files[@]}" > "out/run-$i.tap" 2>&1 || true
+              grep -E '^ *not ok [0-9]+ - ' "out/run-$i.tap" | grep -vE ' - (/|device/test|scripts/)' \
+                | sed -E 's/^ *not ok [0-9]+ - //' >> out/fails.txt || true
+            else
+              (cd "$SUITE" && npx vitest run --reporter=json --outputFile="../out/run-$i.json" > /dev/null 2>&1) || true
+              node -e '
+                const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+                for (const f of r.testResults || []) for (const a of f.assertionResults || [])
+                  if (a.status === "failed") console.log(a.fullName);
+              ' "out/run-$i.json" >> out/fails.txt 2>/dev/null || true
+            fi
+          done
+          touch out/fails.txt
+          sort out/fails.txt | uniq -c | sort -rn | awk -v s="$SUITE" -v n="$RUNS" \
+            '{c=$1; $1=""; sub(/^ /,""); printf "%s\t%s\t%d/%d\n", $0, s, c, n}' > "out/flaky-$SUITE.tsv"
+          echo "Failures in $SUITE:"; cat "out/flaky-$SUITE.tsv"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flaky-${{ matrix.suite }}
+          path: out/flaky-${{ matrix.suite }}.tsv
+
+  report:
+    name: report
+    needs: hunt
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: in
+          merge-multiple: true
+      - name: Open an issue if anything flaked
+        run: |
+          cat in/*.tsv 2>/dev/null | awk -F'\t' '{split($3,a,"/"); if (a[1] < a[2]) print}' > flaky.tsv || true
+          if [ ! -s flaky.tsv ]; then echo "No flaky tests this week."; exit 0; fi
+          gh label create flaky -c FBCA04 -d "A test that sometimes fails (found by the weekly hunt)" 2>/dev/null || true
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          {
+            echo "## In plain words"
+            echo "The weekly hunt ran every test suite many times. These tests failed only some of the time,"
+            echo "so they're flaky: usually a timing assumption in the test, not a bug in the app."
+            echo "The daily fixer picks these up."
+            echo
+            echo "| Test | Suite | Failed |"
+            echo "|---|---|---|"
+            awk -F'\t' '{gsub(/\|/,"\\|",$1); printf "| %s | %s | %s |\n", $1, $2, $3}' flaky.tsv
+            echo
+            echo "Run: $run_url"
+          } > body.md
+          gh issue create --title "Flaky tests found ($(date -u +%F))" --label flaky,bug --body-file body.md

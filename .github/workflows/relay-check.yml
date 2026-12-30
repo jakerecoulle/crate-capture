@@ -1,0 +1,64 @@
+# Daily live check of the real relay (crate-drop): pairs a throwaway test Mac and phone, sends an
+# encrypted 2.6 MB drop, checks it arrives and decrypts, then revokes and deletes the test Mac.
+# It uses the same script as the developer check in cloud/DEPLOY.md.
+# On failure it opens (or comments on) one issue labelled `relay-check`; on the next success it closes it.
+name: relay-check
+
+on:
+  schedule:
+    - cron: '17 13 * * *'   # daily, 13:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: relay-check
+  cancel-in-progress: false
+
+jobs:
+  live:
+    name: live relay
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      RELAY_URL: ${{ vars.RELAY_URL || 'https://crate-drop.ncllc.workers.dev' }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: 'Live relay check failing'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: End to end against the live relay
+        id: e2e
+        working-directory: cloud
+        run: |
+          set -o pipefail
+          node test/e2e/run.mjs 2>&1 | tee ../e2e.log
+      - name: Open or update the failure issue
+        if: failure() && steps.e2e.outcome == 'failure'
+        run: |
+          gh label create relay-check -c B60205 -d "The daily live relay check failed" 2>/dev/null || true
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          tail_log=$(tail -n 25 e2e.log | sed 's/^/    /')
+          n=$(gh issue list --label relay-check --state open --json number -q '.[0].number')
+          if [ -n "$n" ]; then
+            gh issue comment "$n" --body "Still failing on $(date -u +%F). Run: $run_url"
+          else
+            printf '%s\n' "## In plain words" \
+              "The daily check of the live phone relay failed, so phone recordings may not reach Live right now." \
+              "It closes itself after the next passing check." "" "Run: $run_url" "" \
+              "<details><summary>Last lines of the check</summary>" "" "$tail_log" "" "</details>" > body.md
+            gh issue create --title "$TITLE" --label relay-check,bug,area:cloud --body-file body.md
+          fi
+      - name: Close the failure issue after a pass
+        if: success()
+        run: |
+          for n in $(gh issue list --label relay-check --state open --json number -q '.[].number'); do
+            gh issue close "$n" --comment "Passing again on $(date -u +%F)."
+          done
