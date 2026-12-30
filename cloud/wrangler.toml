@@ -1,0 +1,41 @@
+# Crate Capture relay (contracts/relay-v1.md). No account needed for dev/tests; see DEPLOY.md.
+name = "crate-drop"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+# Copies ../phone/dist (or the placeholder) into .assets before dev and deploy.
+[build]
+command = "node scripts/prepare-assets.mjs"
+
+# The PWA. The Worker runs first on every request so API routing, CSP and security headers
+# are applied in code (src/index.ts), not by a _headers file in someone else's build output.
+[assets]
+directory = "./.assets"
+binding = "ASSETS"
+run_worker_first = true
+not_found_handling = "single-page-application"
+
+[[durable_objects.bindings]]
+name = "MAILBOX"
+class_name = "Mailbox"
+
+[[durable_objects.bindings]]
+name = "DIRECTORY"
+class_name = "Directory"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Mailbox", "Directory"]
+
+[vars]
+# Origins allowed by CORS besides the Worker's own (comma-separated): the deployed PWA. Local dev and
+# tests are same-origin (127.0.0.1:47905), so they need no entry here.
+ALLOWED_ORIGINS = "https://crate-drop.ncllc.workers.dev"
+
+# Only our own console.log lines (request id, route, status, bytes). Automatic invocation logs are
+# off because they would record URLs and headers.
+[observability]
+enabled = true
+
+[observability.logs]
+invocation_logs = false

@@ -5,7 +5,7 @@ NODE  ?= node
 EXT   := extension
 DEV   := device
 
-.PHONY: help setup doctor doctor-offline build extension device test test-device test-extension e2e
+.PHONY: help setup doctor doctor-offline build extension device test test-device test-extension e2e cloud cloud-test cloud-e2e
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -47,3 +47,12 @@ test-extension: ## Extension vitest (run make extension once first for node_modu
 
 e2e: ## Extension e2e: headless Chromium, muted, against the fake device (ports 47893-47911)
 	cd $(EXT) && npm run e2e
+
+cloud: ## npm ci for the relay Worker (cloud/)
+	cd cloud && npm ci --no-audit --no-fund
+
+cloud-test: ## Relay unit tests (vitest in workerd) + reference crypto tests; run make cloud once first
+	cd cloud && npm test && node --test test/e2e-crypto.test.mjs
+
+cloud-e2e: ## Relay end to end: wrangler dev on 127.0.0.1:47905 + a Node device and phone
+	cd cloud && npm run e2e

@@ -1,0 +1,271 @@
+// Worker: routes the relay HTTP API (contracts/relay-v1.md) to the Durable Objects and serves the
+// PWA from static assets with a strict CSP. Logs carry request id, route, status and bytes only.
+import { Directory } from './directory';
+import { Mailbox, json } from './mailbox';
+import {
+  B64URL_RE, CODE_RE, E, Err, HOUR, ID_RE, MAX_CHUNKS, MAX_CT_CHUNK, MAX_DROP_BYTES, MAX_META, PAIR_MS, PAIR_TRIES,
+  TAG, UUID7_RE, bearer, cleanName, iso, newCode, newId, newToken, normCode, sha256hex,
+} from './util';
+
+export { Mailbox, Directory };
+
+interface Env {
+  MAILBOX: DurableObjectNamespace<Mailbox>;
+  DIRECTORY: DurableObjectNamespace<Directory>;
+  ASSETS: Fetcher;
+  /** Origins allowed by CORS besides the Worker's own, comma-separated. */
+  ALLOWED_ORIGINS?: string;
+}
+
+const MACS_PER_IP_HOUR = 10;
+const CLAIMS_PER_IP_HOUR = PAIR_TRIES;
+
+const CSP = [
+  "default-src 'self'", "script-src 'self'", "style-src 'self'", "img-src 'self' data: blob:",
+  "media-src 'self' blob:", "connect-src 'self'", "worker-src 'self'", "manifest-src 'self'", "font-src 'self'",
+  "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+].join('; ');
+
+const SECURITY: Record<string, string> = {
+  'Content-Security-Policy': CSP,
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'X-Frame-Options': 'DENY',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Permissions-Policy': 'microphone=(self), camera=(), geolocation=(), payment=()',
+  'Strict-Transport-Security': 'max-age=31536000',
+};
+
+const mailbox = (env: Env, macId: string) => env.MAILBOX.get(env.MAILBOX.idFromName(macId));
+const dir = (env: Env, key: string) => env.DIRECTORY.get(env.DIRECTORY.idFromName(key));
+const ip = (req: Request) => req.headers.get('CF-Connecting-IP') ?? 'local';
+const fail = (e: Err) => json(e);
+
+async function body(req: Request): Promise<Record<string, unknown> | null> {
+  const len = Number(req.headers.get('Content-Length') ?? 0);
+  if (len > 4096) return null;
+  try {
+    const t = await req.text();
+    if (t.length > 4096) return null;
+    const v = JSON.parse(t);
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Which Mailbox a token belongs to. Routing only; the Mailbox authenticates the token itself. */
+async function routeToken(env: Env, token: string | null): Promise<string | null> {
+  if (!token) return null;
+  return dir(env, `tok:${await sha256hex(token)}`).route();
+}
+
+type Route = { name: string; run: (m: RegExpExecArray) => Promise<Response> };
+
+async function api(req: Request, env: Env, url: URL, setRoute: (r: string) => void): Promise<Response> {
+  const method = req.method;
+  const path = url.pathname;
+  const now = Date.now();
+  const token = bearer(req);
+
+  const routes: [string, RegExp, Route['run']][] = [
+    ['POST /v1/macs', /^\/v1\/macs$/, async () => {
+      if (!(await dir(env, `rl:macs:${ip(req)}`).hit(MACS_PER_IP_HOUR, HOUR, now))) return fail(E.rate());
+      const b = await body(req);
+      const name = cleanName(b?.name);
+      if (!name) return fail(E.bad('name: 1-64 characters'));
+      const mac_id = newId();
+      const mac_secret = newToken();
+      const h = await sha256hex(mac_secret);
+      await mailbox(env, mac_id).init(mac_id, name, h);
+      await dir(env, `tok:${h}`).setRoute(mac_id);
+      return Response.json({ mac_id, mac_secret }, { status: 201 });
+    }],
+    ['POST /v1/macs/:mac/pairing', /^\/v1\/macs\/([^/]+)\/pairing$/, async (m) => {
+      if (!ID_RE.test(m[1]) || !token) return fail(E.unauth());
+      const mb = mailbox(env, m[1]);
+      if (!(await mb.checkMac(token))) return fail(E.unauth());
+      const expires_at = now + PAIR_MS;
+      for (let k = 0; k < 8; k++) {
+        const code = newCode();
+        if (!(await dir(env, `code:${code}`).reserve(m[1], expires_at, now))) continue;
+        if (!(await mb.setPairing(token, code, expires_at))) return fail(E.unauth());
+        return Response.json({ code: `${code.slice(0, 3)}-${code.slice(3)}`, expires_at: iso(expires_at) }, { status: 201 });
+      }
+      return fail(E.conflict('No free pairing code, try again'));
+    }],
+    ['POST /v1/pair/claim', /^\/v1\/pair\/claim$/, async () => {
+      if (!(await dir(env, `rl:claim:${ip(req)}`).hit(CLAIMS_PER_IP_HOUR, HOUR, now))) return fail(E.rate());
+      const b = await body(req);
+      const code = normCode(b?.code);
+      const phoneName = cleanName(b?.phone_name);
+      if (!b || !phoneName) return fail(E.bad('code and phone_name (1-64 characters) are required'));
+      if (!CODE_RE.test(code)) return fail(E.pairCode());
+      const where = await dir(env, `code:${code}`).attempt(PAIR_TRIES, now);
+      if (where === 'limited') return fail(E.rate('Too many tries for this code'));
+      if (where === 'none') return fail(E.pairCode());
+      const r = await mailbox(env, where.mac_id).claim(code, phoneName);
+      if (!r.ok) return fail(r);
+      await dir(env, `code:${code}`).markUsed();
+      await dir(env, `tok:${r.v.token_hash}`).setRoute(where.mac_id);
+      const { phone_id, phone_token, mac_id, mac_name } = r.v;
+      return Response.json({ phone_id, phone_token, mac_id, mac_name }, { status: 201 });
+    }],
+    ['GET /v1/macs/:mac/phones', /^\/v1\/macs\/([^/]+)\/phones$/, async (m) => {
+      if (!ID_RE.test(m[1]) || !token) return fail(E.unauth());
+      return json(await mailbox(env, m[1]).listPhones(token));
+    }],
+    ['DELETE /v1/macs/:mac/phones/:phone', /^\/v1\/macs\/([^/]+)\/phones\/([^/]+)$/, async (m) => {
+      if (!ID_RE.test(m[1]) || !token) return fail(E.unauth());
+      if (!ID_RE.test(m[2])) return fail(E.notFound());
+      const r = await mailbox(env, m[1]).revokePhone(token, m[2]);
+      if (!r.ok) return fail(r);
+      await dir(env, `tok:${r.v}`).dropRoute();
+      return new Response(null, { status: 204 });
+    }],
+    ['DELETE /v1/macs/:mac', /^\/v1\/macs\/([^/]+)$/, async (m) => {
+      if (!ID_RE.test(m[1]) || !token) return fail(E.unauth());
+      const r = await mailbox(env, m[1]).wipe(token);
+      if (!r.ok) return fail(r);
+      await Promise.all(r.v.map((h) => dir(env, `tok:${h}`).dropRoute()));
+      return new Response(null, { status: 204 });
+    }],
+    ['GET /v1/macs/:mac/socket', /^\/v1\/macs\/([^/]+)\/socket$/, async (m) => {
+      if (!ID_RE.test(m[1]) || !token) return fail(E.unauth());
+      return mailbox(env, m[1]).fetch(req);
+    }],
+    ['PUT /v1/drops/:drop', /^\/v1\/drops\/([^/]+)$/, async (m) => {
+      const mac = await routeToken(env, token);
+      if (!mac) return fail(E.unauth());
+      if (!UUID7_RE.test(m[1])) return fail(E.bad('drop_id must be a UUIDv7'));
+      const meta = req.headers.get('X-Meta') ?? '';
+      const n = Number(req.headers.get('X-Chunks'));
+      const bytes = Number(req.headers.get('X-Bytes'));
+      if (!meta || meta.length > MAX_META || !B64URL_RE.test(meta) || meta.length < 38) return fail(E.bad('X-Meta'));
+      if (!Number.isSafeInteger(n) || n < 1 || !Number.isSafeInteger(bytes) || bytes < 1) return fail(E.bad('X-Chunks and X-Bytes'));
+      if (n > MAX_CHUNKS || bytes > MAX_DROP_BYTES) return fail(E.tooLarge());
+      // Every chunk but the last is exactly 1 MiB + tag; the last is 1..1 MiB of audio + tag.
+      if (bytes <= (n - 1) * MAX_CT_CHUNK + TAG || bytes > n * MAX_CT_CHUNK) return fail(E.bad('X-Bytes does not fit X-Chunks'));
+      return json(await mailbox(env, mac).putDrop(token!, m[1].toLowerCase(), meta, n, bytes));
+    }],
+    ['PUT /v1/drops/:drop/chunks/:i', /^\/v1\/drops\/([^/]+)\/chunks\/(\d{1,3})$/, async (m) => {
+      const mac = await routeToken(env, token);
+      if (!mac) return fail(E.unauth());
+      if (!UUID7_RE.test(m[1])) return fail(E.notFound());
+      const len = Number(req.headers.get('Content-Length') ?? NaN);
+      if (len > MAX_CT_CHUNK) return fail(E.tooLarge());
+      const buf = await readCapped(req, MAX_CT_CHUNK);
+      if (!buf) return fail(E.tooLarge());
+      return json(await mailbox(env, mac).putChunk(token!, m[1].toLowerCase(), Number(m[2]), buf));
+    }],
+    ['POST /v1/drops/:drop/retry', /^\/v1\/drops\/([^/]+)\/retry$/, async (m) => {
+      const mac = await routeToken(env, token);
+      if (!mac) return fail(E.unauth());
+      if (!UUID7_RE.test(m[1])) return fail(E.notFound());
+      return json(await mailbox(env, mac).retry(token!, m[1].toLowerCase()));
+    }],
+    ['GET /v1/drops/:drop', /^\/v1\/drops\/([^/]+)$/, async (m) => {
+      const mac = await routeToken(env, token);
+      if (!mac) return fail(E.unauth());
+      if (!UUID7_RE.test(m[1])) return fail(E.notFound());
+      return json(await mailbox(env, mac).getDrop(token!, m[1].toLowerCase()));
+    }],
+    ['GET /v1/drops/:drop/chunks/:i', /^\/v1\/drops\/([^/]+)\/chunks\/(\d{1,3})$/, async (m) => {
+      const mac = await routeToken(env, token);
+      if (!mac) return fail(E.unauth());
+      if (!UUID7_RE.test(m[1])) return fail(E.notFound());
+      const r = await mailbox(env, mac).getChunk(token!, m[1].toLowerCase(), Number(m[2]));
+      if (!r.ok) return fail(r);
+      return new Response(r.v, { headers: { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' } });
+    }],
+  ];
+
+  let pathMatched = false;
+  for (const [name, re, run] of routes) {
+    const m = re.exec(path);
+    if (!m) continue;
+    pathMatched = true;
+    if (!name.startsWith(`${method} `)) continue;
+    setRoute(name);
+    return run(m);
+  }
+  return pathMatched ? Response.json({ code: 'BAD_REQUEST', message: 'Method not allowed' }, { status: 405 }) : fail(E.notFound());
+}
+
+/** Reads a body up to `max` bytes; null if it is larger. */
+async function readCapped(req: Request, max: number): Promise<ArrayBuffer | null> {
+  if (!req.body) return new ArrayBuffer(0);
+  const reader = req.body.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel();
+      return null;
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(total);
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.byteLength;
+  }
+  return out.buffer;
+}
+
+function allowedOrigin(req: Request, env: Env, url: URL): string | null {
+  const origin = req.headers.get('Origin');
+  if (!origin) return null;
+  const allowed = new Set([url.origin, ...(env.ALLOWED_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean)]);
+  return allowed.has(origin) ? origin : null;
+}
+
+function withHeaders(res: Response, cors: string | null, api: boolean): Response {
+  if (res.status === 101) return res; // WebSocket upgrade: leave it alone
+  const out = new Response(res.body, res);
+  for (const [k, v] of Object.entries(SECURITY)) out.headers.set(k, v);
+  if (api) out.headers.set('Cache-Control', 'no-store');
+  if (cors) {
+    out.headers.set('Access-Control-Allow-Origin', cors);
+    out.headers.append('Vary', 'Origin');
+  }
+  return out;
+}
+
+export default {
+  async fetch(req: Request, env: Env): Promise<Response> {
+    const rid = req.headers.get('cf-ray') ?? crypto.randomUUID();
+    const url = new URL(req.url);
+    const isApi = url.pathname === '/v1' || url.pathname.startsWith('/v1/');
+    let route = isApi ? 'api:unknown' : 'assets';
+    const cors = isApi ? allowedOrigin(req, env, url) : null;
+    let res: Response;
+    try {
+      if (isApi && req.method === 'OPTIONS') {
+        // Preflight: answered only for the PWA's own origin (and configured dev origins).
+        route = 'OPTIONS /v1/*';
+        res = new Response(null, { status: 204 });
+        if (cors) {
+          res.headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE');
+          res.headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Meta, X-Chunks, X-Bytes');
+          res.headers.set('Access-Control-Max-Age', '600');
+        }
+      } else if (isApi) {
+        res = await api(req, env, url, (r) => (route = r));
+      } else {
+        res = await env.ASSETS.fetch(req);
+      }
+    } catch {
+      res = Response.json({ code: 'INTERNAL', message: 'Something went wrong' }, { status: 500 });
+    }
+    res = withHeaders(res, cors, isApi);
+    // Never bodies, tokens, names or ids: request id, route template, status and byte counts only.
+    console.log(JSON.stringify({ rid, route, status: res.status, in: Number(req.headers.get('Content-Length') ?? 0), out: Number(res.headers.get('Content-Length') ?? 0) }));
+    return res;
+  },
+} satisfies ExportedHandler<Env>;
