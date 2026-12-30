@@ -412,3 +412,11 @@ test("#151 L7: drop while Arrangement-recording -> waits (RECORDING, nothing tou
   assert.equal(JSON.stringify(Object.fromEntries(Object.entries(take).filter(([k]) => k !== "track"))), takeAtStop, "the take is byte-for-byte untouched");
   assert.ok(!w.fake.calls.some((c) => c.id === armed.id || c.id === take.id));
 });
+
+test("#208: a trailing audio extension is dropped from the name (no 'tone.wav.wav')", () => {
+  assert.equal(friendlyName("tone.wav"), "tone");
+  assert.equal(friendlyName("Mix Final.AIFF"), "Mix Final");
+  assert.equal(friendlyName("song.mp3 "), "song");
+  assert.equal(friendlyName("My.Track.Name"), "My.Track.Name");
+  assert.equal(friendlyName("x.flac"), "x");
+});

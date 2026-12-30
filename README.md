@@ -12,7 +12,7 @@ audio track at the playhead. It's unwarped and trimmed, ready to chop.**
 ```
 
 - **One key:** ⌃⇧S starts recording a tab, ⌃⇧S again stops it, and the clip is in your set.
-- **Lands where you expect:** at the playhead, or exactly where you hit record if Live is playing. One ⌘Z undoes it.
+- **Lands where you expect:** at the playhead, or exactly where you hit record if Live is playing. ⌘Z undoes it.
 - **Phone to Live:** an installable web app. Record, tap Send, and it appears in Live. Recordings are end-to-end
   encrypted and wait up to 7 days if your Mac is asleep.
 - **Private:** Chrome captures never leave your Mac. The relay only ever sees encrypted chunks.

@@ -26,6 +26,8 @@ export function friendlyName(title) {
   let s = String(title ?? "").normalize("NFC");
   s = s.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/[\/\\:*?"<>|]/g, "-").replace(/\s+/g, " ").trim();
   s = s.replace(/^[.\s-]+/, "").replace(/[.\s]+$/, "");
+  // #208: a window or tab showing an audio file ("tone.wav") would become "tone.wav.wav"
+  s = s.replace(/\.(wav|wave|aiff?|mp3|m4a|aac|flac|ogg|opus|caf)$/i, "").replace(/[.\s]+$/, "");
   const cps = Array.from(s);
   if (cps.length > 100) s = cps.slice(0, 100).join("").trim();
   while (Buffer.byteLength(s + ".wav") > 240) s = Array.from(s).slice(0, -1).join("");

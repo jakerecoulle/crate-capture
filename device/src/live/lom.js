@@ -368,8 +368,11 @@ var HANDLERS = {
         var c = api("id " + ex.clipId);
         if (!ex.unwarpSet) {
             checkDeadline(ex);   // the re-asks below belong to this same op and are not checked again
-            mutSet(ex, "clip", c, "warping", 0);
-            mutSet(ex, "clip", c, "looping", 0);
+            // #207: each write is its own undo step in Live, and Live cannot group them with the insert
+            // (no begin_undo_step in Live 12). Write only what Live actually turned on, so a clip Live did not
+            // auto-warp is removed with a single undo.
+            if (num(c.get("warping")) !== 0) { mutSet(ex, "clip", c, "warping", 0); }
+            if (num(c.get("looping")) !== 0) { mutSet(ex, "clip", c, "looping", 0); }
             ex.unwarpSet = true;
         }
         if (num(c.get("warping")) === 0 && num(c.get("looping")) === 0) { return; }
@@ -377,8 +380,8 @@ var HANDLERS = {
             fail("WARP_STUCK", "warping " + num(c.get("warping")) + " looping " + num(c.get("looping")) + " after " + (UNWARP_RETRIES * UNWARP_RETRY_MS) + " ms");
         }
         if (ex.unwarpTries === 1 || ex.unwarpTries === 5) {   // Live may take the first set late: ask once more
-            mutSet(ex, "clip", c, "warping", 0);
-            mutSet(ex, "clip", c, "looping", 0);
+            if (num(c.get("warping")) !== 0) { mutSet(ex, "clip", c, "warping", 0); }
+            if (num(c.get("looping")) !== 0) { mutSet(ex, "clip", c, "looping", 0); }
         }
         return { waitMs: UNWARP_RETRY_MS };
     },

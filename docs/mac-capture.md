@@ -144,7 +144,7 @@ Real capture needs the permission and a playing app, so it is not in CI. Keep it
 4. Play something in Music or Spotify (muted output), click it, press **⌃⌥S**. Grant **Screen & System Audio
    Recording** when asked, reopen Mac Capture, press **⌃⌥S** again.
 5. Wait ~5 s, press **⌃⌥S**. ✓ Status says "In Live: track N, bar M"; a new unwarped track named after the
-   window title is in the set; one ⌘Z removes it.
+   window title is in the set; ⌘Z removes it (twice if Live auto-warped the clip, #207).
 6. Quit Live, record another take. ✓ "Live isn't open — saved". Reopen Live. ✓ It lands within ~5 s.
 7. **Record app ▸ Music** while another app is in front. ✓ Only Music's sound is in the clip.
 8. Let a take run past 5:00. ✓ It stops by itself, "(stopped at 5:00)", and lands.

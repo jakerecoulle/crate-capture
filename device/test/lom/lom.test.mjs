@@ -50,6 +50,17 @@ test("position 'playhead' = current_song_time at insert; clamped to [0, 1576800]
   assert.equal(run(f3, insertReq(9e9)).res.readback.start_beat, 1576800);
 });
 
+test("#207: no warping/looping write when Live did not auto-warp (each write is its own undo step)", () => {
+  const off = new FakeLive({ files, autoWarp: false, initialLooping: 0 });
+  const a = run(off, insertReq());
+  assert.equal(a.res.status, "ok");
+  const sets = (f) => f.mutations().filter((m) => m.kind === "set" && (m.name === "warping" || m.name === "looping"));
+  assert.deepEqual(sets(off), [], "no clip writes: a single undo removes the insert");
+  const on = new FakeLive({ files, autoWarp: true, initialLooping: 0 });
+  assert.equal(run(on, insertReq()).res.readback.warping, 0);
+  assert.deepEqual(sets(on).map((m) => m.name), ["warping"], "only the property Live turned on");
+});
+
 test("auto-warp from prefs is undone; warping that never clears -> WARP_STUCK, clip kept, track not flagged", () => {
   const ok = run(new FakeLive({ files, autoWarp: true, warpingDelayMs: 300 }), insertReq());
   assert.equal(ok.res.status, "ok");

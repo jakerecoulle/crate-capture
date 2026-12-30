@@ -127,7 +127,7 @@
 <text x="863" y="302" fill="#ECE9E2" font-size="14" font-weight="700" text-anchor="middle">new audio track</text>
 <text x="863" y="322" fill="#8B909A" font-size="12" text-anchor="middle">clip at the playhead</text>
 <text x="863" y="339" fill="#8B909A" font-size="12" text-anchor="middle">unwarped, trimmed</text>
-<text x="863" y="356" fill="#8B909A" font-size="12" text-anchor="middle">one ⌘Z undoes it</text>
+<text x="863" y="356" fill="#8B909A" font-size="12" text-anchor="middle">⌘Z undoes it</text>
 <rect x="802" y="380" width="122" height="58" rx="6" fill="#14161A"/>
 <text x="814" y="404" fill="#FFB21E" font-size="12.5" font-weight="700">✓ On track 7</text>
 <text x="814" y="424" fill="#8B909A" font-size="12">at bar 33</text>
