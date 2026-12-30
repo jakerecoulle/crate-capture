@@ -17,7 +17,7 @@ const ALLOW_HEADERS = "Content-Type, X-Drop-Id, X-Drop-Name, X-Drop-Source, X-Dr
 
 export class PortInUseError extends Error {
   constructor(port) {
-    super("Already running on another track — remove this one.");
+    super(`Port ${port} busy: another Crate Capture or app. Run make doctor.`);
     this.code = "PORT_IN_USE"; this.port = port;
   }
 }
