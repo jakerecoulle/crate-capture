@@ -144,12 +144,14 @@ footer{color:var(--silk);font-size:14px}
 <section class="band" id="update">
   <div class="wrap cols">
     <div>
-      <h2>Update</h2>
+      <h2>Updating</h2>
+      <p>When a new version is out, the device's status line says <b>Update available</b> and the Chrome popup shows <b>Update available — Download</b>.</p>
       <ol>
         <li>Download the latest zip from <a href="https://github.com/jakerecoulle/crate-capture/releases/latest">github.com/jakerecoulle/crate-capture/releases/latest</a>.</li>
         <li>Replace the folder in <code>~/Music/Crate Capture</code> with the new one. Live's browser keeps working because the path stays the same.</li>
-        <li>Click the reload arrow on Crate Capture in <code>chrome://extensions</code>, and re-add the device in Live (or reopen the set).</li>
+        <li>Click the reload arrow on Crate Capture in <code>chrome://extensions</code>, then remove the device in Live and add it again (or reopen the set).</li>
       </ol>
+      <p class="muted">The device checks for a new release at start and once a day, with no account and no tracking. To turn it off, put <code>{"update_check": false}</code> in <code>~/Library/Application Support/CrateCapture/config.json</code>.</p>
     </div>
     <div>
       <h2>Remove</h2>
