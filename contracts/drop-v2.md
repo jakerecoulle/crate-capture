@@ -96,3 +96,27 @@ Every error body is `{id, code, message, fix}`. The extension shows an unknown c
   - A track made before the deadline but left without a clip is flagged "? capture failed" (red, never deleted), as for `CLIP_CREATE_FAILED`, the answer is `LIVE_BUSY`, and the retry reuses that track.
   - If the deadline passes after the clip landed but before it was unwarped, the answer is `WARP_STUCK` (the clip is in Live, stored), not `LIVE_BUSY`.
   - So a `LIVE_BUSY` answer is not followed by a late clip, unless one single Live call runs longer than the 5 s grace.
+
+### Native helper: Mac Capture (leader ruling 2026-12-30, #203)
+A native client (today only Mac Capture, `mac/`) uses the same endpoints and body as the extension. It has no
+Origin, so it proves itself with a per-install secret instead. Design: `docs/mac-capture.md`.
+- **The secret.** At start the device writes `~/Library/Application Support/CrateCapture/helper-token`: 64 lowercase
+  hex chars (32 random bytes) and a newline, mode `0600`, folder created `0700`. It is created once and kept. A file
+  with wider permissions is tightened to `0600`; a damaged one is replaced; a symlink is refused (the helper path stays off).
+- **The header.** The helper sends `X-Crate-Helper-Token: <token>` and **no `Origin`**, on every request.
+- **Checks, in order** (`checkRequest` in `server.mjs`):
+  1. `Host` must be exactly `127.0.0.1:47823`, as before (DNS rebinding).
+  2. If `X-Crate-Helper-Token` is present: an `Origin` of any kind → `403 FORBIDDEN`; a device without a token →
+     `403`; a value that is not this install's token (constant-time compare) → `403`. Otherwise accepted.
+  3. Without the header, the Origin rules above are unchanged (POST still needs an extension Origin).
+- **`X-Drop-Source: mac`** is accepted only on the helper path, and the helper path accepts only `mac`
+  (anything else → `400 BAD_REQUEST`).
+- No CORS: helper answers carry no `Access-Control-Allow-Origin`, and the preflight's allowed headers do not
+  include `X-Crate-Helper-Token`, so a web page can never send it.
+- **Position and staleness:** a `mac` drop follows the Chrome rule: `X-Drop-At` (the song beats at Record, sent
+  when Live was playing) or the playhead. Like Chrome it is never held as `waiting` for being old; the helper's own
+  outbox does not auto-send takes older than 10 minutes.
+- Everything else is unchanged: 16-bit (or any supported) WAV body, `X-Drop-Id` UUIDv7 idempotency, the 200 MB
+  cap, the 5:00 `TOO_LONG` limit after the device-side silence trim, error bodies and retry storage.
+- Threat model: the token keeps out web pages and other users on the Mac. Any process running as the same user
+  can read it, as it could already drive Live; that is accepted.

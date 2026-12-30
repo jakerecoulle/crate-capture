@@ -31,6 +31,13 @@ You need a Mac, Ableton Live 12 Suite (or Standard + Max for Live), and Chrome. 
 The phone works out of the box. **[Read the user guide →](GUIDE.md)** It covers use, the phone, and what every
 message means.
 
+## Capture from any app
+
+**Mac Capture.app** (in the zip, macOS 13+) records any Mac app: Spotify, Music, a browser, anything. Press
+**⌃⌥S** in the app, press it again to stop, and the clip lands in Live like a Chrome capture. It's not notarised, so
+the first open needs **Open Anyway** once, then allow **Screen & System Audio Recording**. Steps for each macOS:
+[GUIDE.md](GUIDE.md#from-any-mac-app). Or build it yourself with `make mac-capture`. Design: [docs/mac-capture.md](docs/mac-capture.md).
+
 ## How it works
 
 ![How Crate Capture gets audio into Live: Chrome tab to extension to the Max for Live device over localhost, and phone to an encrypted Cloudflare relay to the device over a WebSocket, then the Live Object Model adds a new track at the playhead](docs/architecture.svg)
@@ -51,6 +58,7 @@ Phone web app ──E2E-encrypted chunks──► Cloudflare Worker + Durable Ob
 | `extension/` | Chrome MV3 extension (WXT, TypeScript): tab capture, an outbox, and a popup with status |
 | `device/` | Max for Live device: a Node server on `127.0.0.1:47823`, silence trim, and `lom.js`, which inserts the clip through the Live Object Model |
 | `cloud/` | Relay: a Cloudflare Worker with one Durable Object mailbox per Mac. It has rate limits and caps, and serves the phone app |
+| `mac/` | Mac Capture: a Swift menu-bar app that records one app with ScreenCaptureKit and sends it to the device |
 | `phone/` | Installable web app (PWA): QR pairing, recording, AES-256-GCM encryption, and chunked upload |
 | `contracts/` | The HTTP and relay contracts, with every error code |
 | `docs/` | The user guide page, Live API notes, the architecture diagram, and [how this was built](docs/how-it-was-built.md) |
@@ -65,6 +73,7 @@ To build from source: clone this repo, run `make setup`, and follow [SETUP.md](S
 make test       # device + setup node tests, extension vitest
 make e2e        # extension e2e (headless Chromium, muted, fake device)
 make cloud-test # relay tests (workerd)
+make mac-test   # Mac Capture swift tests (needs Xcode); make mac-capture builds the .app
 make release    # dist/CrateCapture-<version>.zip, then make release-check runs the zip's device
 make help
 ```

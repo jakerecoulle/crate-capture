@@ -31,7 +31,7 @@ public enum HelperToken {
   public static let header = "X-Crate-Helper-Token"
 
   public enum Failure: Error, Equatable {
-    /** the device (2.4 or newer) has not run on this Mac yet */
+    /** the device (this release or newer) has not run on this Mac yet */
     case missing
     case unreadable(String)
     case malformed

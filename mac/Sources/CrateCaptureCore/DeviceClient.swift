@@ -115,7 +115,7 @@ public final class DeviceClient: DropSender, @unchecked Sendable {
     let tok: String
     do { tok = try token() } catch {
       return .offline(DropError(code: "NO_TOKEN", message: "Crate Capture in Live hasn't started on this Mac yet.",
-                                fix: "Open Live with the Crate Capture device (2.4 or newer) on a track, then Retry."))
+                                fix: "Open Live with the latest Crate Capture device on a track, then Send again."))
     }
     guard FileManager.default.fileExists(atPath: wavFile.path) else {
       return .error(DropError(code: "AUDIO_MISSING", message: "The audio is no longer in the outbox."), status: nil)
