@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crate Capture {{VERSION}}: Start Here</title>
+<!-- Offline install guide shipped in the release zip (#180). No network: system fonts, no scripts. Same look as docs/guide.html. -->
+<style>
+:root{color-scheme:dark;--chassis:#1A1C21;--panel:#23262D;--panel2:#2A2E36;--recess:#14161A;--amber:#FFB21E;--paper:#ECE9E2;--silk:#8B909A}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--chassis);color:var(--paper);font:16px/1.6 system-ui,-apple-system,"Helvetica Neue",sans-serif}
+a{color:var(--amber)}
+.band{padding-block:clamp(24px,4vw,48px);padding-inline:max(5vw,16px)}
+.wrap{max-width:960px;margin:0 auto}
+h1{font-size:clamp(32px,5vw,48px);line-height:1.05;margin:0 0 12px;font-weight:700}
+h2{font-size:clamp(22px,3vw,30px);line-height:1.1;margin:0 0 16px;font-weight:700}
+h3{font-size:18px;margin:20px 0 8px;color:var(--amber);font-weight:500}
+p{max-width:68ch;margin:0 0 12px}
+.lede{font-size:18px;max-width:56ch}
+.muted{color:var(--silk)}
+.alt{background:var(--panel)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px}
+.card{background:var(--panel2);border-radius:14px;padding:14px 16px}
+.alt .card{background:var(--chassis)}
+.card b{display:block;font-weight:500;margin-bottom:4px}
+.card span{color:var(--silk);font-size:15px}
+ol{padding-left:22px;margin:0 0 12px;max-width:70ch}
+li{margin:6px 0}
+.steps{display:grid;gap:10px;margin:8px 0 14px}
+.step{display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;align-items:start;background:var(--panel2);border-radius:12px;padding:12px}
+.alt .step{background:var(--chassis)}
+.n{width:36px;height:36px;border-radius:50%;background:var(--amber);color:#1A1C21;display:grid;place-items:center;font-weight:700}
+.tip{border-left:3px solid var(--amber);padding:8px 14px;background:var(--panel2);border-radius:0 10px 10px 0;max-width:70ch;margin:12px 0}
+.alt .tip{background:var(--chassis)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:clamp(18px,3vw,40px)}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:10px;border-bottom:1px solid #34383F;vertical-align:top}
+th{color:var(--silk);font-weight:500;font-size:14px}
+td:first-child{color:var(--amber)}
+kbd{font:500 14px ui-monospace,Menlo,monospace;background:var(--recess);border:1px solid #3a3e46;border-bottom-width:3px;border-radius:6px;padding:1px 7px}
+code{font:14px ui-monospace,Menlo,monospace;background:var(--recess);padding:1px 6px;border-radius:5px;overflow-wrap:anywhere}
+footer{color:var(--silk);font-size:14px}
+</style>
+</head>
+<body>
+
+<header class="band">
+  <div class="wrap">
+    <h1>Crate Capture</h1>
+    <p class="lede">Grab any sound playing in Chrome, or record one on your phone, and it lands in your Ableton Live set as a new audio track at the playhead. Unwarped and trimmed, ready to chop.</p>
+    <p class="muted">Version {{VERSION}} · Install takes about 5 minutes. No Terminal needed.</p>
+  </div>
+</header>
+
+<section class="band alt" id="need">
+  <div class="wrap">
+    <h2>What you need</h2>
+    <div class="grid">
+      <div class="card"><b>A Mac</b><span>Any Mac that runs Live 12</span></div>
+      <div class="card"><b>Ableton Live 12</b><span>Suite, or Standard plus the Max for Live add-on</span></div>
+      <div class="card"><b>Google Chrome</b><span>For grabbing audio from tabs</span></div>
+      <div class="card"><b>A phone (optional)</b><span>iPhone or Android, for recording anywhere</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="install">
+  <div class="wrap">
+    <h2>Install in 3 steps</h2>
+    <div class="steps">
+      <div class="step"><div class="n">1</div><div><b>Move this folder to your Music folder</b>
+        <ol><li>In Finder, drag the whole <b>Crate Capture</b> folder (the one holding this page) out of Downloads into your <b>Music</b> folder, so it is <code>~/Music/Crate Capture</code>.</li>
+        <li>Keep the files inside together: the device needs the files next to it.</li></ol></div></div>
+      <div class="step"><div class="n">2</div><div><b>Load the extension in Chrome</b>
+        <ol><li>Go to <code>chrome://extensions</code> and turn on <b>Developer mode</b> (top right).</li>
+        <li>Click <b>Load unpacked</b> and pick <code>Music ▸ Crate Capture ▸ Chrome Extension</code>.</li>
+        <li>Pin Crate Capture to the toolbar (puzzle-piece menu, then the pin).</li></ol></div></div>
+      <div class="step"><div class="n">3</div><div><b>Add the device in Live</b>
+        <ol><li>In Live's browser (the sidebar), under <b>Places</b>, click <b>Add Folder…</b> and pick <code>Music ▸ Crate Capture</code>. Now it is always in Live's sidebar.</li>
+        <li>Open <b>Crate Capture ▸ Ableton Device</b> there and drag <b>CrateCapture.amxd</b> onto any audio track (or the Main track).</li>
+        <li>After a few seconds the device says <b>Live is listening</b>.</li></ol></div></div>
+    </div>
+    <p class="tip"><b>Have it in every new set:</b> open a fresh set, put the device on a track (or the Main track), then choose <b>Settings ▸ File &amp; Folder ▸ Save Current Set as Default</b>. Sets you already have still need the device added once.</p>
+    <p class="muted">Please don't copy the device into Ableton's User Library: it needs its files next to it, and the Places folder keeps updates simple.</p>
+  </div>
+</section>
+
+<section class="band alt" id="use">
+  <div class="wrap cols">
+    <div>
+      <h2>From Chrome</h2>
+      <ol>
+        <li>Play something in a tab: YouTube, Bandcamp, a sample site, anything.</li>
+        <li>Press <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>S</kbd> (Control + Shift + S). The icon shows a red <b>REC</b>.</li>
+        <li>Press it again to stop.</li>
+        <li>A new track appears in Live at the playhead, named after the tab.</li>
+      </ol>
+      <p class="muted">Up to 5 minutes per take. Silence at the start and end is trimmed. One <kbd>⌘</kbd> <kbd>Z</kbd> undoes the insert.</p>
+    </div>
+    <div id="phone">
+      <h2>From your phone</h2>
+      <p>Works out of the box. Pair once:</p>
+      <ol>
+        <li>In Live, click <b>Pair a phone</b> on the device. A QR code opens in your browser.</li>
+        <li>Scan it with your phone camera.</li>
+        <li><b>iPhone:</b> tap <b>Share ▸ Add to Home Screen</b>, open <b>Crate Drop</b> from the home screen, tap <b>Pair</b> and scan the QR again.<br><b>Android:</b> tap <b>Install app</b> when Chrome offers it.</li>
+      </ol>
+      <p>Then: open Crate Drop, tap <b>Record</b>, then <b>Send</b>. The phone shows <b>On track 7 · bar 33 ✓</b> once it's in Live.</p>
+      <p class="muted">Mac asleep or Live closed? The recording waits up to 7 days and drops in when Live opens with the device.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="help">
+  <div class="wrap">
+    <h2>If something's off</h2>
+    <table>
+      <thead><tr><th>You see</th><th>Do this</th></tr></thead>
+      <tbody>
+        <tr><td>Chrome says "Manifest file is missing"</td><td>You picked the wrong folder. Pick the <b>Chrome Extension</b> folder itself.</td></tr>
+        <tr><td>The device stays blank or says "Couldn't start"</td><td>The device lost its files. Make sure the whole <b>Ableton Device</b> folder is in <code>~/Music/Crate Capture</code>, then delete the device and drag it in again from Places.</td></tr>
+        <tr><td>Device says "Port 47823 busy"</td><td>You have two Crate Capture devices open. Delete one.</td></tr>
+        <tr><td>Popup says "Live isn't listening"</td><td>Open Live and add the device to any track.</td></tr>
+        <tr><td>"Live didn't answer."</td><td>Close any open dialog in Live, then Retry.</td></tr>
+        <tr><td>"That was silent — nothing was added."</td><td>Make sure the tab is playing and not muted, then record again.</td></tr>
+        <tr><td>"Placed, but Live warped it."</td><td>Turn Warp off on that clip.</td></tr>
+        <tr><td>⌃⇧S does nothing</td><td>Another app owns the shortcut. Change it at <code>chrome://extensions/shortcuts</code>, or click the toolbar icon.</td></tr>
+        <tr><td>Device says "Phone: offline (retrying)"</td><td>The Mac can't reach the internet. Chrome captures still work; phone drops wait.</td></tr>
+      </tbody>
+    </table>
+    <p class="muted" style="margin-top:14px">The device writes a log to <code>~/Library/Application Support/CrateCapture/device.log</code>. Include it if you report a problem.</p>
+    <p class="muted">Don't want the phone feature? Put <code>{"relay_url": "off"}</code> in <code>~/Library/Application Support/CrateCapture/config.json</code> and re-add the device.</p>
+  </div>
+</section>
+
+<section class="band alt" id="privacy">
+  <div class="wrap grid">
+    <div class="card"><b>Chrome captures</b><span>Never leave your Mac.</span></div>
+    <div class="card"><b>Phone recordings</b><span>Encrypted on your phone; only your Mac can decrypt them. The relay deletes them once delivered, or after 7 days.</span></div>
+    <div class="card"><b>Lost your phone?</b><span>Hit Revoke on the Pair page.</span></div>
+  </div>
+</section>
+
+<section class="band" id="update">
+  <div class="wrap cols">
+    <div>
+      <h2>Update</h2>
+      <ol>
+        <li>Download the latest zip from <a href="https://github.com/jakerecoulle/crate-capture/releases/latest">github.com/jakerecoulle/crate-capture/releases/latest</a>.</li>
+        <li>Replace the folder in <code>~/Music/Crate Capture</code> with the new one. Live's browser keeps working because the path stays the same.</li>
+        <li>Click the reload arrow on Crate Capture in <code>chrome://extensions</code>, and re-add the device in Live (or reopen the set).</li>
+      </ol>
+    </div>
+    <div>
+      <h2>Remove</h2>
+      <p>Delete the device from your sets, remove the extension in <code>chrome://extensions</code>, remove the folder from Places, and delete <code>~/Music/Crate Capture</code>. Your captured audio stays in <code>~/Music/crate-capture/</code>.</p>
+    </div>
+  </div>
+</section>
+
+<footer class="band"><div class="wrap">Crate Capture {{VERSION}} · open source (MIT, see LICENSE) · <a href="https://github.com/jakerecoulle/crate-capture">github.com/jakerecoulle/crate-capture</a></div></footer>
+</body>
+</html>
