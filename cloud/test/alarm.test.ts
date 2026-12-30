@@ -65,4 +65,20 @@ describe('expiry alarm', () => {
     await runDurableObjectAlarm(mb(mac.mac_id));
     expect(await sql(mac.mac_id, 'SELECT * FROM drops')).toEqual([]);
   });
+
+  it('a retryable failure expires with its drop: chunks deleted, state expired', async () => {
+    const mac = await newMac();
+    const { phone_token: t } = await pairPhone(mac);
+    const sock = await openSocket(mac);
+    const id = uuid7();
+    await uploadAll(t, id, fakeChunks(1, 10));
+    await sock.next('drop');
+    sock.send({ t: 'ack', drop_id: id, result: { status: 'failed', code: 'LIVE_BUSY', retryable: true } });
+    await sock.none(100);
+    await sql(mac.mac_id, 'UPDATE drops SET expires_at = ? WHERE drop_id = ?', Date.now() - 1, id);
+    await runDurableObjectAlarm(mb(mac.mac_id));
+    expect(await (await call('GET', `/v1/drops/${id}`, { token: t })).json()).toMatchObject({ state: 'expired' });
+    expect(await sql(mac.mac_id, 'SELECT i FROM chunks')).toEqual([]);
+    expect((await call('POST', `/v1/drops/${id}/retry`, { token: t })).status).toBe(409);
+  });
 });

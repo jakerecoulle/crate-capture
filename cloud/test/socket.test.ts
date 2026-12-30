@@ -31,7 +31,7 @@ describe('websocket', () => {
     const chunks = fakeChunks(2, 300);
     const meta = await uploadAll(t, id, chunks);
     const push = await sock.next('drop');
-    expect(push).toEqual({ t: 'drop', drop_id: id, n: 2, bytes: chunks[0].byteLength + chunks[1].byteLength, meta, created_at: expect.any(Number) });
+    expect(push).toEqual({ t: 'drop', drop_id: id, n: 2, bytes: chunks[0].byteLength + chunks[1].byteLength, meta, created_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/) });
     expect(await (await call('GET', `/v1/drops/${id}`, { token: t })).json()).toEqual({ drop_id: id, state: 'delivering', mac_online: true });
 
     sock.send({ t: 'ack', drop_id: id, result: { status: 'placed', track_number: 7, track_name: 'Secret Song', bar: 33 } });
@@ -124,7 +124,7 @@ describe('websocket', () => {
     sock.send({ t: 'ack', drop_id: id, result: { status: 'failed', code: 'BAD_AUDIO', message: "Couldn't read that audio" } });
     await sock.none(100);
     expect(await (await call('GET', `/v1/drops/${id}`, { token: t })).json()).toMatchObject({
-      state: 'failed', result: { status: 'failed', code: 'BAD_AUDIO', message: "Couldn't read that audio" },
+      state: 'failed', result: { status: 'failed', code: 'BAD_AUDIO', message: "Couldn't read that audio", retryable: false },
     });
     // a late duplicate ack cannot change a final state
     sock.send({ t: 'ack', drop_id: id, result: { status: 'placed', track_number: 1 } });

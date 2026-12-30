@@ -129,13 +129,23 @@ async function main() {
     assert.equal(push.n, enc.n);
     assert.equal(push.bytes, enc.bytes);
     assert.equal(push.meta, enc.meta);
+    assert.match(push.created_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/); // ISO 8601 UTC with ms
     assert.deepEqual(await ok(await api('GET', `/v1/drops/${dropId}`, { token: phone.phone_token })), { drop_id: dropId, state: 'delivering', mac_online: true });
     const got = [];
     for (let i = 0; i < push.n; i++) got.push(Buffer.from(await ok(await api('GET', `/v1/drops/${dropId}/chunks/${i}`, { token: mac.mac_secret }))));
     const { meta, audio: back } = decryptDrop(kE2e, dropId, push.meta, got);
     assert.equal(meta.title, 'Voice memo 12');
+    assert.match(meta.created_at, /Z$/);
     assert.equal(meta.bytes, audio.length);
     assert.ok(back.equals(audio), 'decrypted audio matches');
+
+    step('device acks a retryable failure; phone retries; device gets it again');
+    dev.send({ t: 'ack', drop_id: dropId, result: { status: 'failed', code: 'LIVE_BUSY', message: 'Live is busy', retryable: true } });
+    for (let k = 0; k < 50 && (await ok(await api('GET', `/v1/drops/${dropId}`, { token: phone.phone_token }))).state !== 'failed'; k++) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.equal((await ok(await api('POST', `/v1/drops/${dropId}/retry`, { token: phone.phone_token }))).state, 'delivering');
+    assert.equal((await dev.next('drop')).drop_id, dropId);
 
     step('device acks placed; phone sees track and bar, chunks are gone');
     dev.send({ t: 'ack', drop_id: dropId, result: { status: 'placed', track_number: 7, track_name: 'Voice memo 12', bar: 33 } });

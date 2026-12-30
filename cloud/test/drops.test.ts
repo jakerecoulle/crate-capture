@@ -1,6 +1,6 @@
 import { env, runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { CT, call, fakeChunks, fakeMeta, newMac, pairPhone, startDrop, uploadAll, uuid7 } from './helpers';
+import { CT, call, fakeChunks, fakeMeta, newMac, openSocket, pairPhone, startDrop, uploadAll, uuid7 } from './helpers';
 
 const mb = (macId: string) => env.MAILBOX.get(env.MAILBOX.idFromName(macId));
 export const sql = (macId: string, q: string, ...args: unknown[]) =>
@@ -129,20 +129,73 @@ describe('caps', () => {
   });
 });
 
-describe('retry', () => {
-  it('only a failed drop; it goes back to uploading with nothing stored and re-uploads under the same id', async () => {
+describe('retry (leader ruling 1)', () => {
+  async function failedDrop(retryable: boolean) {
     const { mac, t } = await setup();
+    const sock = await openSocket(mac);
     const id = uuid7();
-    const chunks = fakeChunks(1, 100);
-    await uploadAll(t, id, chunks);
+    const chunks = fakeChunks(2, 100);
+    const meta = await uploadAll(t, id, chunks);
+    await sock.next('drop');
+    sock.send({ t: 'ack', drop_id: id, result: { status: 'failed', code: retryable ? 'LIVE_BUSY' : 'SILENT', message: 'm', retryable } });
+    await sock.none(100);
+    return { mac, t, sock, id, chunks, meta };
+  }
+
+  it('a retryable failure keeps the audio; retry sets uploaded and pushes it again', async () => {
+    const { mac, t, sock, id, chunks, meta } = await failedDrop(true);
+    expect(await (await call('GET', `/v1/drops/${id}`, { token: t })).json()).toMatchObject({
+      state: 'failed', result: { status: 'failed', code: 'LIVE_BUSY', retryable: true },
+    });
+    expect(new Uint8Array(await (await call('GET', `/v1/drops/${id}/chunks/1`, { token: mac.mac_secret })).arrayBuffer())).toEqual(chunks[1]);
+    const r = await call('POST', `/v1/drops/${id}/retry`, { token: t });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ state: 'delivering', have: [0, 1] });
+    expect(await sock.next('drop')).toMatchObject({ drop_id: id, meta });
+    expect((await (await call('GET', `/v1/drops/${id}`, { token: t })).json() as Record<string, unknown>).result).toBeUndefined();
+    sock.send({ t: 'ack', drop_id: id, result: { status: 'placed', track_number: 2, bar: 5 } });
+    await sock.none(100);
+    expect(await (await call('GET', `/v1/drops/${id}`, { token: t })).json()).toMatchObject({ state: 'placed' });
+    expect(await sql(mac.mac_id, 'SELECT i FROM chunks WHERE drop_id = ?', id)).toEqual([]);
+  });
+
+  it('retry while the Mac is offline leaves it uploaded for the next connect', async () => {
+    const { mac, t, sock, id } = await failedDrop(true);
+    sock.ws.close(1000, 'bye');
+    await new Promise((r) => setTimeout(r, 100));
+    expect(await (await call('POST', `/v1/drops/${id}/retry`, { token: t })).json()).toEqual({ state: 'uploaded', have: [0, 1] });
+    const again = await openSocket(mac);
+    expect((await again.next('drop')).drop_id).toBe(id);
+  });
+
+  it('a non-retryable failure deletes the audio and its retry is 409', async () => {
+    const { mac, t, id } = await failedDrop(false);
+    expect(await (await call('GET', `/v1/drops/${id}`, { token: t })).json()).toMatchObject({ state: 'failed', result: { code: 'SILENT', retryable: false } });
+    expect(await sql(mac.mac_id, 'SELECT i FROM chunks WHERE drop_id = ?', id)).toEqual([]);
+    const r = await call('POST', `/v1/drops/${id}/retry`, { token: t });
+    expect(r.status).toBe(409);
+    expect(await r.json()).toMatchObject({ code: 'CONFLICT' });
+  });
+
+  it('a failure without retryable is treated as non-retryable; retry of a non-failed drop is 409', async () => {
+    const { mac, t } = await setup();
+    const sock = await openSocket(mac);
+    const id = uuid7();
+    await uploadAll(t, id, fakeChunks(1, 10));
     expect((await call('POST', `/v1/drops/${id}/retry`, { token: t })).status).toBe(409);
-    await sql(mac.mac_id, "UPDATE drops SET state = 'failed', meta = NULL, result = '{\"status\":\"failed\",\"code\":\"BAD_AUDIO\"}' WHERE drop_id = ?", id);
-    await sql(mac.mac_id, 'DELETE FROM chunks WHERE drop_id = ?', id);
-    expect(await (await call('POST', `/v1/drops/${id}/retry`, { token: t })).json()).toEqual({ state: 'uploading', have: [] });
-    await uploadAll(t, id, chunks);
-    expect(await (await call('GET', `/v1/drops/${id}`, { token: t })).json()).toMatchObject({ state: 'uploaded' });
-    const [row] = await sql(mac.mac_id, 'SELECT meta, result FROM drops WHERE drop_id = ?', id);
-    expect(row.meta).toBeTruthy();
-    expect(row.result).toBeNull();
+    await sock.next('drop');
+    sock.send({ t: 'ack', drop_id: id, result: { status: 'failed', code: 'BAD_AUDIO' } });
+    await sock.none(100);
+    expect((await call('POST', `/v1/drops/${id}/retry`, { token: t })).status).toBe(409);
+  });
+
+  it('retryable failures count against the 2 GB pending cap', async () => {
+    const { mac, t } = await failedDrop(true);
+    const [row] = await sql(mac.mac_id, 'SELECT bytes FROM drops');
+    await sql(mac.mac_id, "INSERT INTO drops (drop_id, phone_id, state, n, bytes, created_at, expires_at) VALUES ('seed', 'other', 'uploaded', 1, ?, 0, ?)",
+      2 * 1024 * 1024 * 1024 - Number(row.bytes) - 10, Date.now() + 3600_000);
+    const r = await declare(t, 1, 17);
+    expect(r.status).toBe(429);
+    expect(await r.json()).toMatchObject({ code: 'RELAY_FULL' });
   });
 });

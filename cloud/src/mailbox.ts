@@ -9,13 +9,15 @@ import {
 
 export type DropRow = {
   drop_id: string; phone_id: string; state: string; n: number; bytes: number; meta: string | null;
-  created_at: number; expires_at: number; pushed_at: number | null; result: string | null;
+  created_at: number; expires_at: number; pushed_at: number | null; result: string | null; held: number;
 };
 type PhoneRow = { phone_id: string; phone_name: string; token_hash: string; paired_at: number; last_used_at: number | null };
 type Who = { kind: 'mac' } | { kind: 'phone'; phone_id: string };
 type Attach = { hello: boolean; at: number };
 
 const PENDING = "('uploading','uploaded','delivering','waiting')";
+/** Rows that still hold audio: pending ones, and retryable failures (leader ruling 1). */
+const HOLDS = `(state IN ${PENDING} OR (state = 'failed' AND held = 1))`;
 const FINAL = new Set(['placed', 'duplicate', 'failed']);
 /** A socket with no ping or message for this long is treated as dead when a new one arrives. */
 export const STALE_SOCKET_MS = 90_000;
@@ -39,7 +41,7 @@ export class Mailbox extends DurableObject {
         paired_at INTEGER NOT NULL, last_used_at INTEGER);
       CREATE TABLE IF NOT EXISTS drops (drop_id TEXT PRIMARY KEY, phone_id TEXT NOT NULL, state TEXT NOT NULL,
         n INTEGER NOT NULL, bytes INTEGER NOT NULL, meta TEXT, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
-        pushed_at INTEGER, result TEXT);
+        pushed_at INTEGER, result TEXT, held INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS drops_state ON drops(state);
       CREATE TABLE IF NOT EXISTS chunks (drop_id TEXT NOT NULL, i INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY (drop_id, i));
     `);
@@ -95,7 +97,7 @@ export class Mailbox extends DurableObject {
     }
   }
   private pushDrop(ws: WebSocket, d: DropRow, now: number) {
-    this.send(ws, { t: 'drop', drop_id: d.drop_id, n: d.n, bytes: d.bytes, meta: d.meta, created_at: d.created_at });
+    this.send(ws, { t: 'drop', drop_id: d.drop_id, n: d.n, bytes: d.bytes, meta: d.meta, created_at: new Date(d.created_at).toISOString() });
     this.sql.exec("UPDATE drops SET state = 'delivering', pushed_at = ? WHERE drop_id = ?", now, d.drop_id);
   }
 
@@ -117,14 +119,14 @@ export class Mailbox extends DurableObject {
   async alarm() {
     const now = Date.now();
     // Undelivered audio past 7 days: delete chunks, keep an `expired` status row for 7 more days.
-    const due = this.sql.exec<{ drop_id: string }>(`SELECT drop_id FROM drops WHERE state IN ${PENDING} AND expires_at <= ?`, now).toArray();
+    const due = this.sql.exec<{ drop_id: string }>(`SELECT drop_id FROM drops WHERE ${HOLDS} AND expires_at <= ?`, now).toArray();
     for (const { drop_id } of due) {
       this.sql.exec('DELETE FROM chunks WHERE drop_id = ?', drop_id);
-      this.sql.exec("UPDATE drops SET state = 'expired', meta = NULL, result = NULL, pushed_at = NULL, expires_at = ? WHERE drop_id = ?",
+      this.sql.exec("UPDATE drops SET state = 'expired', meta = NULL, result = NULL, pushed_at = NULL, held = 0, expires_at = ? WHERE drop_id = ?",
         now + KEEP_MS, drop_id);
     }
     // Status rows past their 7 days.
-    this.sql.exec(`DELETE FROM drops WHERE state NOT IN ${PENDING} AND expires_at <= ?`, now);
+    this.sql.exec(`DELETE FROM drops WHERE NOT ${HOLDS} AND expires_at <= ?`, now);
     this.sql.exec('DELETE FROM pairing WHERE expires_at <= ?', now);
     // Redelivery: pushed but not acked within 60 s.
     const ws = this.socket();
@@ -214,7 +216,6 @@ export class Mailbox extends DurableObject {
       if (d.phone_id !== who.phone_id) return E.conflict('That drop id is taken');
       if (d.n !== n || d.bytes !== bytes) return E.conflict('Drop size does not match the first upload');
       if (d.state === 'uploading') {
-        if (d.meta === null) this.sql.exec('UPDATE drops SET meta = ? WHERE drop_id = ?', meta, dropId); // after a retry
         return ok({ state: 'uploading', have: this.have(dropId) });
       }
       // Complete (or finished): nothing left to send.
@@ -223,7 +224,7 @@ export class Mailbox extends DurableObject {
     }
     const recent = this.sql.exec<{ c: number }>('SELECT count(*) AS c FROM drops WHERE phone_id = ? AND created_at > ?', who.phone_id, now - HOUR).one().c;
     if (recent >= DROPS_PER_HOUR) return E.rate('60 drops per hour per phone');
-    const pending = this.sql.exec<{ s: number | null }>(`SELECT sum(bytes) AS s FROM drops WHERE state IN ${PENDING}`).one().s ?? 0;
+    const pending = this.sql.exec<{ s: number | null }>(`SELECT sum(bytes) AS s FROM drops WHERE ${HOLDS}`).one().s ?? 0;
     if (pending + bytes > MAX_PENDING_BYTES) return E.full();
     this.sql.exec("INSERT INTO drops (drop_id, phone_id, state, n, bytes, meta, created_at, expires_at) VALUES (?, ?, 'uploading', ?, ?, ?, ?, ?)",
       dropId, who.phone_id, n, bytes, meta, now, now + KEEP_MS);
@@ -275,20 +276,22 @@ export class Mailbox extends DurableObject {
     return ok(r.body);
   }
 
-  /** Phone's Retry on a failed drop. The chunks were deleted with the final ack (contract), so the
-   *  drop goes back to `uploading` with nothing stored and the phone uploads it again, same id. */
+  /** Phone's Retry (leader ruling 1): a retryable failure still holds its chunks, so it goes back to
+   *  `uploaded` and is pushed again; a non-retryable one has no audio left and answers 409. */
   async retry(token: string, dropId: string): Promise<Res<{ state: string; have: number[] }>> {
     const now = Date.now();
     const who = await this.who(token, now);
     if (who?.kind !== 'phone') return E.unauth();
     const d = this.drop(dropId);
     if (!d || d.phone_id !== who.phone_id) return E.notFound();
-    if (d.state !== 'failed') return E.conflict(`Only a failed drop can be retried (this one is ${d.state})`);
-    this.sql.exec('DELETE FROM chunks WHERE drop_id = ?', dropId);
-    this.sql.exec("UPDATE drops SET state = 'uploading', result = NULL, meta = NULL, pushed_at = NULL, expires_at = ? WHERE drop_id = ?",
-      now + KEEP_MS, dropId);
+    if (d.state !== 'failed' || !d.held) {
+      return E.conflict(d.state === 'failed' ? 'This drop cannot be retried: send it again' : `Only a failed drop can be retried (this one is ${d.state})`);
+    }
+    this.sql.exec("UPDATE drops SET state = 'uploaded', result = NULL, held = 0, pushed_at = NULL WHERE drop_id = ?", dropId);
+    const ws = this.socket();
+    if (ws) this.pushDrop(ws, this.drop(dropId)!, now);
     await this.schedule();
-    return ok({ state: 'uploading', have: [] });
+    return ok({ state: this.drop(dropId)!.state, have: Array.from({ length: d.n }, (_, k) => k) });
   }
 
   // ---------- WebSocket ----------
@@ -354,12 +357,18 @@ export class Mailbox extends DurableObject {
     if (typeof r.bar === 'number' && Number.isFinite(r.bar)) result.bar = r.bar;
     if (typeof r.code === 'string') result.code = r.code.slice(0, 40);
     if (typeof r.message === 'string') result.message = r.message.slice(0, 200);
+    if (status === 'failed') result.retryable = r.retryable === true;
     if (status === 'waiting') {
       this.sql.exec("UPDATE drops SET state = 'waiting', result = ?, pushed_at = NULL WHERE drop_id = ?", JSON.stringify(result), dropId);
       return;
     }
+    if (status === 'failed' && result.retryable) {
+      // Retryable: keep chunks and meta until the drop's own 7-day expiry, so Retry can re-push.
+      this.sql.exec("UPDATE drops SET state = 'failed', result = ?, held = 1, pushed_at = NULL WHERE drop_id = ?", JSON.stringify(result), dropId);
+      return;
+    }
     this.sql.exec('DELETE FROM chunks WHERE drop_id = ?', dropId);
-    this.sql.exec('UPDATE drops SET state = ?, result = ?, meta = NULL, pushed_at = NULL, expires_at = ? WHERE drop_id = ?',
+    this.sql.exec('UPDATE drops SET state = ?, result = ?, meta = NULL, pushed_at = NULL, held = 0, expires_at = ? WHERE drop_id = ?',
       status, JSON.stringify(result), now + KEEP_MS, dropId);
   }
 

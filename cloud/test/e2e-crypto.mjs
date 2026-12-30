@@ -59,7 +59,7 @@ export function decryptMeta(key, dropId, xMeta) {
 }
 
 /** Phone side in one go: returns {meta (X-Meta), chunks (Buffers), n, bytes}. */
-export function encryptDrop(key, dropId, audio, { title, mime, created_at = Date.now() } = {}) {
+export function encryptDrop(key, dropId, audio, { title, mime, created_at = new Date().toISOString() } = {}) {
   const plain = split(audio);
   const n = plain.length;
   const noncePrefix = randomBytes(8);

@@ -41,7 +41,9 @@ cd cloud && npm run dev   # wrangler dev on 47905 by hand
   platform noticed.
 - **One alarm** per Mailbox covers redelivery (60 s after a push with no ack, only while a socket is
   up), expiry (undelivered audio after 7 days → `expired`), and status-row cleanup (7 days after the
-  final state). Status rows keep `status`, `track_number`, `bar`, `code`, `message`; never
+  final state). A `failed` ack with `retryable: true` keeps the chunks until the drop's 7-day expiry and
+  `POST /v1/drops/{id}/retry` sets it back to `uploaded` and pushes it; any other failure deletes the
+  chunks and its retry is 409 (leader ruling 1). `created_at` in frames is ISO 8601 UTC with ms. Status rows keep `status`, `track_number`, `bar`, `code`, `message`; never
   `track_name` or the encrypted meta.
 - **Logs:** one JSON line per request: `rid, route` (the template, e.g. `PUT /v1/drops/:drop`), `status,
   in, out` (bytes). No ids, bodies, tokens or names.
