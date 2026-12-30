@@ -22,3 +22,8 @@ Unit tests also compare 5 whole matrices (v1, v2, v6, v7, v10, mask choice inclu
 ## Tests
 `make test-device`: 116 tests pass (relay 16, QR 10, setup relay 4, plus the existing suites). Ran the relay
 files 3× in a row: no flakes. Ports 47906–47908 only. No sound, never real Live.
+
+## /pair in a real browser (Claude's browser pane, fake relay)
+Page renders dark/amber like the mockups; countdown ticks under the CSP nonce. First Revoke click got **403**: with
+`Referrer-Policy: no-referrer` Chrome sends `Origin: null` on a same-origin form POST. Fixed (`same-origin`) with a
+test that checks the header. After the fix Revoke removed the phone and went back to /pair.

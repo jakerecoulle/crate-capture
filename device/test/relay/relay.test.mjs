@@ -248,6 +248,8 @@ test("phone_paired toast, phones count, Revoke from the /pair page (Origin + tok
     const page = await raw({ headers: { "Sec-Fetch-Site": "none" } });
     assert.equal(page.status, 200, page.body);
     assert.match(page.headers["content-security-policy"], /frame-ancestors 'none'/);
+    // not no-referrer: with it Chrome sends "Origin: null" on the page's own form POST and Revoke got 403 (found in a real browser)
+    assert.equal(page.headers["referrer-policy"], "same-origin");
     assert.match(page.body, /<svg [^>]*aria-label="QR code"/);
     assert.match(page.body, /class="code" id="code">[2-9A-Z]{3}-[2-9A-Z]{3}</);
     assert.match(page.body, /Jo&#39;s iPhone/);

@@ -41,7 +41,7 @@ h1,h2{font-family:var(--round);font-weight:700;margin:0;letter-spacing:-.01em}h1
 .led{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--amber);margin-right:8px;box-shadow:0 0 6px var(--amber),0 0 14px rgba(255,178,30,.5);vertical-align:2px}
 .lede{color:var(--silk);margin:6px 0 28px}
 .card{background:var(--panel);border:1px solid #30343C;border-radius:16px;padding:22px;margin-top:18px;box-shadow:0 1px 0 rgba(255,255,255,.04) inset}
-.pair{display:flex;gap:28px;align-items:center;flex-wrap:wrap}
+.pair{display:flex;gap:28px;align-items:center;flex-wrap:wrap}.pair>div:last-child{flex:1;min-width:240px}.steps li{margin:2px 0}
 .qr{background:var(--paper);border-radius:12px;padding:10px;line-height:0}.qr svg{width:236px;height:236px}
 .code{font:600 38px var(--seg);letter-spacing:.08em;color:var(--amber);text-shadow:0 0 12px rgba(255,178,30,.45)}
 .timer{font:500 15px var(--seg);color:var(--silk);margin-top:4px}.timer.out{color:var(--rose)}
@@ -74,7 +74,7 @@ export function createPairPage({ relay, log = () => {}, now = () => Date.now() }
 
   function page(res, body, { status = 200, nonce } = {}) {
     res.writeHead(status, {
-      "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+      "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "same-origin",   // no-referrer makes browsers send "Origin: null" on the page's own form POSTs
       "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'${nonce ? `; script-src 'nonce-${nonce}'` : ""}`,
     });
