@@ -1,4 +1,7 @@
-# SETUP — install Crate Capture (for a Claude Code agent)
+# SETUP — install Crate Capture from source (for developers and Claude Code agents)
+
+Most people install from the release zip instead: see [GUIDE.md](GUIDE.md#install-about-5-minutes-no-terminal)
+(download, load in Chrome, add to Live). This file builds everything from a clone.
 
 Crate Capture records what a Chrome tab plays and drops it into Ableton Live as a new audio track, at the
 playhead. Two parts: a Chrome extension (loaded unpacked) and a Max for Live device (`.amxd`) on any track.
@@ -101,24 +104,25 @@ Record was pressed, if Live was playing). The WAV is in `~/Music/crate-capture/`
 Done. To update later: `git pull && make setup`, then in `chrome://extensions` click the reload arrow on
 crate-capture. Live picks up a new device when the set is reopened (or remove and re-add the device).
 
-## Phone (optional)
+## Phone
 
-Record on a phone and it drops into Live at the playhead. Skip this unless the human asks for it; without it
-the device panel says `Phone: not set up`.
+Record on a phone and it drops into Live at the playhead. It works with no setup: when `config.json` has no
+`relay_url`, the device uses the Crate Capture relay (`https://crate-drop.ncllc.workers.dev`) and the panel says
+`Phone: tap Pair a phone`.
 
-1. Run `make setup RELAY_URL=https://crate-drop.ncllc.workers.dev` (the Crate Capture relay). This only writes
-   `relay_url` into `~/Library/Application Support/CrateCapture/config.json`.
-   **Success:** `relay_url https://crate-drop.ncllc.workers.dev written to …`.
-2. Human: in Live, remove and re-add the device (it reads the setting when it loads). The panel says
-   `Phone: tap Pair a phone`.
-3. Human: click **Pair a phone** on the device. The browser opens `http://127.0.0.1:47823/pair` with a QR code.
+1. Human: click **Pair a phone** on the device. The browser opens `http://127.0.0.1:47823/pair` with a QR code.
    Point the phone's camera at it, open the link, then Add to Home Screen.
    **Success:** the panel shows `Phone: <name> paired ✓`, then `Phone: connected · 1 phone`.
-4. Run `make doctor`. **Success:** `PASS  phone relay … answers; this Mac is registered`.
+2. Run `make doctor`. **Success:** `PASS  phone relay … (default) answers; this Mac is registered`.
+
+Another relay (your own Worker, see `cloud/DEPLOY.md`): `make setup RELAY_URL=https://<name>.workers.dev`.
+Turn the phone off: `make setup RELAY_URL=off` (writes `"relay_url": "off"`). Back to the default:
+`node scripts/setup/relay_url.mjs none`. Each writes only `~/Library/Application Support/CrateCapture/config.json`;
+remove and re-add the device in Live afterwards (it reads the setting when it loads).
 
 The phone's audio is encrypted on the phone; the key lives only on the phone and in `cloud.json` (mode 600) on
 this Mac. To unpair a phone, use **Revoke** on the pair page. **Reset cloud link** unpairs every phone and
-makes a new key (use it if a phone or this Mac is lost). To turn the phone off: `node scripts/setup/relay_url.mjs none`.
+makes a new key (use it if a phone or this Mac is lost).
 
 ## Troubleshooting
 
@@ -134,13 +138,13 @@ message and fix for drop errors. Look the code up here.
 | `DEVICE_FILES` | a device file is missing, or `device/lom.js` differs from `device/src/live/lom.js` | `git checkout -- device && make setup` |
 | `EXT_ID_FORMAT` | the `EXT_ID` you passed is not 32 letters a–p | Copy the ID again from `chrome://extensions` (Developer mode on) |
 | `EXT_ID_OTHER_FOLDER` | Chrome loaded another copy of the extension | In `chrome://extensions` remove crate-capture, then Load unpacked the folder `make setup` printed |
-| `CONFIG_BAD` | `~/Library/Application Support/CrateCapture/config.json` is not valid | Fix it or delete it (it is optional) |
+| `CONFIG_BAD` | `~/Library/Application Support/CrateCapture/config.json` is not valid, or its `relay_url` is not a URL or `"off"` | Fix it or delete it (it is optional) |
 | `FORBIDDEN` | `config.json` has an `allowed_origins` list without this extension | Add `"chrome-extension://<id>"` to it, or delete the file |
 | `OFFLINE` | nothing answers on `127.0.0.1:47823` | Open Live and put the device on a track (step 4). Check the device panel's message |
 | `API_MISMATCH` | something else answers on 47823 | `lsof -nP -iTCP:47823 -sTCP:LISTEN` shows who. Quit it (see `V1_SERVICE`) |
 | `LIVE_BUSY` | the device is loaded but Live has not answered for 5 s | Close any open dialog in Live; wait for the set to finish loading |
 | `V1_SERVICE` | the retired v1 Python service is still installed and holds 47823 | `launchctl bootout gui/$(id -u)/com.cratecapture.service` then delete `~/Library/LaunchAgents/com.cratecapture.service.plist` |
-| `RELAY_OFFLINE` | the relay in `config.json` does not answer | Check the Mac is online and the URL (`make setup RELAY_URL=https://crate-drop.ncllc.workers.dev`) |
+| `RELAY_OFFLINE` | the relay does not answer | Check the Mac is online; if `config.json` sets `relay_url`, check the URL (or remove it for the default relay) |
 | `CLOUD_MODE` | `cloud.json` can be read by other users | `chmod 600 ~/Library/Application\ Support/CrateCapture/cloud.json` |
 | `CLOUD_OTHER_RELAY`, `CLOUD_BAD` | `cloud.json` is for another relay, or incomplete | Press **Pair a phone** on the device; it registers this Mac again |
 | `NO_CHROME`, `NO_LIVE`, `NO_M4L` | the app was not found in `/Applications`, or Live is not Suite | Install it; ignore the WARN if it is installed elsewhere |
@@ -152,7 +156,7 @@ message and fix for drop errors. Look the code up here.
 | `Port 47823 busy: another Crate Capture or app. Run make doctor.` | Keep one Crate Capture device in the set (delete the extra). Otherwise run `make doctor` and follow `API_MISMATCH` / `V1_SERVICE` |
 | `Listening on 127.0.0.1:47823 · waiting for Live…` stays | Live is busy or a dialog is open; close it |
 | `Couldn't start: …` | Remove and re-add the device; if it repeats, report the message |
-| `Phone: not set up` | Optional. See [Phone (optional)](#phone-optional) |
+| `Phone: not set up` | `config.json` has `"relay_url": "off"` (or a bad URL). See [Phone](#phone) |
 | `Phone: offline (retrying)` | The Mac can't reach the relay; it retries every minute at most. Phone drops wait on the relay (7 days) |
 | `Phone: linked to another Crate Capture (retrying)` | Two devices are in open sets on this Mac; keep one |
 | `Phone: needs a newer Max (Node 22)` | Max's Node has no WebSocket; update Live/Max |
@@ -193,7 +197,13 @@ A take that did not reach Live is kept in the extension: the popup offers **Retr
 ```bash
 make test        # device + setup node tests, extension vitest
 make e2e         # extension e2e: headless Chromium, muted, fake device on ports 47893–47911
+make release     # dist/CrateCapture-<version>.zip + .sha256 (version from the VERSION file)
+make release-check  # unzip it in a temp dir, quarantine it, run its device on port 47909 with a fake Live
 make help        # every target
 ```
+
+Releases: bump `VERSION` and `DEVICE_VERSION` in `device/src/node/device.mjs` together (a test checks), then push a
+tag `vX.Y.Z`. `.github/workflows/release.yml` runs the tests, builds and checks the zip, and publishes it with a
+`.sha256` on the GitHub Release.
 
 The HTTP contract between the two parts is `contracts/drop-v2.md`.

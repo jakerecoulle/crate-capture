@@ -17,14 +17,17 @@ audio track at the playhead. It's unwarped and trimmed, ready to chop.**
 
 ## Install
 
-You need a Mac, Ableton Live 12 Suite (or Standard + Max for Live), and Chrome.
+You need a Mac, Ableton Live 12 Suite (or Standard + Max for Live), and Chrome. No Terminal.
 
-**[Read the user guide →](GUIDE.md)** It covers install, use, and what every message means.
+1. **Download** the zip from [the latest release](https://github.com/jakerecoulle/crate-capture/releases/latest),
+   unzip it, and move the **Crate Capture** folder to your Music folder.
+2. **Chrome:** in `chrome://extensions`, turn on Developer mode, click **Load unpacked** and pick
+   **Crate Capture ▸ Chrome Extension**.
+3. **Live:** in the browser under **Places**, click **Add Folder…** and pick **Crate Capture**. Drag
+   **Ableton Device ▸ CrateCapture.amxd** onto a track.
 
-The short version:
-1. Clone this repo and run `make setup`. Or ask Claude Code to *"install Crate Capture by following SETUP.md"*.
-2. In `chrome://extensions`, turn on Developer mode and click **Load unpacked** on `extension/.output/chrome-mv3`.
-3. Drag `device/CrateCapture.amxd` from Finder onto a track in Live.
+The phone works out of the box. **[Read the user guide →](GUIDE.md)** It covers use, the phone, and what every
+message means.
 
 ## How it works
 
@@ -44,16 +47,21 @@ Phone web app ──E2E-encrypted chunks──► Cloudflare Worker + Durable Ob
 | `contracts/` | The HTTP and relay contracts, with every error code |
 | `docs/` | The user guide page, Live API notes, and [how this was built](docs/how-it-was-built.md) |
 
-## Develop
+## For developers
+
+To build from source: clone this repo, run `make setup`, and follow [SETUP.md](SETUP.md). Or ask Claude Code to
+*"install Crate Capture by following SETUP.md"*.
 
 ```bash
 make test       # device + setup node tests, extension vitest
 make e2e        # extension e2e (headless Chromium, muted, fake device)
 make cloud-test # relay tests (workerd)
+make release    # dist/CrateCapture-<version>.zip, then make release-check runs the zip's device
 make help
 ```
 
-Tests never make sound and use ports 47893–47911. CI runs the same targets on Ubuntu.
+Tests never make sound and use ports 47893–47911. CI runs the same targets on Ubuntu. Pushing a tag like
+`v2.1.0` builds the zip and publishes it on GitHub Releases (`.github/workflows/release.yml`).
 
 ## How it was built
 

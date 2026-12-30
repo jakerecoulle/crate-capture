@@ -18,37 +18,35 @@ new audio track at the playhead. It's unwarped and trimmed, ready to chop.**
 | 💻 A Mac | any Mac that runs Live 12 |
 | 🎛 Ableton Live 12 | **Suite**, or Standard with the Max for Live add-on |
 | 🌐 Google Chrome | for grabbing audio from tabs |
-| 🤖 Claude Code | it does the install for you |
 | 📱 A phone (optional) | iPhone or Android, for recording on the go |
 
 ---
 
-## Install (about 10 minutes, mostly waiting)
+## Install (about 5 minutes, no Terminal)
 
-**1. Let Claude do the setup.** Open Claude Code in an empty folder, such as `~/Dev`, and paste this:
-
-> Clone https://github.com/jakerecoulle/crate-capture and install Crate Capture for me by following its
-> SETUP.md step by step. Use `make setup RELAY_URL=https://crate-drop.ncllc.workers.dev` so the phone
-> works too. Tell me exactly what to click when you need me.
-
-Claude builds everything, then asks you for two things:
+**1. Download it**
+1. Download the zip from **[the latest release](https://github.com/jakerecoulle/crate-capture/releases/latest)**
+   and unzip it.
+2. Move the **Crate Capture** folder out of Downloads into your **Music** folder (`~/Music/Crate Capture`).
+   Keep the files inside together.
 
 **2. Load the extension in Chrome**
 1. Go to `chrome://extensions`.
 2. Turn on **Developer mode** (top right).
-3. Click **Load unpacked** and pick the folder Claude tells you (it ends in `chrome-mv3`).
+3. Click **Load unpacked** and pick **Music ▸ Crate Capture ▸ Chrome Extension**.
 4. Pin the Crate Capture icon to the toolbar (the puzzle-piece menu ▸ pin).
 
 **3. Add the device in Live**
-1. Drag `CrateCapture.amxd` **from Finder** onto any audio track (or the Main track). Claude tells you
-   where the file is.
-2. The device should say **"Live is listening"**.
-3. Don't move or copy the file: it needs the files next to it.
+1. In Live's browser, under **Places**, click **Add Folder…** and pick **Music ▸ Crate Capture**. Now it is
+   always in Live's sidebar.
+2. Drag **Ableton Device ▸ CrateCapture.amxd** from there onto any audio track (or the Main track).
+3. The device should say **"Live is listening"**.
 
-> 💡 To have it in every new set, add the device to your default template and save it as the default
-> (**Settings ▸ File & Folder ▸ Save Current Set as Default**).
+> 💡 **Have it in every new set:** open a fresh set, put the device on a track (or the Main track), then choose
+> **Settings ▸ File & Folder ▸ Save Current Set as Default**. Sets you already have still need it added once.
 
-Then Claude runs `make doctor` to check everything. ✅
+Don't copy the device into Ableton's User Library: it needs its files next to it, and the Places folder
+keeps updates simple. **Start Here.html** in the folder has the same steps, offline.
 
 ---
 
@@ -71,7 +69,7 @@ Then Claude runs `make doctor` to check everything. ✅
 - **Undo:** one **⌘Z** removes the whole insert.
 
 ### From your phone (Crate Drop)
-**Pair once:**
+It works out of the box. **Pair once:**
 1. In Live, click **Pair a phone** on the device. A QR code opens in your browser.
 2. Scan it with your phone camera.
 3. **iPhone:** tap **Share ▸ Add to Home Screen**, open **Crate Drop** from your home screen, tap **Pair**
@@ -105,8 +103,8 @@ Then Claude runs `make doctor` to check everything. ✅
 | Device says **"Port 47823 busy"** | You have two Crate Capture devices. Delete one |
 | **⌃⇧S does nothing** | Another app owns the shortcut. Change it at `chrome://extensions/shortcuts` |
 
-Still stuck? Ask Claude: *"Run make doctor in crate-capture and fix what it finds."* The log at
-`~/Library/Application Support/CrateCapture/device.log` tells it what happened.
+Still stuck? The log at `~/Library/Application Support/CrateCapture/device.log` says what happened; include it
+if you report a problem.
 
 ---
 
@@ -122,7 +120,21 @@ Still stuck? Ask Claude: *"Run make doctor in crate-capture and fix what it find
 
 ## Update or remove
 
-- **Update:** ask Claude to *"git pull and make setup in crate-capture"*. Then click the reload arrow on
-  Crate Capture in `chrome://extensions`, and re-add the device in Live.
-- **Remove:** delete the device from your sets, remove the extension in `chrome://extensions`, and delete
-  the `crate-capture` folder. Your captured audio stays in `~/Music/crate-capture/`.
+- **Update:** download the new zip from [the latest release](https://github.com/jakerecoulle/crate-capture/releases/latest)
+  and replace the folder in `~/Music/Crate Capture` with the new one. Live's browser keeps working because
+  the path stays the same. Then click the reload arrow on Crate Capture in `chrome://extensions`, and re-add
+  the device in Live (or reopen the set).
+- **Remove:** delete the device from your sets, remove the extension in `chrome://extensions`, remove the
+  folder from Places, and delete `~/Music/Crate Capture`. Your captured audio stays in `~/Music/crate-capture/`.
+- **No phone?** Put `{"relay_url": "off"}` in `~/Library/Application Support/CrateCapture/config.json` and
+  re-add the device.
+
+---
+
+## For developers
+
+To build from source instead, clone the repo and follow [SETUP.md](SETUP.md) (`make setup`, then
+`make doctor`). Claude Code can do it for you:
+
+> Clone https://github.com/jakerecoulle/crate-capture and install Crate Capture for me by following its
+> SETUP.md step by step. Tell me exactly what to click when you need me.
