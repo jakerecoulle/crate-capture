@@ -1,8 +1,0 @@
-{
-  "request_id": "5f0c2a8e-3b7d-4c1e-9a6f-2d8b0e4c7a11",
-  "path": "Samples/loop.wav",
-  "region": {
-    "start_s": 1.5,
-    "end_s": 9.0
-  }
-}

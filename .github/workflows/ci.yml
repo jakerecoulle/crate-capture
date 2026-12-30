@@ -1,30 +1,20 @@
-# F1 base CI (epic #4, stories #5 #6 #83). Ubuntu only; macOS runs weekly + on tags (M1, F18).
-# Required check: `ci-ok` only. Path-filtered jobs report "skipped" to it, so a docs-only PR is
-# never stuck waiting for a check that will not run (test plan B04).
+# v2 CI (#126): device + setup node tests, extension vitest, extension e2e. Ubuntu only, no macOS.
+# Budget: $10/month on a private repo. Path filters keep runs small; docs and notes never start a run.
+# Required check: `ci-ok` only. Path-filtered jobs report "skipped" to it, so a PR is never stuck
+# waiting for a check that will not run.
 name: ci
 
 on:
   pull_request:
-    # labeled/unlabeled: adding the leader's `golden-signoff` label re-runs the golden gate and ci-ok (F11)
-    types: [opened, synchronize, reopened, labeled, unlabeled]
-    # Budget ($10/month, 2026-12-22): notes and docs alone never start a run.
     paths-ignore: ['.team/**', 'docs/**', '**/*.md']
-  # No push-to-main runs (budget): every change reaches main through a PR that already ran CI.
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  # Cancel superseded runs of the same PR; never cancel runs on main.
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
-
-env:
-  # Raise only on purpose: a mass skip (missing import, typo'd marker) must not go green (J05).
-  PYTEST_MAX_SKIPS: "0"
-  UV_PYTHON_PREFERENCE: only-managed   # never the runner's system Python (J06)
-  FORCE_COLOR: "1"
 
 jobs:
   changes:
@@ -33,19 +23,11 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      pull-requests: read   # paths-filter lists the PR's files through the API
+      pull-requests: read
     outputs:
-      service: ${{ steps.scope.outputs.service }}
-      contracts: ${{ steps.scope.outputs.contracts }}
+      node: ${{ steps.scope.outputs.node }}
       extension: ${{ steps.scope.outputs.extension }}
-      e2e: ${{ steps.scope.outputs.e2e }}
-      device: ${{ steps.scope.outputs.device }}
-      plist: ${{ steps.scope.outputs.plist }}
-      golden_corpus: ${{ steps.scope.outputs.golden_corpus }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
       - uses: dorny/paths-filter@v4
         id: filter
         if: github.event_name == 'pull_request'
@@ -53,140 +35,46 @@ jobs:
           filters: |
             ci:
               - '.github/workflows/**'
-              - 'scripts/ci/**'
-            service:
-              - 'service/**'
-              - 'contracts/**'
+            node:
+              - 'device/**'
+              - 'scripts/**'
               - 'Makefile'
-              - '.python-version'
-            contracts:
-              - 'contracts/**'
-              - 'service/src/crate_capture/contracts.py'
             extension:
               - 'extension/**'
-              - 'contracts/**'
-            e2e:
-              - 'extension/**'
-            device:
-              - 'device/**'
-              - 'contracts/**'
-            plist:
-              - 'scripts/launchd/**'
-            golden_corpus:
-              - 'service/golden/BASELINE.sha256'
-              - 'service/golden/baseline.json'
-              - 'service/golden/labels.csv'
-              - 'service/golden/silver.csv'
-              - 'service/golden/snapshots.jsonl'
       - name: Decide which jobs run
         id: scope
         env:
           EVENT: ${{ github.event_name }}
           F_CI: ${{ steps.filter.outputs.ci }}
-          F_SERVICE: ${{ steps.filter.outputs.service }}
-          F_CONTRACTS: ${{ steps.filter.outputs.contracts }}
-          F_EXTENSION: ${{ steps.filter.outputs.extension }}
-          F_E2E: ${{ steps.filter.outputs.e2e }}
-          F_DEVICE: ${{ steps.filter.outputs.device }}
-          F_PLIST: ${{ steps.filter.outputs.plist }}
-          F_GOLDEN_CORPUS: ${{ steps.filter.outputs.golden_corpus }}
+          F_NODE: ${{ steps.filter.outputs.node }}
+          F_EXT: ${{ steps.filter.outputs.extension }}
         run: |
-          # Push to main, manual runs and any CI change run everything (P05, P11).
+          # Manual runs and CI changes run everything.
           all=false
           if [[ "$EVENT" != "pull_request" || "$F_CI" == "true" ]]; then all=true; fi
           want() { [[ "$all" == "true" || "$1" == "true" ]] && echo true || echo false; }
-          # Guard on the component DIRECTORY only. If the directory exists, the job runs whenever its
-          # paths changed, and a missing package.json / config / tests fails inside the job. ci-ok turns
-          # red if a job marked here as needed reports "skipped" (review major 2).
-          for d in service contracts extension device; do
-            [[ -d "$d" ]] || echo "::notice::$d/ not on this branch: its jobs are not needed"
-          done
-          has() { [[ -d "$1" ]] && echo true || echo false; }
-          has_svc=$(has service); has_con=$(has contracts); has_ext=$(has extension); has_dev=$(has device)
-          and() { [[ "$1" == "true" && "$2" == "true" ]] && echo true || echo false; }
-          {
-            echo "service=$(and "$(want "$F_SERVICE")" "$has_svc")"
-            echo "contracts=$(and "$(want "$F_CONTRACTS")" "$has_con")"
-            echo "extension=$(and "$(want "$F_EXTENSION")" "$has_ext")"
-            echo "e2e=$(and "$(want "$F_E2E")" "$has_ext")"
-            echo "device=$(and "$(want "$F_DEVICE")" "$has_dev")"
-            echo "plist=$(want "$F_PLIST")"
-            # raw filter value (not want()): true only when a PR really changes the golden corpus or its sha
-            echo "golden_corpus=$([[ "$F_GOLDEN_CORPUS" == "true" ]] && echo true || echo false)"
-          } | tee -a "$GITHUB_OUTPUT"
+          { echo "node=$(want "$F_NODE")"; echo "extension=$(want "$F_EXT")"; } | tee -a "$GITHUB_OUTPUT"
 
-  service:
-    name: service
+  node:
+    # Device (server, ingest, trim, lom.js on FakeLive, .amxd builder) and the make setup/doctor scripts.
+    name: node
     needs: changes
-    if: needs.changes.outputs.service == 'true'
+    if: needs.changes.outputs.node == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      CRATE_CI: "1"   # S-KEY loader refuses to load non-commercial weights on CI
-    defaults:
-      run:
-        working-directory: service
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.4.2   # no moving major tag upstream
-        with:
-          version-file: service/pyproject.toml   # tool.uv.required-version
-          enable-cache: true
-          cache-dependency-glob: service/uv.lock
-      - name: uv lock --check
-        run: uv lock --check
-      - name: uv sync --frozen
-        run: uv sync --frozen
-      - name: Python 3.12 + CPU torch
-        run: >-
-          uv run --frozen python -c "import sys, torch;
-          print(sys.executable, sys.version.split()[0], 'torch', torch.__version__, 'cuda', torch.version.cuda);
-          assert sys.version_info[:2] == (3, 12); assert torch.version.cuda is None"
-      - name: ruff check
-        run: uv run --frozen ruff check --output-format=github .
-      - name: ruff format --check
-        run: uv run --frozen ruff format --check .
-      - name: pytest -m "not slow and not mac"
-        run: uv run --frozen pytest -m "not slow and not mac" --junitxml="$RUNNER_TEMP/pytest.xml"
-      - name: Skip ceiling
-        run: uv run --frozen python ../scripts/ci/pytest_skips.py "$RUNNER_TEMP/pytest.xml" "$PYTEST_MAX_SKIPS"
-      - name: No stray SQLite or pytest state under service/ (committed or written by the tests)
-        run: python3 ../scripts/ci/no_stray_state.py --self-test && python3 ../scripts/ci/no_stray_state.py
-
-  contracts:
-    name: contracts
-    needs: changes
-    if: needs.changes.outputs.contracts == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: scripts/ci/contracts/package-lock.json
-      - name: npm ci
-        working-directory: scripts/ci/contracts
-        run: npm ci --no-audit --no-fund
-      - name: ajv cross-check of every example (same verdict as the Python suite)
-        run: node scripts/ci/contracts/check.mjs
-      - name: Each component consumes the examples in its own suite
+          node-version: 22   # Node for Max 22.18
+      - name: node --test (device/test/**/*.test.mjs and scripts/**/*.test.mjs; zero files fails)
         run: |
-          # Python: service/tests/contract. Node: whichever of extension/device is on this branch.
-          for dir in service/tests extension/tests device/test; do
-            [[ -d "${dir%%/*}" ]] || continue
-            # matches "contracts/examples" and path joins like "contracts" / "examples"
-            if grep -rqsE 'contracts[^A-Za-z0-9]{1,8}examples' "$dir"; then
-              echo "ok: $dir reads contracts/examples"
-            else
-              echo "::warning::$dir has no test that reads contracts/examples (Wave 1 clarification, F1)"
-            fi
-          done
+          mapfile -t files < <(find device/test scripts -name '*.test.mjs' -type f | sort)
+          echo "${#files[@]} test files"; printf '  %s\n' "${files[@]}"
+          if (( ${#files[@]} == 0 )); then echo "::error::no node tests found"; exit 1; fi
+          node --test "${files[@]}"
 
   extension:
     name: extension
@@ -206,149 +94,45 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: extension/package-lock.json
-      - name: npm ci
-        run: npm ci --no-audit --no-fund
-      - name: wxt prepare
-        run: npx wxt prepare
-      - name: tsc --noEmit
-        run: npx tsc --noEmit
-      - name: vitest run
-        run: npx vitest run
-      - name: wxt build
-        run: npx wxt build
-      - name: Manifest sanity (S3)
-        run: |
-          node -e '
-            const m = require("./.output/chrome-mv3/manifest.json");
-            const hp = m.host_permissions || [];
-            console.log("manifest", m.manifest_version, m.name, m.version, "host_permissions", hp);
-            if (m.manifest_version !== 3) throw new Error("not MV3");
-            if (!hp.includes("http://127.0.0.1/*")) throw new Error("host_permissions lacks http://127.0.0.1/* (S3)");
-            if (m.key) throw new Error("manifest key present: v2 ships no key (leader ruling 2026-12-29)");
-          '
-      - name: wxt zip
-        run: npx wxt zip
-      - uses: actions/upload-artifact@v7
-        with:
-          name: extension-${{ github.sha }}
-          path: extension/.output/*.zip
-          include-hidden-files: true   # .output is a dot-directory; upload-artifact skips those by default
-          if-no-files-found: error
-          retention-days: 14
-
-  capture-e2e:
-    # M2: real tab capture in headed Chromium under xvfb with a PulseAudio null sink.
-    # If tab capture cannot work on the runner, F3 marks R2 "tested (local)" (docs/test-local.md).
-    name: capture-e2e
-    needs: changes
-    if: needs.changes.outputs.e2e == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: extension
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: extension/package-lock.json
-      - name: npm ci
-        run: npm ci --no-audit --no-fund
-      - name: Playwright Chromium + xvfb + PulseAudio
-        run: |
-          npx playwright install --with-deps chromium
-          sudo apt-get install -y --no-install-recommends xvfb pulseaudio
-      - name: PulseAudio null sink
-        run: |
-          pulseaudio --start --exit-idle-time=-1
-          pactl load-module module-null-sink sink_name=ci_null
-          pactl set-default-sink ci_null
-          pactl info | grep -i "default sink"
-      - name: e2e (headed, xvfb)
-        # CI_AUDIO_EXACT stays unset: F3's exact-lossless assertions only run locally (runner audio
-        # path resamples). Tests tagged @local-only are excluded as a backstop (review major 1).
-        env:
-          HEADED: "1"
-        run: |
-          if [[ -n "${CI_AUDIO_EXACT:-}" ]]; then echo "::error::CI_AUDIO_EXACT must not be set on CI"; exit 1; fi
-          xvfb-run -a --server-args="-screen 0 1280x800x24" npm run e2e -- --grep-invert @local-only
+      - run: npm ci --no-audit --no-fund
+      - run: npx wxt prepare
+      - run: npx tsc --noEmit
+      - run: npx vitest run
+      # e2e: headless Chromium, temp profile, --mute-audio, against the real device code on FakeLive.
+      # About 2 minutes, so it stays (only when extension/ changes).
+      - name: Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: e2e (builds the extension first)
+        run: npm run e2e
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: capture-e2e-${{ github.sha }}
+          name: e2e-${{ github.sha }}
           path: |
             extension/test-results/
             extension/playwright-report/
           if-no-files-found: ignore
           retention-days: 7
 
-  device:
-    name: device
-    needs: changes
-    if: needs.changes.outputs.device == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: device
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22   # Node for Max 22.18
-      - name: npm ci (if the device has dependencies)
-        run: if [[ -f package-lock.json ]]; then npm ci --no-audit --no-fund; else echo "no package-lock.json"; fi
-      - name: node --test (every test/**/*.test.mjs; zero files fails)
-        run: |
-          node --version
-          mapfile -t files < <(find test -name '*.test.mjs' -type f | sort)
-          echo "${#files[@]} test files"; printf '  %s\n' "${files[@]}"
-          if (( ${#files[@]} == 0 )); then echo "::error::no device tests found under device/test"; exit 1; fi
-          node --test "${files[@]}"
-
-  plist-lint:
-    name: plist-lint
-    needs: changes
-    if: needs.changes.outputs.plist == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.4.2   # no moving major tag upstream
-        with:
-          version-file: service/pyproject.toml
-      - name: Linter self-test (bad fixtures must fail)
-        run: uv run --no-project --python 3.12 scripts/ci/plist_lint.py --self-test
-      - name: Lint the rendered launchd template
-        run: uv run --no-project --python 3.12 scripts/ci/plist_lint.py
-
-  golden:   # F11 golden gate (ruling A20): every PR, snapshots only, < 2 min
-    uses: ./.github/workflows/golden.yml
-
   ci-ok:
-    # The only required check. Pass = changes succeeded and every other job passed or was skipped.
+    # The only required check: changes succeeded, and every job passed or was skipped because its
+    # paths did not change. A job that was needed but skipped fails.
     name: ci-ok
-    needs: [changes, service, contracts, extension, capture-e2e, device, plist-lint, golden]
+    needs: [changes, node, extension]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts/ci
-      - name: Aggregate self-test (a needed job that skipped must fail)
-        run: python3 scripts/ci/test_ci_ok.py
       - name: Aggregate
         env:
           NEEDS: ${{ toJSON(needs) }}
           EXPECTED: ${{ toJSON(needs.changes.outputs) }}
-        run: python3 scripts/ci/ci_ok.py
+        run: |
+          echo "$NEEDS" | jq -c 'to_entries[] | {job: .key, result: .value.result}'
+          bad=$(jq -rn --argjson n "$NEEDS" --argjson e "$EXPECTED" '
+            $n | to_entries[]
+            | select(.value.result != "success")
+            | select(.key == "changes" or .value.result != "skipped" or ($e[.key] // "false") == "true")
+            | "\(.key): \(.value.result)"')
+          if [[ -n "$bad" ]]; then echo "::error::$bad"; exit 1; fi
+          echo "ci-ok"
