@@ -1,7 +1,7 @@
 {
-  "updated": "2026-12-29T16:00:00-05:00",
+  "updated": "2026-12-29",
   "project": "Crate Capture v2 \u2014 Drop it in Live",
-  "phase": "Design done \u00b7 tickets #118\u2013#128 \u00b7 waiting for go-ahead to build",
+  "phase": "Both PRs fixing review findings \u00b7 Live checks need the user",
   "phases": [
     {
       "name": "Brief",
@@ -21,11 +21,11 @@
     },
     {
       "name": "Spikes in Live",
-      "state": "next"
+      "state": "active"
     },
     {
       "name": "Build iteration 1",
-      "state": "todo"
+      "state": "active"
     },
     {
       "name": "Review + assurance",
@@ -37,7 +37,7 @@
     }
   ],
   "waiting_on_user": [
-    "Go-ahead to build iteration 1"
+    "Run the 5 Live checks (or let Claude take the screen ~5 min)"
   ],
   "roles": {
     "a5998e2a1794aab64": {
@@ -59,6 +59,34 @@
     "a9b3dbe49f410f8c4": "Developer (M1, stopped)",
     "a4c1522e66ae15427": {
       "role": "Developer (Team Live dashboard)"
+    },
+    "a760054beb39aba11": {
+      "role": "Dev B \u00b7 Live plugin (restarted)",
+      "issue": 125
+    },
+    "a77ce2e69d5bd7a72": {
+      "role": "Dev A \u00b7 Chrome extension (restarted)",
+      "issue": 124
+    },
+    "ade453e0266ad9122": {
+      "role": "Dev B \u00b7 Live plugin (fixing review)",
+      "issue": 125,
+      "pr": 131
+    },
+    "a6c0701cbd0eb3d27": {
+      "role": "Dev A \u00b7 Chrome extension (fixing review)",
+      "issue": 124,
+      "pr": 129
+    },
+    "ae58cd0fbcfb8a4eb": {
+      "role": "Reviewer \u00b7 PR #129",
+      "issue": 130,
+      "pr": 129
+    },
+    "a8561e6c3c5458e80": {
+      "role": "Reviewer \u00b7 PR #131",
+      "issue": 132,
+      "pr": 131
     }
   }
 }
