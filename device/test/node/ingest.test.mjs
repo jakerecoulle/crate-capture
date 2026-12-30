@@ -137,7 +137,8 @@ test("SILENT, TOO_LONG, BAD_AUDIO: no Live call, not stored (a retry runs again)
 
 test("RECORDING: waits (waiting_for_recording), then places when recording stops; the take is untouched", async () => {
   const w = world({ playing: true, recordMode: 1, existingClips: 1 });
-  setTimeout(() => { w.fake.recordMode = 0; }, 40);
+  // stop recording only once the device is waiting (a fixed delay raced on slow CI runners)
+  const stop = setInterval(() => { if (w.states.includes("waiting_for_recording")) { w.fake.recordMode = 0; clearInterval(stop); } }, 5);
   const r = await w.ing.ingest(w.drop(1));
   assert.equal(r.body.state, "placed");
   assert.ok(w.states.includes("waiting_for_recording"));
