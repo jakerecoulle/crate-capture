@@ -1,5 +1,8 @@
 # crate-capture
 
+**New here? Read the [friends' guide](GUIDE.md).** Agents installing it: follow [SETUP.md](SETUP.md).
+
+
 Record what a Chrome tab plays and drop it into Ableton Live: a new audio track at the end of the set, the clip
 unwarped, at the playhead. Press ⌃⇧S to record, ⌃⇧S to stop.
 
