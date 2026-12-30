@@ -326,3 +326,32 @@ test('rule 8: placed with WARP_STUCK shows the placed line and the note, no Retr
   await expect(page.locator('#status-sub')).toHaveText('Placed, but Live warped it. Turn Warp off on the clip.');
   await expect(page.locator('#status-retry')).toBeHidden();
 });
+
+test('Report a problem: preview, note, Send shows the id; nothing personal is sent; turned off is said plainly', async ({ page, request }) => {
+  await pair(page, request, mac, 'Zed Phone');
+  await pickFile(page, audioFile(1000, 'Secret Idea.wav', 'audio/wav'));
+  await expect(say(page)).not.toHaveText('Getting it ready…');
+  await page.getByRole('button', { name: 'Report a problem' }).click();
+  await expect(page.getByRole('heading', { name: 'What went wrong?' })).toBeVisible();
+  await expect(page.locator('#report-preview')).toContainText('"source": "phone"');
+  const preview = JSON.parse((await page.locator('#report-preview').textContent()) ?? '{}');
+  expect(preview.source).toBe('phone');
+  expect(preview.status.macs).toBe(1);
+  await page.locator('#report-note').fill('It got stuck on Secret Idea.wav, mail me at someone@example.com');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await expect(page.locator('#report-msg')).toHaveText('Sent. Your report id is r-test1.');
+  const [sent] = (await (await request.get('/__test/reports')).json()) as Record<string, unknown>[];
+  const { note, ...rest } = sent;
+  const { note: _n, ...shown } = preview;
+  expect(rest).toEqual(shown);
+  const all = JSON.stringify(sent);
+  for (const bad of ['Secret Idea', 'Zed Phone', mac.mac_name, 'example.com', mac.k]) expect(all).not.toContain(bad);
+  expect(String(note)).toContain('<email>');
+
+  await request.post('/__test/reports', { data: { off: true } });
+  await page.getByRole('button', { name: 'Back' }).click();
+  await expect(page.locator('#rec')).toBeVisible();
+  await page.getByRole('button', { name: 'Report a problem' }).click();
+  await page.getByRole('button', { name: 'Send' }).click();
+  await expect(page.locator('#report-msg')).toHaveText('Reports are turned off on this relay. Nothing was sent.');
+});

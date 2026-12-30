@@ -5,5 +5,8 @@ declare namespace Cloudflare {
     ASSETS: Fetcher;
     ALLOWED_ORIGINS?: string;
     RELAY_MODE?: string;
+    REPORTS_REPO?: string;
+    GITHUB_REPORTS_TOKEN?: string;
+    GITHUB_API?: string;
   }
 }

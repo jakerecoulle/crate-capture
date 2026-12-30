@@ -1,6 +1,7 @@
 // Popup: renders lib/popup-state viewFor(snapshot) in the hardware unit from the mockups. It talks to the
 // service worker only. A test-only `?tab=<id>` names the tab to record (the popup opened as a tab in e2e).
 import { viewFor, type Snapshot, type View } from '../../lib/popup-state';
+import { reportTarget } from '../../lib/report-link';
 
 const $ = (id: string) => document.getElementById(id)!;
 const qTab = Number(new URLSearchParams(location.search).get('tab')) || undefined;
@@ -143,6 +144,14 @@ document.addEventListener('click', (e) => {
   const t = (e.target as HTMLElement).closest('[data-act], #rec') as HTMLElement | null;
   if (!t || (t as HTMLButtonElement).disabled) return;
   void act(t.id === 'rec' ? 'rec' : t.dataset.act!);
+});
+
+// "Report a problem": the device's report page if it answers, else how to report from the device or phone.
+$('report').addEventListener('click', async () => {
+  const base = ((await send<{ deviceBase?: string }>({ type: 'settings' })) ?? {}).deviceBase ?? 'http://127.0.0.1:47823';
+  const t = await reportTarget(base, fetch, chrome.runtime.getURL('/report-help.html'));
+  await chrome.tabs.create({ url: t.url });
+  window.close();
 });
 
 void tick();

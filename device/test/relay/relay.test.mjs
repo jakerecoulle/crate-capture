@@ -267,7 +267,7 @@ test("phone_paired toast, phones count, Revoke from the /pair page (Origin + tok
     const r = await raw({ method: "POST", p: "/pair/revoke", ...form({ token: tokenOf(page.body), phone_id: pid }) });
     assert.equal(r.status, 303); assert.equal(r.headers.location, "/pair");
     assert.equal(x.relay.macs.get(x.mac).phones.size, 0);
-    assert.equal(x.r.status().relay, "unpaired");
+    await until(() => x.r.status().relay === "unpaired", 3000, "unpaired after revoke");
   } finally { await x.close(); }
 });
 

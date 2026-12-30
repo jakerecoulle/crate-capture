@@ -103,8 +103,7 @@ It works out of the box. **Pair once:**
 | Device says **"Port 47823 busy"** | You have two Crate Capture devices. Delete one |
 | **⌃⇧S does nothing** | Another app owns the shortcut. Change it at `chrome://extensions/shortcuts` |
 
-Still stuck? The log at `~/Library/Application Support/CrateCapture/device.log` says what happened; include it
-if you report a problem.
+Something wrong? Press **Report a problem** (on the device, in the Chrome popup or in the phone app).
 
 ---
 

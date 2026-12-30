@@ -66,6 +66,13 @@ export class RelayApi {
     return call(this.f, `${this.base}/v1/drops/${dropId}`, { method: 'GET', headers: auth(token) });
   }
 
+  /** POST /v1/reports (no auth): a scrubbed problem report -> {report_id}. */
+  report(body: Record<string, unknown>): Promise<{ report_id: string }> {
+    return call(this.f, `${this.base}/v1/reports`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+  }
+
   retry(token: string, dropId: string): Promise<unknown> {
     return call(this.f, `${this.base}/v1/drops/${dropId}/retry`, { method: 'POST', headers: auth(token) });
   }
