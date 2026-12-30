@@ -5,7 +5,7 @@ import type { DropRecord, MacRecord } from '../../src/db';
 import { APP_VERSION, buildPhoneReport, phoneEvents, phoneLog, reportErrorText, withNote } from '../../src/report';
 import { hashTitle } from '../../src/scrub.mjs';
 
-const tok = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'[b % 64]).join('');
+const tok = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
 const mac = (over: Partial<MacRecord> = {}): MacRecord => ({
   mac_id: 'm1', mac_name: 'Zedtest Studio Mac', phone_id: 'p1', phone_token: tok(), k: tok(), phone_name: 'Zed Phone', paired_at: '2026-12-29T00:00:00.000Z', ...over,
 });
