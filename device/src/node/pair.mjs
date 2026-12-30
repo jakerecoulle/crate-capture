@@ -101,7 +101,7 @@ export function createPairPage({ relay, log = () => {}, now = () => Date.now() }
       : `<tr><td class="muted" colspan="3">No phones yet.</td></tr>`;
     page(res, `${note ? `<p class="muted">${esc(note)}</p>` : ""}
 <div class="card pair"><div class="qr">${qrSvg(pr.url, { border: 2, scale: 4 })}</div>
-<div><div class="muted">Code</div><div class="code" id="code">${esc(pr.display)}</div><div class="timer" id="timer" data-exp="${pr.expires_at}">valid 10:00</div>
+<div><div class="muted">Your phone shows the same code</div><div class="code" id="code">${esc(pr.display)}</div><div class="timer" id="timer" data-exp="${pr.expires_at}">valid 10:00</div>
 <ol class="steps"><li>Open the <b>Camera</b> on your phone and point it at the code.</li><li>Tap the link, then <b>Add to Home Screen</b>.</li><li>The device says <b>&lt;phone&gt; paired ✓</b>.</li></ol>
 <p><a class="btn" href="/pair">New code</a></p></div></div>
 <div class="card"><h2>Phones</h2><table>${rows}</table></div>

@@ -105,7 +105,9 @@ test("helpers: pair URL fragment, code display, ack mapping, mime -> extension",
   assert.deepEqual(ackResult({ state: "placed", track_number: 7, track_name: "Idea", bar: 33, file_path: "/x" }), { status: "placed", track_number: 7, track_name: "Idea", bar: 33 });
   assert.equal(ackResult({ state: "placed", track_number: 7 }, { redelivery: true }).status, "duplicate");
   assert.deepEqual(ackResult({ state: "waiting" }), { status: "waiting" });
-  assert.deepEqual(ackResult({ id: "x", code: "SILENT", message: "That was silent", fix: "…" }), { status: "failed", code: "SILENT", message: "That was silent" });
+  assert.deepEqual(ackResult({ id: "x", code: "SILENT", message: "That was silent", fix: "…" }), { status: "failed", code: "SILENT", message: "That was silent", retryable: false });
+  for (const c of ["LIVE_BUSY", "LIVE_ERROR", "CLIP_CREATE_FAILED", "DISK", "TRACKS_CHANGED", "WARP_STUCK", "RECORDING_TOO_LONG"]) assert.equal(ackResult({ code: c }).retryable, true, c);
+  for (const c of ["SILENT", "TOO_LONG", "BAD_AUDIO", "TOO_LARGE"]) assert.equal(ackResult({ code: c }).retryable, false, c);
   assert.equal(extOf("audio/mp4;codecs=mp4a.40.2"), "m4a"); assert.equal(extOf("audio/wav"), "wav"); assert.equal(extOf("audio/webm;codecs=opus"), "webm");
 });
 
@@ -177,7 +179,7 @@ test("a tampered chunk through the full path -> ack failed BAD_AUDIO, nothing in
     const n0 = x.d.fake.tracks.length;
     x.relay.addDrop(x.mac, e);
     const a = await x.relay.waitAck((m) => m.drop_id === e.drop_id);
-    assert.deepEqual(a.result, { status: "failed", code: "BAD_AUDIO", message: "Couldn't read that audio." });
+    assert.deepEqual(a.result, { status: "failed", code: "BAD_AUDIO", message: "Couldn't read that audio.", retryable: false });
     assert.equal(x.d.fake.tracks.length, n0);
   } finally { await x.close(); }
 });

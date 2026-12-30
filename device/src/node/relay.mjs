@@ -105,13 +105,17 @@ function toMs(v) {
   return Number.isFinite(t) ? t : null;
 }
 
-/** ingest body -> ack result (contract: placed | duplicate | waiting | failed). */
+// Leader ruling 1 (contracts/relay-v1.md): a retryable failure keeps the audio on the relay for a phone Retry.
+export const RETRYABLE = new Set(["LIVE_BUSY", "LIVE_ERROR", "CLIP_CREATE_FAILED", "DISK", "TRACKS_CHANGED", "WARP_STUCK", "RECORDING_TOO_LONG"]);
+
+/** ingest body -> ack result (contract: placed | duplicate | waiting | failed, failed with retryable). */
 export function ackResult(body, { redelivery = false } = {}) {
   if (body?.state === "placed" || body?.state === "duplicate") {
     return { status: redelivery ? "duplicate" : body.state, track_number: body.track_number, track_name: body.track_name, bar: body.bar };
   }
   if (body?.state === "waiting") return { status: "waiting" };
-  return { status: "failed", code: body?.code ?? "LIVE_ERROR", message: body?.message ?? "Live refused the insert" };
+  const code = body?.code ?? "LIVE_ERROR";
+  return { status: "failed", code, message: body?.message ?? "Live refused the insert", retryable: RETRYABLE.has(code) };
 }
 
 export function readCloud(dir) {
@@ -297,7 +301,7 @@ export function createRelay({
 
   async function processDrop(m) {
     const id = m.drop_id;
-    const fail = (code, message) => ack(id, { status: "failed", code, message: message ?? errorBody(id, code).body.message });
+    const fail = (code, message) => ack(id, { status: "failed", code, message: message ?? errorBody(id, code).body.message, retryable: RETRYABLE.has(code) });
     const key = unb64u(cloud.k_e2e, 32);
     let meta;
     try { meta = decryptMeta(key, id, m.meta); }
