@@ -1,7 +1,7 @@
 {
   "updated": "2026-12-29",
   "project": "Crate Capture v2 \u2014 Drop it in Live",
-  "phase": "Iteration 2 (phone): all 3 parts built; code reviews running",
+  "phase": "Iterations 1 + 2 shipped; idle",
   "phases": [
     {
       "name": "Brief",
@@ -36,7 +36,7 @@
       "state": "later"
     }
   ],
-  "waiting_on_user": "Cloudflare account, only when deploying",
+  "waiting_on_user": null,
   "roles": {
     "a5998e2a1794aab64": {
       "role": "Pragmatist architect",
