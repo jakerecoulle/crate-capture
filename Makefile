@@ -10,8 +10,9 @@ DEV   := device
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
 
-setup: ## Check Node, build the extension and the .amxd, print what the human does next
+setup: ## Check Node, build the extension and the .amxd, print what the human does next (RELAY_URL=https://… sets up the phone)
 	@$(NODE) -e 'const [a,b]=process.versions.node.split(".").map(Number); if (a<22||(a==22&&b<12)) { console.error("FAIL node: Node "+process.versions.node+" is too old; install Node 22.12 or newer (brew install node)"); process.exit(1) }'
+	@if [ -n "$(RELAY_URL)" ]; then $(NODE) scripts/setup/relay_url.mjs "$(RELAY_URL)"; fi
 	@$(MAKE) --no-print-directory build
 	@$(NODE) -e 'import("./scripts/setup/lib.mjs").then((m) => console.log(m.nextSteps()))'
 

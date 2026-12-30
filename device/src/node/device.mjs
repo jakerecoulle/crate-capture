@@ -1,12 +1,15 @@
 // v2 device brain: lom bridge + ingest + HTTP server + status poll. node_main.mjs calls startInMax().
 // createDevice() is also what test/fake_device.mjs runs against FakeLive, so the extension's e2e tests hit
 // the real server, ingest and lom.js code.
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createLomBridge } from "./lombridge.mjs";
 import { createIngest, barOf } from "./ingest.mjs";
 import { createDropServer, DEFAULT_PORT } from "./server.mjs";
+import { createRelay } from "./relay.mjs";
+import { createPairPage } from "./pair.mjs";
 
 export const DEVICE_VERSION = "2.0.0";
 
@@ -16,24 +19,36 @@ export function defaultRoot(home = os.homedir()) { return path.join(home, "Music
 export function readConfig(dir = supportDir()) {
   try {
     const c = JSON.parse(fs.readFileSync(path.join(dir, "config.json"), "utf8"));
-    return { allowed_origins: Array.isArray(c.allowed_origins) ? c.allowed_origins.filter((o) => typeof o === "string") : [] };
-  } catch { return { allowed_origins: [] }; }
+    return {
+      allowed_origins: Array.isArray(c.allowed_origins) ? c.allowed_origins.filter((o) => typeof o === "string") : [],
+      relay_url: typeof c.relay_url === "string" && /^https?:\/\/[^\s]+$/.test(c.relay_url) ? c.relay_url : null,
+    };
+  } catch { return { allowed_origins: [], relay_url: null }; }
 }
 
 export function createDevice({
   root = defaultRoot(), port = DEFAULT_PORT, lomSend, lomAbort = () => {}, log = () => {}, allowedOrigins = readConfig().allowed_origins,
   statusPollMs = 1000, ingestOpts = {}, onState = () => {}, onSong = () => {},
+  // phone relay (contracts/relay-v1.md): relay_url from config.json; cloud.json lives in cloudDir
+  relayUrl = null, cloudDir = supportDir(), relayOpts = {}, onRelay = () => {}, onPhonePaired = () => {},
 }) {
   const lom = createLomBridge(lomSend, { log, abort: lomAbort });
-  let song = null, songAt = 0, pollTimer = null, polling = false;
-  const ingest = createIngest({ root, lom, log, onState, ...ingestOpts });
+  let song = null, songAt = 0, pollTimer = null, polling = false, relay = null;
+  const ingest = createIngest({ root, lom, log, onState: (e) => { onState(e); relay?.onIngestState(e); }, ...ingestOpts });
+  relay = createRelay({ relayUrl, dir: cloudDir, ingest, incomingDir: path.join(root, "incoming"), log, deviceVersion: DEVICE_VERSION,
+    onStatus: onRelay, onPaired: onPhonePaired, ...relayOpts });
+  const pairPage = createPairPage({ relay, log });
   const status = () => ({
     api: 2, device_version: DEVICE_VERSION,
     live: song ? { tempo: song.tempo, sig: song.sig, playing: song.playing, song_beats: song.song_beats,
       playhead_bar: Number.isFinite(song.song_beats) ? barOf(song.song_beats, song.sig) : null,
       ...(typeof song.arranger_visible === "boolean" ? { arranger_visible: song.arranger_visible } : {}) } : null,
     busy: ingest.busy(),
-    phone: { enabled: false, folder: null, watching: false, waiting: 0 },
+    phone: (() => {
+      const r = relay.status();
+      return { enabled: r.relay !== "not_set_up", folder: null, watching: r.connected, waiting: ingest.waiting().filter((w) => w.source === "phone").length,
+        relay: r.relay, phones: r.phones };
+    })(),
   });
   async function poll() {
     if (polling) return;
@@ -44,17 +59,19 @@ export function createDevice({
       else if (Date.now() - songAt > 5000) { song = null; onSong(null); }
     } finally { polling = false; }
   }
-  const server = createDropServer({ ingest, getStatus: status, port, allowedOrigins, incomingDir: path.join(root, "incoming"), log });
+  const server = createDropServer({ ingest, getStatus: status, port, allowedOrigins, incomingDir: path.join(root, "incoming"), log, pairPage });
   return {
-    lom, ingest, server, status,
+    lom, ingest, server, status, relay, pairPage,
+    pairUrl: () => `http://127.0.0.1:${server.port}/pair`,
     onLomResult: (json) => lom.onResult(json),
     async start() {
       const p = await server.listen();
       if (statusPollMs > 0) { poll(); pollTimer = setInterval(poll, statusPollMs); }
+      relay.start();
       return p;
     },
     poll,
-    async stop() { clearInterval(pollTimer); await server.close(); },
+    async stop() { clearInterval(pollTimer); relay.stop(); await server.close(); },
   };
 }
 
@@ -77,17 +94,24 @@ export async function startInMax() {
   const panel = ui.createPanel((widget, text) => Max.outlet("ui", widget, text));
   let dev = null;
   dev = createDevice({
+    relayUrl: readConfig().relay_url,
     lomSend: (json) => Max.outlet("exec", json), lomAbort: (id) => Max.outlet("abort", id), log: post,
     onState: (e) => { panel.onState(e); if (dev) panel.onWaiting(dev.ingest.waiting().length); },
     onSong: (s) => panel.onSong(s),
+    onRelay: (r) => panel.onRelay(r), onPhonePaired: (name) => panel.onPhonePaired(name),
   });
-  panel.render();
+  panel.onRelay(dev.relay.status());
   Max.addHandler("/lom/result", (...a) => dev.onLomResult(a.join(" ")));
   Max.addHandler("/lom/log", (...a) => toFile(`LOM ${a.join(" ")}`));
+  // Drop in: phone drops held here get their final ack through ingest's onState -> relay.onIngestState
   Max.addHandler("drop_in", () => { for (const w of dev.ingest.waiting()) dev.ingest.dropIn(w.id); panel.onWaiting(0); });
+  // "Pair a phone": the local pairing page in the default browser
+  Max.addHandler("pair", () => {
+    execFile("/usr/bin/open", [dev.pairUrl()], (e) => { if (e) post("ERROR", `open /pair: ${e.message}`); });
+  });
   try {
     const port = await dev.start();
-    post("INFO", `device ${DEVICE_VERSION} listening on 127.0.0.1:${port}`);
+    post("INFO", `device ${DEVICE_VERSION} listening on 127.0.0.1:${port} (node ${process.version}, relay ${dev.relay.status().relay})`);
     panel.onListening(port);
     // Startup probe: lom.js answers a bad request with BAD_JSON, so device.log shows whether it is alive.
     setTimeout(() => { toFile("PROBE exec not-json"); Max.outlet("exec", "not-json"); }, 1500);

@@ -101,6 +101,25 @@ Record was pressed, if Live was playing). The WAV is in `~/Music/crate-capture/`
 Done. To update later: `git pull && make setup`, then in `chrome://extensions` click the reload arrow on
 crate-capture. Live picks up a new device when the set is reopened (or remove and re-add the device).
 
+## Phone (optional)
+
+Record on a phone and it drops into Live at the playhead. Skip this unless the human asks for it; without it
+the device panel says `Phone: not set up`.
+
+1. Run `make setup RELAY_URL=https://crate-drop.ncllc.workers.dev` (the Crate Capture relay). This only writes
+   `relay_url` into `~/Library/Application Support/CrateCapture/config.json`.
+   **Success:** `relay_url https://crate-drop.ncllc.workers.dev written to …`.
+2. Human: in Live, remove and re-add the device (it reads the setting when it loads). The panel says
+   `Phone: tap Pair a phone`.
+3. Human: click **Pair a phone** on the device. The browser opens `http://127.0.0.1:47823/pair` with a QR code.
+   Point the phone's camera at it, open the link, then Add to Home Screen.
+   **Success:** the panel shows `Phone: <name> paired ✓`, then `Phone: connected · 1 phone`.
+4. Run `make doctor`. **Success:** `PASS  phone relay … answers; this Mac is registered`.
+
+The phone's audio is encrypted on the phone; the key lives only on the phone and in `cloud.json` (mode 600) on
+this Mac. To unpair a phone, use **Revoke** on the pair page. **Reset cloud link** unpairs every phone and
+makes a new key (use it if a phone or this Mac is lost). To turn the phone off: `node scripts/setup/relay_url.mjs none`.
+
 ## Troubleshooting
 
 `make doctor` prints a `[CODE]` and a `fix:` line on every non-PASS check. The popup shows the device's
@@ -121,6 +140,9 @@ message and fix for drop errors. Look the code up here.
 | `API_MISMATCH` | something else answers on 47823 | `lsof -nP -iTCP:47823 -sTCP:LISTEN` shows who. Quit it (see `V1_SERVICE`) |
 | `LIVE_BUSY` | the device is loaded but Live has not answered for 5 s | Close any open dialog in Live; wait for the set to finish loading |
 | `V1_SERVICE` | the retired v1 Python service is still installed and holds 47823 | `launchctl bootout gui/$(id -u)/com.cratecapture.service` then delete `~/Library/LaunchAgents/com.cratecapture.service.plist` |
+| `RELAY_OFFLINE` | the relay in `config.json` does not answer | Check the Mac is online and the URL (`make setup RELAY_URL=https://crate-drop.ncllc.workers.dev`) |
+| `CLOUD_MODE` | `cloud.json` can be read by other users | `chmod 600 ~/Library/Application\ Support/CrateCapture/cloud.json` |
+| `CLOUD_OTHER_RELAY`, `CLOUD_BAD` | `cloud.json` is for another relay, or incomplete | Press **Pair a phone** on the device; it registers this Mac again |
 | `NO_CHROME`, `NO_LIVE`, `NO_M4L` | the app was not found in `/Applications`, or Live is not Suite | Install it; ignore the WARN if it is installed elsewhere |
 
 ### Messages on the device panel
@@ -130,6 +152,10 @@ message and fix for drop errors. Look the code up here.
 | `Port 47823 busy: another Crate Capture or app. Run make doctor.` | Keep one Crate Capture device in the set (delete the extra). Otherwise run `make doctor` and follow `API_MISMATCH` / `V1_SERVICE` |
 | `Listening on 127.0.0.1:47823 · waiting for Live…` stays | Live is busy or a dialog is open; close it |
 | `Couldn't start: …` | Remove and re-add the device; if it repeats, report the message |
+| `Phone: not set up` | Optional. See [Phone (optional)](#phone-optional) |
+| `Phone: offline (retrying)` | The Mac can't reach the relay; it retries every minute at most. Phone drops wait on the relay (7 days) |
+| `Phone: linked to another Crate Capture (retrying)` | Two devices are in open sets on this Mac; keep one |
+| `Phone: needs a newer Max (Node 22)` | Max's Node has no WebSocket; update Live/Max |
 
 ### Drop error codes (the popup shows the message and the fix)
 

@@ -48,7 +48,7 @@ test("GET /v2/status: api 2, live block with song_beats and playhead_bar, phone 
   assert.equal(r.body.live.playhead_bar, 17);
   assert.equal(r.body.live.playing, false);
   assert.equal(r.body.busy, false);
-  assert.deepEqual(r.body.phone, { enabled: false, folder: null, watching: false, waiting: 0 });
+  assert.deepEqual(r.body.phone, { enabled: false, folder: null, watching: false, waiting: 0, relay: "not_set_up", phones: null });
 });
 
 test("POST /v2/drops: placed, CORS header, file named from X-Drop-Name; retry returns the same body", async () => {

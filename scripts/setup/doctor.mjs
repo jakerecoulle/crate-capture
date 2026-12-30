@@ -91,7 +91,37 @@ export async function checkDevice({ port = DEVICE_PORT, timeoutMs = 3000, fetchI
       `Something else holds port ${port}. Find it: lsof -nP -iTCP:${port} -sTCP:LISTEN`, "API_MISMATCH");
   if (body.live === null)
     return warn("device port", `device ${body.device_version} is listening, but Live has not answered for 5 s`, "Close any open dialog in Live; wait for the set to load", "LIVE_BUSY");
-  return pass("device port", `device ${body.device_version}, Live at ${body.live.tempo} BPM, bar ${body.live.playhead_bar}${body.live.playing ? ", playing" : ""}`);
+  const phone = body.phone?.relay ? `, phone ${body.phone.relay}${Number.isInteger(body.phone.phones) ? ` (${body.phone.phones} phone${body.phone.phones === 1 ? "" : "s"})` : ""}` : "";
+  return pass("device port", `device ${body.device_version}, Live at ${body.live.tempo} BPM, bar ${body.live.playhead_bar}${body.live.playing ? ", playing" : ""}${phone}`);
+}
+
+/** Phone relay (#154): relay_url in config.json, cloud.json (0600, same relay), the relay answering. Never prints secrets. */
+export async function checkRelay({ home = os.homedir(), fetchImpl = fetch, timeoutMs = 5000 } = {}) {
+  const dir = supportDir(home);
+  let cfg = {};
+  try { cfg = JSON.parse(fs.readFileSync(path.join(dir, "config.json"), "utf8")); } catch { /* no config: not set up */ }
+  const url = cfg.relay_url;
+  if (url === undefined || url === null || url === "") return skip("phone relay", "not set up (optional): make setup RELAY_URL=https://crate-drop.ncllc.workers.dev");
+  if (typeof url !== "string" || !/^(https:\/\/[^/\s]+|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?)\/?$/.test(url))
+    return fail("phone relay", `config.json relay_url ${JSON.stringify(url)} is not a relay URL`, "make setup RELAY_URL=https://crate-drop.ncllc.workers.dev", "CONFIG_BAD");
+  const base = url.replace(/\/+$/, "");
+  const cloudPath = path.join(dir, "cloud.json");
+  let paired = "not paired yet (press Pair a phone on the device)";
+  if (fs.existsSync(cloudPath)) {
+    const mode = fs.statSync(cloudPath).mode & 0o777;
+    if (mode !== 0o600) return warn("phone relay", `${cloudPath} is mode ${mode.toString(8)}, not 600`, `chmod 600 "${cloudPath}"`, "CLOUD_MODE");
+    let c = null;
+    try { c = JSON.parse(fs.readFileSync(cloudPath, "utf8")); } catch { /* reported below */ }
+    if (!c?.mac_id || !c?.mac_secret || !c?.k_e2e) return warn("phone relay", `${cloudPath} is incomplete`, "Press Pair a phone on the device (it registers again)", "CLOUD_BAD");
+    if (c.relay_url !== base) return warn("phone relay", `cloud.json belongs to ${c.relay_url}, config.json says ${base}`, "Press Pair a phone on the device (it registers this Mac with the new relay)", "CLOUD_OTHER_RELAY");
+    paired = `this Mac is registered (${c.mac_name ?? "?"})`;
+  }
+  try {
+    await fetchImpl(`${base}/`, { signal: AbortSignal.timeout(timeoutMs) });
+  } catch (e) {
+    return warn("phone relay", `${base} does not answer (${e?.cause?.code ?? e?.name ?? e}); ${paired}`, "Check the Mac is online and the URL is right", "RELAY_OFFLINE");
+  }
+  return pass("phone relay", `${base} answers; ${paired}`);
 }
 
 /** The v1 Python service ran as a launch agent on the same port. Warn while it is installed. */
@@ -124,6 +154,7 @@ export async function runDoctor({ port = DEVICE_PORT, extId = "", skipLive = fal
     checkDeviceFiles(repo),
     checkExtensionId({ extDir, given: extId, home }),
     checkV1Service({ home }),
+    await checkRelay({ home, ...(fetchImpl ? { fetchImpl } : {}) }),
     skipLive ? skip("device port", "skipped (doctor-offline)") : await checkDevice({ port, fetchImpl }),
   ];
   return { ok: !checks.some((c) => c.status === "FAIL"), checks };
