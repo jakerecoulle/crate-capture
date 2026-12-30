@@ -102,3 +102,4 @@ R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
 - 2026-12-30 Native app epic #169 parked (label someday); web app is the phone path.
 - 2026-12-30 Relay deployed to https://crate-drop.ncllc.workers.dev (version 96b9edbb); live e2e PASS. Phone PRs #158 #162 #163 #175 merged.
 - 2026-12-30 Iteration 2 DONE: user's real iPhone paired (Home Screen app + in-app QR) and a recording landed in Live first try.
+- 2026-12-30 Contract: a deadline that expires after the clip landed answers WARP_STUCK (clip is in Live), not LIVE_BUSY. PR #177.
