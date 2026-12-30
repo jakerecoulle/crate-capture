@@ -95,3 +95,9 @@ R1 > R4 > R2 > R3 > R5 > R8 > R6 > R9 > R7.
 - 2026-12-29 Spikes #123 PASS (exact placement, unwarped, 1 undo step); playing case deferred to #128.
 - 2026-12-30 First real end-to-end capture worked for the user (after #150 lom.js Task-GC fix).
 - 2026-12-30 Live gate #128 PASS (L1–L4, L6, L8, L9 + retries/silent/too-long/origin); L5/L7 deferred to #151. Iteration 1 done.
+- 2026-12-30 Relay naming: Worker name 'crate-drop'; account workers.dev subdomain must not contain the user's name (user choice, e.g. 'cratedrop').
+- 2026-12-30 Cloudflare account subdomain set by user: ncllc → relay URL https://crate-drop.ncllc.workers.dev
+- 2026-12-30 User confirmed: phone = web app (PWA), records in-app; native iOS app not wanted (no $99/yr, accepts Voice Memos-via-Files and screen-on recording).
+- 2026-12-30 Verified: Live's Node 22.18 built-in WebSocket sends Authorization header (relay socket auth OK). Phone PRs: #158 PWA, #162 device, #163 cloud.
+- 2026-12-30 Native app epic #169 parked (label someday); web app is the phone path.
+- 2026-12-30 Relay deployed to https://crate-drop.ncllc.workers.dev (version 96b9edbb); live e2e PASS. Phone PRs #158 #162 #163 #175 merged.
