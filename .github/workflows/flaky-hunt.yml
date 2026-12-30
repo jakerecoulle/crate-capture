@@ -59,6 +59,22 @@ jobs:
               ' "out/run-$i.json" >> out/fails.txt 2>/dev/null || true
             fi
           done
+          # Guard: every run must have actually run tests, or the hunt would pass silently.
+          if [ "$SUITE" = node ]; then
+            for f in out/run-*.tap; do grep -qE '^# tests [1-9]' "$f" || { echo "::error::$f ran no tests"; exit 1; }; done
+          else
+            # shellcheck disable=SC2016  # the single-quoted text is JavaScript, not shell
+            node -e '
+              const fs = require("fs"), n = +process.argv[1];
+              for (let i = 1; i <= n; i++) {
+                const f = `out/run-${i}.json`;
+                if (!fs.existsSync(f)) { console.error(`::error::${f} missing`); process.exit(1); }
+                const t = JSON.parse(fs.readFileSync(f, "utf8")).numTotalTests || 0;
+                if (t === 0) { console.error(`::error::${f} ran no tests`); process.exit(1); }
+              }
+              console.log(`${n} runs, each with tests`);
+            ' "$RUNS"
+          fi
           touch out/fails.txt
           sort out/fails.txt | uniq -c | sort -rn | awk -v s="$SUITE" -v n="$RUNS" \
             '{c=$1; $1=""; sub(/^ /,""); printf "%s\t%s\t%d/%d\n", $0, s, c, n}' > "out/flaky-$SUITE.tsv"
