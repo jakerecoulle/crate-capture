@@ -1,4 +1,4 @@
-# Crate Capture: a guide for friends
+# Crate Capture: user guide
 
 **Grab any sound playing in Chrome, or record one on your phone, and it lands in your Ableton Live set as a
 new audio track at the playhead. It's unwarped and trimmed, ready to chop.**
@@ -19,7 +19,6 @@ new audio track at the playhead. It's unwarped and trimmed, ready to chop.**
 | 🎛 Ableton Live 12 | **Suite**, or Standard with the Max for Live add-on |
 | 🌐 Google Chrome | for grabbing audio from tabs |
 | 🤖 Claude Code | it does the install for you |
-| 🔑 Access to the repo | ask the owner to add your GitHub account |
 | 📱 A phone (optional) | iPhone or Android, for recording on the go |
 
 ---

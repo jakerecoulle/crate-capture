@@ -1,32 +1,66 @@
-# crate-capture
+# Crate Capture
 
-**New here? Read the [friends' guide](GUIDE.md).** Agents installing it: follow [SETUP.md](SETUP.md).
+**Grab any sound playing in Chrome, or record one on your phone, and it lands in your Ableton Live set as a new
+audio track at the playhead. It's unwarped and trimmed, ready to chop.**
 
+```
+ Chrome tab ──⌃⇧S──┐
+                   ├──►  Crate Capture device in Live  ──►  new audio track at the playhead
+ Phone (Crate Drop)┘
+```
 
-Record what a Chrome tab plays and drop it into Ableton Live: a new audio track at the end of the set, the clip
-unwarped, at the playhead. Press ⌃⇧S to record, ⌃⇧S to stop.
+- **One key:** ⌃⇧S starts recording a tab, ⌃⇧S again stops it, and the clip is in your set.
+- **Lands where you expect:** at the playhead, or exactly where you hit record if Live is playing. One ⌘Z undoes it.
+- **Phone to Live:** an installable web app. Record, tap Send, and it appears in Live. Recordings are end-to-end
+  encrypted and wait up to 7 days if your Mac is asleep.
+- **Private:** Chrome captures never leave your Mac. The relay only ever sees encrypted chunks.
 
-**Install:** follow [SETUP.md](SETUP.md) (written so a Claude Code agent can run it): `make setup`, two clicks
-for the human, then `make doctor`.
+## Install
 
-## Layout
+You need a Mac, Ableton Live 12 Suite (or Standard + Max for Live), and Chrome.
+
+**[Read the user guide →](GUIDE.md)** It covers install, use, and what every message means.
+
+The short version:
+1. Clone this repo and run `make setup`. Or ask Claude Code to *"install Crate Capture by following SETUP.md"*.
+2. In `chrome://extensions`, turn on Developer mode and click **Load unpacked** on `extension/.output/chrome-mv3`.
+3. Drag `device/CrateCapture.amxd` from Finder onto a track in Live.
+
+## How it works
+
+```
+Chrome extension ──HTTP (localhost)──► Max for Live device ──Live Object Model──► new track + clip
+   (records tab)                        (Node server, trim)     (lom.js, Max v8)
+
+Phone web app ──E2E-encrypted chunks──► Cloudflare Worker + Durable Object ──WebSocket──► device
+```
 
 | Path | What |
 |---|---|
-| `extension/` | Chrome MV3 extension (WXT): records the tab, keeps an outbox, POSTs the take to the device |
-| `device/` | Max for Live device: Node server on `127.0.0.1:47823`, trim, and `lom.js` inserting the clip |
-| `contracts/drop-v2.md` | The HTTP contract between the two, with every error code |
-| `scripts/setup/` | `make setup` / `make doctor` |
-| `docs/live-api-notes.md` | What the device relies on in Live's object model |
-
-The v1 Python service (BPM/key analysis) was retired in v2; its code is at the `v1-final` tag.
+| `extension/` | Chrome MV3 extension (WXT, TypeScript): tab capture, an outbox, and a popup with status |
+| `device/` | Max for Live device: a Node server on `127.0.0.1:47823`, silence trim, and `lom.js`, which inserts the clip through the Live Object Model |
+| `cloud/` | Relay: a Cloudflare Worker with one Durable Object mailbox per Mac. It has rate limits and caps, and serves the phone app |
+| `phone/` | Installable web app (PWA): QR pairing, recording, AES-256-GCM encryption, and chunked upload |
+| `contracts/` | The HTTP and relay contracts, with every error code |
+| `docs/` | The user guide page, Live API notes, and [how this was built](docs/how-it-was-built.md) |
 
 ## Develop
 
 ```bash
-make test     # device + setup node tests, extension vitest
-make e2e      # extension e2e (headless Chromium, muted, fake device)
+make test       # device + setup node tests, extension vitest
+make e2e        # extension e2e (headless Chromium, muted, fake device)
+make cloud-test # relay tests (workerd)
 make help
 ```
 
-Team workspace: `.team/`.
+Tests never make sound and use ports 47893–47911. CI runs the same targets on Ubuntu.
+
+## How it was built
+
+This was built by a team of AI agents that I directed as the project lead. Architects debated the design, developer
+pairs built and peer-reviewed each feature, and QA agents gated every merge. The planning, debates and reviews are
+in [`.team/`](.team) and the issues. The full story is in [docs/how-it-was-built.md](docs/how-it-was-built.md).
+
+## License
+
+[MIT](LICENSE)
