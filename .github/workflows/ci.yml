@@ -224,7 +224,7 @@ jobs:
             console.log("manifest", m.manifest_version, m.name, m.version, "host_permissions", hp);
             if (m.manifest_version !== 3) throw new Error("not MV3");
             if (!hp.includes("http://127.0.0.1/*")) throw new Error("host_permissions lacks http://127.0.0.1/* (S3)");
-            if (!m.key) throw new Error("manifest key missing: extension id would change");
+            if (m.key) throw new Error("manifest key present: v2 ships no key (leader ruling 2026-12-29)");
           '
       - name: wxt zip
         run: npx wxt zip

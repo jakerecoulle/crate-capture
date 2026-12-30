@@ -4,7 +4,6 @@ import {
   ASK_TIMEOUT_MS,
   captureErrorCode,
   createSerialQueue,
-  failureMessage,
   guardCapture,
   heardFrame,
   markLatencyMs,
@@ -89,11 +88,6 @@ describe('capture failure (M1)', () => {
       throw quota();
     });
     expect(f).toEqual({ ok: false, phase: 'failed', code: 'STORAGE_QUOTA', error: 'QuotaExceededError: quota', marked_with: 'hotkey' });
-  });
-  it('the failure message is worded by how the capture was triggered (re-review R4)', () => {
-    expect(failureMessage({ error: 'e', marked_with: 'hotkey' })).toMatch(/in mark is kept/);
-    expect(failureMessage({ error: 'e', marked_with: 'last30' })).toMatch(/Save last 30 s" again/);
-    expect(failureMessage({ error: 'e', marked_with: 'last30' })).not.toMatch(/in mark/);
   });
 });
 

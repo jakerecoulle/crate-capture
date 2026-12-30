@@ -1,124 +1,148 @@
-// Popup (F3 core, extended by F9): Arm, Save last 30 s, Download WAV, last capture, outbox with dead letters
-// (Download WAV / Retry / Dismiss), service state (review counts, calibrating, stub warning), review list, settings.
-// It reads state from the service worker only; the worker is the one that talks to the service.
-import { checkDurability, durabilityWarning } from '../../lib/storage';
-import { alertsHtml, esc, historyHtml, inputHtml, shortcutHtml, statusHtml, lastCaptureHtml, outboxHtml, reviewsHtml, serviceHtml } from './view';
+// Popup: renders lib/popup-state viewFor(snapshot) in the hardware unit from the mockups. It talks to the
+// service worker only. A test-only `?tab=<id>` names the tab to record (the popup opened as a tab in e2e).
+import { viewFor, type Snapshot, type View } from '../../lib/popup-state';
 
 const $ = (id: string) => document.getElementById(id)!;
+const qTab = Number(new URLSearchParams(location.search).get('tab')) || undefined;
+const WAVE_BARS = 36;
+const METER_SEGS = 14;
+const levels: number[] = new Array(WAVE_BARS).fill(0);
+let lastKey = '';
+let busy = false;
+// For e2e: every distinct state the screen showed, in order.
+const w = window as unknown as { __states: string[]; __view?: View };
+w.__states = [];
 
 function send<T = any>(msg: Record<string, unknown>): Promise<T> {
   return chrome.runtime.sendMessage({ target: 'background', ...msg });
 }
 
-/** Set innerHTML only when it changed, so buttons under the cursor are not replaced every second. */
-function put(id: string, html: string) {
-  const el = $(id);
-  if (el.dataset.html !== html) {
-    el.innerHTML = html;
-    el.dataset.html = html;
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+function errIcon() {
+  return '<svg class="err-ico" viewBox="0 0 30 30" aria-hidden="true"><path d="M15 24V8M9 14l6-6 6 6" fill="none" stroke="#F0717A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 27h18" stroke="#F0717A" stroke-width="2" stroke-dasharray="2 3"/></svg>';
+}
+function offIcon() {
+  return '<svg class="err-ico" viewBox="0 0 30 30" aria-hidden="true"><rect x="3" y="7" width="24" height="16" rx="3" fill="none" stroke="#F0717A" stroke-width="2"/><path d="M10 15h10" stroke="#F0717A" stroke-width="2" stroke-linecap="round"/></svg>';
+}
+
+const queuedHtml = (v: View) => (v.queued ? `<div class="queued" id="queued"><span class="led blink"></span>${esc(v.queued)}</div>` : '');
+
+function screenHtml(v: View): string {
+  const say = `<div class="say" id="say">${esc(v.say)}</div>`;
+  const sub = v.sub ? `<div class="sub${v.look === 'error' ? ' fix' : ''}" id="sub">${esc(v.sub)}</div>` : '';
+  switch (v.look) {
+    case 'rec':
+    case 'amber':
+      if (v.state === 'recording' || v.state === 'silent') {
+        return `<div class="timer" id="timer"></div>
+          <div class="recsay" id="say">${esc(v.say)}</div>
+          <div class="wave" id="wave">${'<span></span>'.repeat(WAVE_BARS)}</div>
+          <div class="meter" id="meter">${'<b></b>'.repeat(METER_SEGS)}</div>
+          <div class="warn" id="warn">${esc(v.warn ?? '')}</div>`;
+      }
+      if (v.state === 'waiting') {
+        // "1 clip waiting · Drop in": the copy is exact, "Drop in" is the button.
+        const [head] = v.say.split(' · Drop in');
+        return `<div class="say" id="say">${esc(head)} · <button class="btn go inline" data-act="dropin">Drop in</button></div>${sub}${queuedHtml(v)}`;
+      }
+      return `<svg class="amber-ico" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="10" fill="none" stroke="#FFB21E" stroke-width="2"/><circle cx="13" cy="13" r="4" fill="#FFB21E"/></svg>${say}${sub}${queuedHtml(v)}`;
+    case 'send':
+      return `<div class="packet"><b></b><b></b><b></b></div>${say}${sub}<div class="track"><i></i></div>`;
+    case 'landed':
+      return `<div class="say" id="say"><span class="check">✓</span>${esc(v.say)}</div>${sub}${v.warn ? `<div class="warn" id="warn">${esc(v.warn)}</div>` : ''}
+        <div class="mini"><div class="row"><span class="clip" style="left:4%;width:40%;background:#6FA8DC"></span></div>
+        <div class="row"><span class="clip" style="left:10%;width:70%;background:#C27BA0"></span></div>
+        <div class="row new"><span class="clip"></span></div><span class="ph"></span></div>`;
+    case 'error':
+      return `${v.state === 'offline' ? offIcon() : errIcon()}${say}${sub}${queuedHtml(v)}`;
+    default:
+      return `${say}${sub}${v.queued ? queuedHtml(v) : `<div class="wave still" style="height:30px">${'<span style="height:30%"></span>'.repeat(WAVE_BARS)}</div>`}`;
   }
 }
 
-let settingsLoaded = false;
-// The shortcut actually bound to 'mark' ('' = none bound, undefined = not read yet). Never a default guess.
-let hotkey: string | undefined;
-async function readHotkey() {
-  const cs = await chrome.commands.getAll().catch(() => [] as chrome.commands.Command[]);
-  hotkey = cs.find((c) => c.name === 'mark')?.shortcut ?? '';
-  put('hotkey', `${shortcutHtml(hotkey)}${hotkey ? ' marks in, then out.' : ''}`);
-}
-let base = '';
-let askPersist = true; // F3 follow-up: request persist() once per popup open, estimate() per refresh
-
-async function refresh() {
-  await readHotkey(); // re-read: the user may have just set it in chrome://extensions/shortcuts
-  const r = await send({ type: 'status' });
-  if (!r?.ok) return;
-  const st = r.status;
-  base = r.settings?.serviceBase ?? base;
-  put('alert', alertsHtml(r.alerts));
-  const warn = durabilityWarning(await checkDurability(navigator.storage, askPersist));
-  askPersist = false;
-  put('persist', warn ? `<div class="bad">${esc(warn)}</div>` : '');
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  put('status', statusHtml(st, tab?.id, hotkey, Date.now()));
-  put('armed', st.armed && st.tabMuted ? 'Tab muted: still recorded.' : '');
-  // F3b: live input health from the offscreen meter (status.input), with the background's audible check.
-  const ih = st.input ? { ...st.input, audible: r.inputHealth?.tabId === st.tabId ? r.inputHealth.audible : undefined } : undefined;
-  put('input', inputHtml(ih, !!st.armed));
-  ($('arm') as HTMLButtonElement).textContent = st.armed && st.tabId === tab?.id ? 'Re-arm this tab' : 'Arm this tab';
-  ($('last30') as HTMLButtonElement).disabled = !st.armed;
-  put('last', lastCaptureHtml(r.lastCapture));
-  put('history', historyHtml(r.alertHistory));
-  ($('download') as HTMLButtonElement).disabled = !r.lastCapture;
-  put('outbox', outboxHtml(r.outbox));
-  put('service', serviceHtml(r.service));
-  if (!settingsLoaded && r.settings) {
-    ($('set-base') as HTMLInputElement).value = r.settings.serviceBase;
-    ($('set-offset') as HTMLInputElement).value = String(r.settings.mark_offset_ms);
-    settingsLoaded = true;
+function render(v: View, now: number, s: Snapshot) {
+  w.__view = v;
+  if (w.__states[w.__states.length - 1] !== v.state) w.__states.push(v.state);
+  const key = JSON.stringify([v.state, v.say, v.sub, v.buttons, v.queued, v.warn, v.led, v.ledText, v.rec, v.hint]);
+  if (key !== lastKey) {
+    lastKey = key;
+    $('unit').dataset.state = v.state;
+    $('led').className = `led ${v.led === 'on' ? '' : v.led}`.trim();
+    $('ledtext').textContent = v.ledText;
+    const scr = $('screen');
+    scr.className = `screen${v.look === 'error' ? ' e' : ''}${v.state === 'connecting' ? ' pulse' : ''}`;
+    scr.innerHTML = screenHtml(v);
+    const rec = $('rec') as HTMLButtonElement;
+    rec.className = `rec${v.rec === 'stop' ? ' stop' : ''}`;
+    rec.disabled = v.rec === 'busy';
+    rec.setAttribute('aria-label', v.rec === 'stop' ? 'Stop' : v.rec === 'busy' ? 'Record (busy)' : 'Record');
+    $('hint').innerHTML = hintHtml(v.hint);
+    $('buttons').innerHTML = v.buttons
+      .filter((b) => b.id !== 'dropin' || v.state !== 'waiting')
+      .map((b) => `<button class="btn${b.primary ? ' go' : ''}" data-act="${b.id}">${esc(b.label)}</button>`)
+      .join(' ');
+  }
+  if (v.timer !== undefined && s.recording) {
+    const secs = (now - s.recording.startedAt) / 1000;
+    const mm = String(Math.floor(secs / 60)).padStart(2, '0');
+    const ss = String(Math.floor(secs % 60)).padStart(2, '0');
+    const t = document.getElementById('timer');
+    if (t) t.innerHTML = `${mm}:${ss}<small>.${Math.floor((secs * 10) % 10)}</small>`;
+    const say = document.getElementById('say');
+    if (say) say.textContent = v.say;
+    drawLevel(v.level ?? 0);
   }
 }
 
-async function refreshReviews() {
-  put('reviews', reviewsHtml(await send({ type: 'reviews' }), base));
+function hintHtml(h: string): string {
+  // "Stop and send · ⌃⇧S" → "Stop and send" + <kbd>⌃⇧S</kbd>
+  const [what, key] = h.split(' · ');
+  return key ? `<b>${esc(what)}</b><br><kbd>${esc(key)}</kbd>` : esc(what).replace(/\n/g, '<br>');
 }
 
-function show(r: any) {
-  $('msg').innerHTML = r?.ok === false ? `<span class="bad">${esc(r.error ?? 'failed')}</span>` : '';
+function drawLevel(peak: number) {
+  levels.shift();
+  levels.push(peak);
+  const wave = document.getElementById('wave');
+  if (wave) [...wave.children].forEach((el, i) => ((el as HTMLElement).style.height = `${Math.max(4, Math.min(100, Math.sqrt(levels[i]) * 100))}%`));
+  const meter = document.getElementById('meter');
+  if (meter) {
+    const db = peak > 0 ? 20 * Math.log10(peak) : -120;
+    [...meter.children].forEach((el, i) => {
+      const thr = -60 + ((i + 1) * 60) / METER_SEGS;
+      el.className = db >= thr - 60 / METER_SEGS ? (i === METER_SEGS - 1 ? 'hot' : 'on') : '';
+    });
+  }
 }
 
-$('arm').addEventListener('click', async () => {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (tab?.id === undefined) return show({ ok: false, error: 'no active tab' });
-  show(await send({ type: 'arm', tabId: tab.id }));
-  await refresh();
-});
-$('last30').addEventListener('click', async () => {
-  show(await send({ type: 'last30' }));
-  await refresh();
-});
-$('download').addEventListener('click', async () => show(await send({ type: 'download' })));
-$('save').addEventListener('click', async () => {
-  const r = await send({
-    type: 'settings',
-    set: { serviceBase: ($('set-base') as HTMLInputElement).value, mark_offset_ms: Number(($('set-offset') as HTMLInputElement).value) },
-  });
-  show(r);
-  if (r?.ok) $('msg').innerHTML = '<span class="ok">Saved.</span>';
-});
-
-// Delegated buttons inside rendered lists (dead letters, alert, retry now).
-// chrome:// URLs cannot be opened by a link from the popup; open the shortcuts page in a tab.
-document.body.addEventListener('click', (ev) => {
-  const a = (ev.target as HTMLElement).closest('a[data-act="shortcuts"]');
-  if (!a) return;
-  ev.preventDefault();
-  void chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
-});
-
-document.body.addEventListener('click', async (ev) => {
-  const b = (ev.target as HTMLElement).closest('button[data-act]') as HTMLButtonElement | null;
-  if (!b) return;
-  const act = b.dataset.act!;
-  const id = b.dataset.id;
-  b.disabled = true;
+async function tick() {
+  if (busy) return;
+  busy = true;
   try {
-    if (act === 'download') show(await send({ type: 'download', capture_id: id, whole: false }));
-    else if (act === 'retry') show(await send({ type: 'retry', capture_id: id }));
-    else if (act === 'acknowledge') show(await send({ type: 'acknowledge', capture_id: id }));
-    else if (act === 'dismissAlert') show(await send({ type: 'dismissAlert', code: b.dataset.code }));
-    else if (act === 'retryNow') show(await send({ type: 'retryNow' }));
+    const s = (await send<Snapshot>({ type: 'snapshot' })) as Snapshot;
+    if (s && 'conn' in s) render(viewFor(s, Date.now()), Date.now(), s);
+    setTimeout(tick, s?.recording ? 100 : 300);
+  } catch {
+    setTimeout(tick, 500);
   } finally {
-    b.disabled = false;
-    await refresh();
+    busy = false;
   }
+}
+
+async function act(id: string) {
+  if (id === 'rec') {
+    const v = w.__view;
+    if (v?.rec === 'stop') await send({ type: 'stop' });
+    else await send({ type: 'record', tabId: qTab });
+  } else await send({ type: id });
+  lastKey = '';
+}
+
+document.addEventListener('click', (e) => {
+  const t = (e.target as HTMLElement).closest('[data-act], #rec') as HTMLElement | null;
+  if (!t || (t as HTMLButtonElement).disabled) return;
+  void act(t.id === 'rec' ? 'rec' : t.dataset.act!);
 });
 
-void refresh().then(refreshReviews);
-const timer = setInterval(refresh, 1000);
-const reviewTimer = setInterval(refreshReviews, 30_000);
-addEventListener('unload', () => {
-  clearInterval(timer);
-  clearInterval(reviewTimer);
-});
+void tick();

@@ -97,3 +97,18 @@ describe('peakOf / sha256Hex / readHeader', () => {
     expect(() => readHeader(new Uint8Array(10))).toThrow();
   });
 });
+
+describe('wavHeader + Int16 chunks (v2 takes)', () => {
+  it('decodes like encodeWav 16-bit', async () => {
+    const { wavHeader } = await import('../../lib/wav');
+    const l = new Float32Array([0, 0.5, -0.5, 1]);
+    const r = new Float32Array([0.25, -0.25, 0, -1]);
+    const inter = new Int16Array(8);
+    for (let i = 0; i < 4; i++) {
+      inter[2 * i] = Math.round(l[i] * 0x7fff);
+      inter[2 * i + 1] = Math.round(r[i] * 0x7fff);
+    }
+    const bytes = new Uint8Array(await new Blob([wavHeader(4, 2, 44100, 16), inter.slice(0, 4), inter.slice(4)]).arrayBuffer());
+    expect(Buffer.from(bytes)).toEqual(Buffer.from(encodeWav([l, r], 44100, 16)));
+  });
+});

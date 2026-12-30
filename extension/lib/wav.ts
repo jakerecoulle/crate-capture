@@ -140,3 +140,29 @@ export async function sha256Hex(data: ArrayBuffer | Uint8Array): Promise<string>
   const d = await crypto.subtle.digest('SHA-256', data as BufferSource);
   return Array.from(new Uint8Array(d), (x) => x.toString(16).padStart(2, '0')).join('');
 }
+
+/**
+ * Canonical 44-byte PCM header for `frames` frames. v2 takes are Int16 (review M4): the WAV is this header
+ * followed by the worklet's interleaved chunks, joined in a Blob with no extra copy of the audio.
+ */
+export function wavHeader(frames: number, channels: number, sampleRate: number, bitDepth: BitDepth): ArrayBuffer {
+  const blockAlign = channels * (bitDepth / 8);
+  const dataBytes = frames * blockAlign;
+  const buf = new ArrayBuffer(44);
+  const v = new DataView(buf);
+  const str = (o: number, s: string) => [...s].forEach((ch, i) => v.setUint8(o + i, ch.charCodeAt(0)));
+  str(0, 'RIFF');
+  v.setUint32(4, 36 + dataBytes, true);
+  str(8, 'WAVE');
+  str(12, 'fmt ');
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true);
+  v.setUint16(22, channels, true);
+  v.setUint32(24, sampleRate, true);
+  v.setUint32(28, sampleRate * blockAlign, true);
+  v.setUint16(32, blockAlign, true);
+  v.setUint16(34, bitDepth, true);
+  str(36, 'data');
+  v.setUint32(40, dataBytes, true);
+  return buf;
+}
