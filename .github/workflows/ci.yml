@@ -1,12 +1,12 @@
 # v2 CI (#126): device + setup node tests, extension vitest, extension e2e. Ubuntu only, no macOS.
-# Budget: $10/month on a private repo. Path filters keep runs small; docs and notes never start a run.
+# Public repo (Actions minutes are free). Every PR starts a run so the required check always reports;
+# the `changes` job skips the heavy jobs when only docs or notes changed.
 # Required check: `ci-ok` only. Path-filtered jobs report "skipped" to it, so a PR is never stuck
 # waiting for a check that will not run.
 name: ci
 
 on:
   pull_request:
-    paths-ignore: ['.team/**', 'docs/**', '**/*.md']
   workflow_dispatch:
 
 permissions:
