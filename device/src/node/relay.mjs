@@ -31,7 +31,23 @@ export class RelayCryptoError extends Error {
   constructor(message) { super(message); this.code = "BAD_AUDIO"; }
 }
 export class RelayHttpError extends Error {
-  constructor(status, code, message) { super(`relay HTTP ${status}${code ? ` ${code}` : ""}${message ? `: ${message}` : ""}`); this.status = status; this.code = code; }
+  constructor(status, code, message, retryAfter = null) {
+    super(`relay HTTP ${status}${code ? ` ${code}` : ""}${message ? `: ${message}` : ""}`);
+    this.status = status; this.code = code; this.retryAfter = retryAfter;
+  }
+}
+
+// Hardening (contracts/relay-v1.md): a shared relay may refuse a new Mac for a while (429 RATE_LIMITED, 503
+// RELAY_PAUSED). The device then waits retry_after (default 1 h, at most 1 day) before asking again.
+export const SIGNUP_WAIT_DEFAULT_S = 3600;
+export const SIGNUP_WAIT_MAX_S = 86400;
+/** Plain words for a relay refusal, for the /pair page. */
+export function relayRefusalText(e) {
+  const mins = Math.max(1, Math.ceil((e?.retryAfter ?? SIGNUP_WAIT_DEFAULT_S) / 60));
+  const later = mins >= 90 ? `in about ${Math.round(mins / 60)} hours` : `in about ${mins} minute${mins === 1 ? "" : "s"}`;
+  if (e?.code === "RELAY_PAUSED") return `The shared relay is paused by the person who runs it. Try again ${later}.`;
+  if (e?.code === "RATE_LIMITED" || e?.code === "DAILY_LIMIT") return `The shared relay is busy: too many new Macs right now. Try again ${later}.`;
+  return null;
 }
 
 export const b64u = (b) => Buffer.from(b).toString("base64url");
@@ -148,20 +164,24 @@ export function createRelay({
     cloud = c && c.relay_url === base && c.mac_id && c.mac_secret && c.k_e2e ? c : null;
   };
   if (base) loadCloud();
-  const st = { connected: false, conflict: false, phones: null, lastError: null };
+  const st = { connected: false, conflict: false, phones: null, lastError: null, blocked: null };  // blocked: {code, status, until, message}
+  let blockedTimer = null;
   let ws = null, stopped = true, attempt = 0, retryTimer = null, pingTimer = null, lastSeen = 0, lastStatus = "";
   const processing = new Map();
   const waitingIds = new Set();
   const unsent = new Map();   // drop_id -> ack result made while the socket was down; sent after the next welcome
 
   function status() {
+    const blocked = !cloud && st.blocked && st.blocked.until > Date.now() ? st.blocked : null;
     const relay = !base ? "not_set_up"
       : !WebSocketImpl ? "unsupported"
+      : blocked ? (blocked.code === "RELAY_PAUSED" ? "paused" : "limited")
       : !cloud ? "unpaired"
       : st.conflict ? "in_use"
       : !st.connected ? "offline"
       : st.phones === 0 ? "unpaired" : "connected";
-    return { relay, phones: st.phones, connected: st.connected, registered: !!cloud, relay_url: base, mac_id: cloud?.mac_id ?? null };
+    return { relay, phones: st.phones, connected: st.connected, registered: !!cloud, relay_url: base, mac_id: cloud?.mac_id ?? null,
+      ...(blocked ? { retry_at: blocked.until } : {}) };
   }
   const emit = () => { const s = status(); const k = JSON.stringify(s); if (k !== lastStatus) { lastStatus = k; onStatus(s); } };
 
@@ -175,7 +195,8 @@ export function createRelay({
     const isJson = /json/.test(res.headers.get("content-type") ?? "");
     if (!res.ok) {
       const e = isJson ? await res.json().catch(() => ({})) : {};
-      throw new RelayHttpError(res.status, e.code, e.message);
+      const ra = Number(e.retry_after ?? res.headers.get("retry-after"));
+      throw new RelayHttpError(res.status, e.code, e.message, Number.isFinite(ra) && ra > 0 ? ra : null);
     }
     return raw || !isJson ? Buffer.from(await res.arrayBuffer()) : res.json();
   }
@@ -185,11 +206,31 @@ export function createRelay({
   function ensureMac() {
     if (cloud) return Promise.resolve(cloud);
     if (!base) return Promise.reject(new RelayHttpError(0, "NOT_SET_UP", "no relay_url"));
+    const b = st.blocked;
+    if (b && b.until > Date.now()) {
+      // Refused a moment ago: answer from memory, don't ask the relay again until retry_after has passed.
+      return Promise.reject(new RelayHttpError(b.status, b.code, b.message, Math.ceil((b.until - Date.now()) / 1000)));
+    }
     registering ??= register().finally(() => { registering = null; });
     return registering;
   }
+  function block(e) {
+    const secs = Math.min(SIGNUP_WAIT_MAX_S, e.retryAfter ?? SIGNUP_WAIT_DEFAULT_S);
+    st.blocked = { code: e.code, status: e.status, message: e.message, until: Date.now() + secs * 1000 };
+    log("WARN", `relay: the relay refused a new Mac (${e.code}); asking again in ${secs} s`);
+    clearTimeout(blockedTimer);
+    blockedTimer = setTimeout(() => { blockedTimer = null; emit(); }, secs * 1000 + 50);   // the Phone row goes back to "tap Pair"
+    blockedTimer.unref?.();
+    emit();
+  }
   async function register() {
-    const r = await api("POST", "/v1/macs", { body: { name: macName }, auth: false });
+    let r;
+    try { r = await api("POST", "/v1/macs", { body: { name: macName }, auth: false }); }
+    catch (e) {
+      if (e instanceof RelayHttpError && (e.status === 429 || e.status === 503)) block(e);
+      throw e;
+    }
+    st.blocked = null;
     if (!r?.mac_id || !r?.mac_secret) throw new RelayHttpError(500, "BAD_RESPONSE", "POST /v1/macs gave no mac_id/mac_secret");
     cloud = { relay_url: base, mac_id: r.mac_id, mac_secret: r.mac_secret, k_e2e: b64u(crypto.randomBytes(32)), mac_name: macName };
     writeCloud(dir, cloud);
@@ -427,6 +468,7 @@ export function createRelay({
     stop() {
       stopped = true;
       clearTimeout(retryTimer); retryTimer = null;
+      clearTimeout(blockedTimer); blockedTimer = null;
       const sock = ws;
       if (sock) { closed(sock, "stop"); try { sock.close(1000, "bye"); } catch { /* gone */ } }
     },

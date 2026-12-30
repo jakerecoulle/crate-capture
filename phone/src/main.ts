@@ -100,6 +100,7 @@ function showPair(f: PairFragment) {
       pairError(
         err.code === 'PAIR_CODE' || err.status === 404 ? 'That code expired or was already used. Make a new one on your Mac.'
           : err.code === 'RATE_LIMITED' ? 'Too many tries. Wait a few minutes, then scan a new code.'
+          : err.code === 'RELAY_PAUSED' ? 'The shared relay is paused. Try again later.'
           : err.code === 'NETWORK' ? 'Couldn\'t reach the relay. Check your connection and try again.'
           : `Pairing failed (${err.code}).`,
       );

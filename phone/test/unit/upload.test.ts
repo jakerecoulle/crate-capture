@@ -111,9 +111,9 @@ describe('uploadDrop', () => {
     expect(d2.progress).toBe(0.5);
   });
 
-  it('does not retry 401/413/429; they become the drop error', async () => {
+  it('does not retry 401/413/429/RELAY_PAUSED; they become the drop error', async () => {
     const m = mac();
-    for (const [status, code] of [[401, 'UNAUTHORIZED'], [413, 'TOO_LARGE'], [429, 'RELAY_FULL']] as const) {
+    for (const [status, code] of [[401, 'UNAUTHORIZED'], [413, 'TOO_LARGE'], [429, 'RELAY_FULL'], [429, 'DAILY_LIMIT'], [503, 'RELAY_PAUSED']] as const) {
       const d = await prepareDrop(m, { title: 't', mime: 'audio/wav', bytes: 5 });
       const r = fakeRelay({ failChunk: () => new ApiError(status, code) });
       await uploadDrop(d, m, new Blob([new Uint8Array(5)]), { api: r.api, save: async () => {}, sleep: async () => {} });

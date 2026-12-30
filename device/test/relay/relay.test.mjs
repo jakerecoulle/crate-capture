@@ -9,6 +9,7 @@ import path from "node:path";
 import { startFakeRelay } from "./fake_relay.mjs";
 import { encryptDrop, newKey, CHUNK } from "./phone_crypto.mjs";
 import { startFakeDevice } from "../fake_device.mjs";
+import { relayRefusalText } from "../../src/node/relay.mjs";
 import { createRelay, decryptMeta, decryptChunk, unb64u, pairUrl, showCode, normCode, ackResult, extOf, RelayCryptoError } from "../../src/node/relay.mjs";
 import { phoneText, createPanel } from "../../src/node/ui.mjs";
 import { tone } from "../../src/node/wavio.mjs";
@@ -122,6 +123,8 @@ test("Phone row copy for every relay state, and the paired toast", () => {
   assert.equal(phoneText({ relay: "connected", phones: 2 }), "Phone: connected · 2 phones");
   assert.equal(phoneText({ relay: "connected", phones: 1 }), "Phone: connected · 1 phone");
   assert.equal(phoneText({ relay: "offline" }), "Phone: offline (retrying)");
+  assert.equal(phoneText({ relay: "limited" }), "Phone: the relay is busy. Try Pair a phone later");
+  assert.equal(phoneText({ relay: "paused" }), "Phone: the shared relay is paused. Try later");
   const out = [], timers = []; let t = 0;
   const p = createPanel((w, x) => out.push([w, x]), { now: () => t, setTimer: (fn, ms) => timers.push([fn, ms]) });
   p.onRelay({ relay: "connected", phones: 1 });
@@ -474,4 +477,58 @@ test("#173: two phones back to back: the open page gets a fresh code after each 
     assert.equal(x.r.status().relay, "connected");
     assert.equal((await raw({ p: "/pair/state", headers: { Origin: "https://evil.example" } })).status, 403);
   } finally { await x.close(); }
+});
+
+test("hardening: a refused signup (429 / 503) shows on the Phone row and /pair, and is not retried until retry_after", async () => {
+  const relay = await startFakeRelay({ port: RELAY_PORT });
+  const cloudDir = fs.mkdtempSync(path.join(os.tmpdir(), "crate-cloud-"));
+  const statuses = [];
+  const d = await startFakeDevice({
+    port: DEVICE_PORT, fake: { songTime: 64 }, log: () => {},
+    relay: { relayUrl: relay.url, cloudDir, onRelay: (s) => statuses.push(s.relay), relayOpts: { backoffMinMs: 50, backoffMaxMs: 300, pingMs: 200, macName: "Studio Mac" } },
+  });
+  const r = d.dev.relay;
+  const signups = () => relay.log.filter((l) => l === "POST /v1/macs").length;
+  try {
+    relay.ctl.refuseSignup = { status: 503, code: "RELAY_PAUSED", retry_after: 3600 };
+    const page = await raw();
+    assert.equal(page.status, 503);
+    assert.match(page.body, /The shared relay is paused/);
+    assert.match(page.body, /in about 60 minutes/);
+    assert.equal(r.status().relay, "paused");
+    assert.ok(r.status().retry_at > Date.now() + 3500e3);
+    assert.equal(d.dev.status().phone.relay, "paused");
+    // reloads answer from memory: no second POST, no crash loop
+    for (let k = 0; k < 5; k++) assert.equal((await raw()).status, 503);
+    await assert.rejects(r.ensureMac(), { code: "RELAY_PAUSED" });
+    assert.equal(signups(), 1);
+    assert.equal(fs.existsSync(path.join(cloudDir, "cloud.json")), false);
+    assert.equal(statuses.at(-1), "paused");
+  } finally { await d.stop(); }
+  // a restarted device with a short 429: blocked, then asked again after retry_after, and registered
+  relay.ctl.refuseSignup = { status: 429, code: "RATE_LIMITED", retry_after: 1 };
+  const d2 = await startFakeDevice({
+    port: DEVICE_PORT, fake: { songTime: 64 }, log: () => {},
+    relay: { relayUrl: relay.url, cloudDir, onRelay: (s) => statuses.push(s.relay), relayOpts: { backoffMinMs: 50, backoffMaxMs: 300, pingMs: 200, macName: "Studio Mac" } },
+  });
+  try {
+    const r2 = d2.dev.relay;
+    const before = signups();
+    await assert.rejects(r2.ensureMac(), { code: "RATE_LIMITED", status: 429 });
+    assert.equal(r2.status().relay, "limited");
+    assert.match((await raw()).body, /The shared relay is busy/);
+    assert.equal(signups(), before + 1);
+    relay.ctl.refuseSignup = null;
+    await until(() => r2.status().relay === "unpaired", 3000, "block to lapse");
+    await r2.ensureMac();
+    assert.equal(signups(), before + 2);
+    await until(() => r2.status().connected, 5000, "socket");
+  } finally { await d2.stop(); await relay.close(); }
+});
+
+test("hardening: refusal copy is plain words", () => {
+  assert.equal(relayRefusalText({ code: "RELAY_PAUSED", retryAfter: 120 }), "The shared relay is paused by the person who runs it. Try again in about 2 minutes.");
+  assert.equal(relayRefusalText({ code: "RATE_LIMITED", retryAfter: 7200 }), "The shared relay is busy: too many new Macs right now. Try again in about 2 hours.");
+  assert.equal(relayRefusalText({ code: "RATE_LIMITED" }), "The shared relay is busy: too many new Macs right now. Try again in about 60 minutes.");
+  assert.equal(relayRefusalText({ code: "UNAUTHORIZED" }), null);
 });

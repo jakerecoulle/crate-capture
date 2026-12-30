@@ -28,3 +28,46 @@ Notes
 - Logs: `npx wrangler tail` shows one JSON line per request (`rid, route, status, in, out`).
   Automatic invocation logs are off (`wrangler.toml`), so URLs and headers are not recorded.
 - Roll back: `npx wrangler rollback`.
+
+## Running it for others
+
+Sharing your relay with friends (or strangers) is safe on the **free** plan: the relay has its own limits,
+and when Cloudflare's free daily allowance runs out, it **stops answering until the next day. It never
+bills you** (there is no card on a free account).
+
+### The off switch
+`RELAY_MODE` in `wrangler.toml`, under `[vars]`:
+
+| Value | What people see |
+|---|---|
+| `on` (default) | Everything works. |
+| `paused` | No new Macs and no new uploads ("The shared relay is paused"). Recordings already uploaded still reach their Mac. |
+| `off` | Nothing works. The pairing link shows "This relay is off for now". Nothing is deleted. |
+
+To change it:
+1. Edit the line `RELAY_MODE = "on"` in `cloud/wrangler.toml` (for example to `"paused"`).
+2. From `cloud/`, run `npx wrangler deploy`.
+3. **Success:** `curl -s -X POST https://crate-drop.ncllc.workers.dev/v1/macs` prints `RELAY_PAUSED` (paused or off),
+   or a `BAD_REQUEST` about the name (on).
+
+Switch back the same way. A typo counts as `off`, so a mistake never leaves the relay wide open.
+
+### Limits (built in, see contracts/relay-v1.md "Hardening")
+| What | Limit | Someone over it sees |
+|---|---|---|
+| New Macs from one network | 5 an hour, 20 a day | "The shared relay is busy" on the Mac's pairing page |
+| New Macs, everyone together | 500 a day | same |
+| Pairing tries from one network | 20 per 10 minutes | "Too many tries" on the phone |
+| Recordings per Mac | 200 a day | "Daily limit reached — try again tomorrow." |
+| Upload per Mac | 2 GB a day | same |
+| Waiting for one Mac | 500 MB | "Your Mac's inbox is full…" |
+| Recordings per phone | 60 an hour | "Too many drops this hour" |
+| Macs not opened for 60 days | deleted with their phones and audio | that Mac pairs again from scratch |
+
+"Network" means the internet address, which the relay never stores: it keeps only a salted hash that changes
+every day. Limits reset at midnight UTC. To change one, edit `cloud/src/util.ts` and deploy again.
+
+### Watching it
+`npx wrangler tail` shows one line per request with `status` and `mode`; many `429`s mean the limits are
+working. The Cloudflare dashboard (Workers & Pages → crate-drop → Metrics) shows requests per day against the
+free allowance.

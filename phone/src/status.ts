@@ -17,7 +17,7 @@ export interface DropResult {
 
 /** A local error that stopped the upload or a status call (not a device result). */
 export interface LocalError {
-  code: string; // UNAUTHORIZED | TOO_LARGE | RELAY_FULL | RATE_LIMITED | NETWORK | NOT_FOUND | …
+  code: string; // UNAUTHORIZED | TOO_LARGE | RELAY_FULL | RATE_LIMITED | DAILY_LIMIT | RELAY_PAUSED | NETWORK | NOT_FOUND | …
   message?: string;
 }
 
@@ -81,6 +81,8 @@ export function statusLine(d: StatusInput): StatusLine {
   }
 }
 
+const SAVED = 'Your recording is saved on this phone.';
+
 function errorLine(e: LocalError, progress?: number): StatusLine {
   switch (e.code) {
     case 'UNAUTHORIZED':
@@ -91,6 +93,10 @@ function errorLine(e: LocalError, progress?: number): StatusLine {
       return { say: "Your Mac's inbox is full. Open Live with Crate Capture so it can empty, then try again.", tone: 'err', retry: true };
     case 'RATE_LIMITED':
       return { say: 'Too many drops this hour', sub: 'Wait a bit, then Retry.', tone: 'err', retry: true };
+    case 'DAILY_LIMIT':
+      return { say: 'Daily limit reached — try again tomorrow.', sub: SAVED, tone: 'err', retry: true };
+    case 'RELAY_PAUSED':
+      return { say: 'The shared relay is paused. Try again later.', sub: SAVED, tone: 'err', retry: true };
     case 'NOT_FOUND':
       return { say: 'The relay lost this drop', sub: 'Retry sends it again.', tone: 'err', retry: true };
     default: {

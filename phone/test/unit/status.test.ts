@@ -53,6 +53,10 @@ describe('status strings (relay.md §3)', () => {
     expect(statusLine({ state: 'local', error: { code: 'TOO_LARGE' } })).toMatchObject({ say: 'Too big to send: 100 MB max per drop', retry: false });
     expect(statusLine({ state: 'local', error: { code: 'RELAY_FULL' } })).toMatchObject({ say: "Your Mac's inbox is full. Open Live with Crate Capture so it can empty, then try again.", retry: true });
     expect(statusLine({ state: 'local', error: { code: 'RATE_LIMITED' } }).retry).toBe(true);
+    expect(statusLine({ state: 'local', error: { code: 'DAILY_LIMIT' } })).toMatchObject({
+      say: 'Daily limit reached — try again tomorrow.', sub: 'Your recording is saved on this phone.', retry: true });
+    expect(statusLine({ state: 'uploading', progress: 0.5, error: { code: 'RELAY_PAUSED' } })).toMatchObject({
+      say: 'The shared relay is paused. Try again later.', sub: 'Your recording is saved on this phone.', retry: true });
     expect(say({ state: 'uploading', progress: 0.5, error: { code: 'NETWORK' } })).toBe('Upload stopped at 50%. Retry');
     expect(say({ state: 'local', error: { code: 'NETWORK' } })).toBe('Upload stopped. Retry');
   });
