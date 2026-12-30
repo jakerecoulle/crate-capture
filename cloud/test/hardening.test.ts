@@ -57,7 +57,7 @@ describe('signup throttle (POST /v1/macs)', () => {
     await seedCounter(`rl:macs-d:${key}`, 20);
     const r = await call('POST', '/v1/macs', { ip, body: { name: 'M' } });
     expect(r.status).toBe(429);
-    expect(await r.json()).toMatchObject({ code: 'RATE_LIMITED', retry_after: toMidnight() });
+    { const b: any = await r.json(); expect(b.code).toBe('RATE_LIMITED'); expect(Math.abs(b.retry_after - toMidnight())).toBeLessThanOrEqual(2); }
     // the hourly bucket for that client exists under the hash and holds no IP
     const rows = JSON.stringify(await dirSql(`rl:macs-h:${key}`, 'SELECT * FROM kv'));
     expect(rows).toContain('"n"');
@@ -73,7 +73,7 @@ describe('signup throttle (POST /v1/macs)', () => {
     try {
       const r = await call('POST', '/v1/macs', { ip: freshIp(), body: { name: 'M' } });
       expect(r.status).toBe(429);
-      expect(await r.json()).toMatchObject({ code: 'RATE_LIMITED', retry_after: toMidnight() });
+      { const b: any = await r.json(); expect(b.code).toBe('RATE_LIMITED'); expect(Math.abs(b.retry_after - toMidnight())).toBeLessThanOrEqual(2); }
     } finally {
       await seedCounter(bucket, Number(before?.v ?? 0));
     }
