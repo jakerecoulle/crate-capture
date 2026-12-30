@@ -3,6 +3,7 @@
 
 import { barOf, clock, COPY, errorCopy, PLACED_HOLD_MS, SILENCE_HINT_MS } from './messages';
 import type { DropError, DropResult } from './drops';
+import type { UpdateInfo } from './update-notice';
 
 export type ConnState = 'connecting' | 'ready' | 'offline' | 'api' | 'forbidden';
 export type Phase = 'sending' | 'placing' | 'waiting_for_recording' | 'placed' | 'landed' | 'error' | 'waiting';
@@ -18,6 +19,8 @@ export interface Snapshot {
   /** takes that never reached Live and can't be re-sent (kept until Save WAV / Discard) */
   kept?: number;
   hotkey: string;
+  /** #193: a newer release (from the device's /v2/status) */
+  update?: UpdateInfo;
 }
 
 export type StateName =

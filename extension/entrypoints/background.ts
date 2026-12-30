@@ -11,6 +11,7 @@ import type { ConnState, Phase, Snapshot } from '../lib/popup-state';
 import type { MarkedWith } from '../lib/mark';
 import { log } from '../lib/log';
 import { tabLabel } from '../lib/input-guard';
+import { updateOf } from '../lib/update-notice';
 
 interface Current {
   id: string;
@@ -282,6 +283,8 @@ export default defineBackground(() => {
       kept: kept.length,
       hotkey,
     };
+    const update = updateOf(s.status?.update);
+    if (update) snap.update = update;
     const live = s.status?.live;
     if (live) snap.live = { tempo: live.tempo, playing: live.playing, bar: live.playhead_bar ?? (typeof live.song_beats === 'number' ? barOf(live.song_beats, live.sig) : undefined) };
     if (st.recording) {

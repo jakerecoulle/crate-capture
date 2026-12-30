@@ -16,7 +16,7 @@ export const EXT_ID = 'kgbhjcpfldnmldjocipmbjbfhdpebhef';
 
 export async function createFakeDevice(opts = {}) {
   const state = {
-    status: { api: 2, device_version: 'fake-0.1', live: { tempo: 120, sig: [4, 4], playing: false, playhead_bar: 33, song_beats: 128 }, busy: false, phone: { enabled: false } },
+    status: { api: 2, device_version: 'fake-0.1', live: { tempo: 120, sig: [4, 4], playing: false, playhead_bar: 33, song_beats: 128 }, busy: false, phone: { enabled: false }, update: null },
     script: [],
     fallback: { kind: 'ok', recvMs: 0, placeMs: 0 },
     received: [], // { id, name, headers, body: Buffer, at }
@@ -155,6 +155,10 @@ export async function createFakeDevice(opts = {}) {
     setApi(api) {
       state.status.api = api;
     },
+    /** #193: what /v2/status says in `update` ({latest, url} or null) */
+    setUpdate(update) {
+      state.status.update = update;
+    },
     down: close,
     up: () => listen(port),
     close,
@@ -165,6 +169,7 @@ export async function createFakeDevice(opts = {}) {
       state.results.clear();
       state.inflight.clear();
       state.status.api = 2;
+      state.status.update = null;
       state.forbid = false;
       Object.assign(state.status.live, { playing: false, song_beats: 128, playhead_bar: 33 });
     },
