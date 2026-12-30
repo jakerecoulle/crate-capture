@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Crate Capture guide</title>
-<meta name="claude:search" content="A friendly setup and how-to guide for Crate Capture, a tool that grabs audio from a Chrome tab or a phone recording and drops it into Ableton Live as a new audio track. It covers what you need, a copy-paste install prompt for Claude Code, daily use from Chrome and the Crate Drop phone app, what each message means, and privacy. Dark hardware-panel look with amber accents, like a music gear manual.">
+<meta name="claude:search" content="A friendly setup and how-to guide for Crate Capture, a tool that grabs audio from a Chrome tab or a phone recording and drops it into Ableton Live as a new audio track. It covers what you need, a 3-step install from the release zip, daily use from Chrome and the Crate Drop phone app, what each message means, and privacy. Dark hardware-panel look with amber accents, like a music gear manual.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
@@ -66,7 +66,7 @@ footer{color:var(--silk);font-size:14px}
     <div>
       <h1>Grab any sound. It lands in Live.</h1>
       <p class="lede">Crate Capture records audio from a Chrome tab, or from your phone, and drops it into your Ableton Live set as a new audio track at the playhead. It's unwarped and trimmed, ready to chop.</p>
-      <p class="muted">Setup takes about 10 minutes, and Claude does most of it for you.</p>
+      <p class="muted">Install takes about 5 minutes: download, load in Chrome, add to Live. No Terminal.</p>
     </div>
     <div class="flow" aria-label="Diagram: a Chrome tab and a phone both send audio to the Crate Capture device in Live, which adds a new track at the playhead">
       <svg viewBox="0 0 560 330" role="img">
@@ -113,7 +113,7 @@ footer{color:var(--silk);font-size:14px}
 </header>
 
 <nav class="scroll" aria-label="Sections">
-  <a href="#need">What you need</a><a href="#install">Install</a><a href="#chrome">From Chrome</a><a href="#phone">From your phone</a><a href="#messages">Messages</a><a href="#privacy">Privacy</a><a href="#update">Update or remove</a>
+  <a href="#need">What you need</a><a href="#install">Install</a><a href="#chrome">From Chrome</a><a href="#phone">From your phone</a><a href="#messages">Messages</a><a href="#privacy">Privacy</a><a href="#update">Update or remove</a><a href="#dev">For developers</a>
 </nav>
 
 <section class="band alt" id="need">
@@ -123,7 +123,6 @@ footer{color:var(--silk);font-size:14px}
       <div class="card"><b>A Mac</b><span>Any Mac that runs Live 12</span></div>
       <div class="card"><b>Ableton Live 12</b><span>Suite, or Standard plus the Max for Live add-on</span></div>
       <div class="card"><b>Google Chrome</b><span>For grabbing audio from tabs</span></div>
-      <div class="card"><b>Claude Code</b><span>It runs the install for you</span></div>
       <div class="card"><b>A phone (optional)</b><span>iPhone or Android, for recording anywhere</span></div>
     </div>
   </div>
@@ -131,19 +130,17 @@ footer{color:var(--silk);font-size:14px}
 
 <section class="band" id="install">
   <div class="wrap">
-    <h2>Install: Claude does the heavy lifting</h2>
+    <h2>Install in 3 steps</h2>
     <div class="steps">
-      <div class="step"><div class="n">1</div><div><b>Paste this into Claude Code</b>, opened in a folder such as <code>~/Dev</code>:
-        <div class="prompt"><div class="row"><span>Install prompt</span><button id="copy" type="button">Copy</button></div>
-<pre id="ptext">Clone https://github.com/jakerecoulle/crate-capture and install Crate Capture for me by following its SETUP.md step by step. Use `make setup RELAY_URL=https://crate-drop.ncllc.workers.dev` so the phone works too. Tell me exactly what to click when you need me.</pre></div>
-        Claude builds everything, then asks you for the two steps below.</div></div>
+      <div class="step"><div class="n">1</div><div><b>Download it</b>
+        <ol><li>Download the zip from <a href="https://github.com/jakerecoulle/crate-capture/releases/latest">the latest release</a> and unzip it.</li><li>Move the <b>Crate Capture</b> folder out of Downloads into your <b>Music</b> folder (<code>~/Music/Crate Capture</code>). Keep the files inside together.</li></ol></div></div>
       <div class="step"><div class="n">2</div><div><b>Load the extension in Chrome</b>
-        <ol><li>Go to <code>chrome://extensions</code> and turn on <b>Developer mode</b> (top right).</li><li>Click <b>Load unpacked</b> and pick the folder Claude names (it ends in <code>chrome-mv3</code>).</li><li>Pin Crate Capture to the toolbar (puzzle-piece menu, then the pin).</li></ol></div></div>
+        <ol><li>Go to <code>chrome://extensions</code> and turn on <b>Developer mode</b> (top right).</li><li>Click <b>Load unpacked</b> and pick <b>Music ▸ Crate Capture ▸ Chrome Extension</b>.</li><li>Pin Crate Capture to the toolbar (puzzle-piece menu, then the pin).</li></ol></div></div>
       <div class="step"><div class="n">3</div><div><b>Add the device in Live</b>
-        <ol><li>Drag <code>CrateCapture.amxd</code> <b>from Finder</b> onto any audio track (or the Main track). Claude tells you where it is.</li><li>The device should say <b>Live is listening</b>.</li><li>Don't move or copy the file: it needs the files next to it.</li></ol></div></div>
+        <ol><li>In Live's browser, under <b>Places</b>, click <b>Add Folder…</b> and pick <b>Music ▸ Crate Capture</b>. Now it is always in Live's sidebar.</li><li>Drag <b>Ableton Device ▸ CrateCapture.amxd</b> from there onto any audio track (or the Main track).</li><li>The device should say <b>Live is listening</b>.</li></ol></div></div>
     </div>
-    <p class="tip">Want it in every new set? Add the device to your default template, then choose <b>Settings ▸ File &amp; Folder ▸ Save Current Set as Default</b>.</p>
-    <p class="muted">Claude finishes by running <code>make doctor</code> to check everything works.</p>
+    <p class="tip"><b>Have it in every new set:</b> open a fresh set, put the device on a track (or the Main track), then choose <b>Settings ▸ File &amp; Folder ▸ Save Current Set as Default</b>. Sets you already have still need it added once.</p>
+    <p class="muted">Don't copy the device into Ableton's User Library: it needs its files next to it, and the Places folder keeps updates simple. <b>Start Here.html</b> in the folder has the same steps, offline.</p>
   </div>
 </section>
 
@@ -177,6 +174,7 @@ footer{color:var(--silk);font-size:14px}
   <div class="wrap cols">
     <div>
       <h2>From your phone: Crate Drop</h2>
+      <p>It works out of the box.</p>
       <h3>Pair once</h3>
       <ol>
         <li>In Live, click <b>Pair a phone</b> on the device. A QR code opens in your browser.</li>
@@ -203,7 +201,7 @@ footer{color:var(--silk);font-size:14px}
       <thead><tr><th>You see</th><th>Do this</th></tr></thead>
       <tbody id="msgs"></tbody>
     </table>
-    <p class="muted" style="margin-top:14px">Still stuck? Ask Claude: “Run make doctor in crate-capture and fix what it finds.” The log at <code>~/Library/Application Support/CrateCapture/device.log</code> tells it what happened.</p>
+    <p class="muted" style="margin-top:14px">Still stuck? The log at <code>~/Library/Application Support/CrateCapture/device.log</code> says what happened; include it if you report a problem.</p>
   </div>
 </section>
 
@@ -223,12 +221,22 @@ footer{color:var(--silk);font-size:14px}
   <div class="wrap cols">
     <div>
       <h2>Update</h2>
-      <p>Ask Claude: “git pull and make setup in crate-capture.” Then click the reload arrow on Crate Capture in <code>chrome://extensions</code>, and re-add the device in Live.</p>
+      <p>Download the new zip from <a href="https://github.com/jakerecoulle/crate-capture/releases/latest">the latest release</a> and replace the folder in <code>~/Music/Crate Capture</code> with the new one. Live's browser keeps working because the path stays the same. Then click the reload arrow on Crate Capture in <code>chrome://extensions</code>, and re-add the device in Live (or reopen the set).</p>
     </div>
     <div>
       <h2>Remove</h2>
-      <p>Delete the device from your sets, remove the extension in <code>chrome://extensions</code>, and delete the <code>crate-capture</code> folder. Your captured audio stays in <code>~/Music/crate-capture/</code>.</p>
+      <p>Delete the device from your sets, remove the extension in <code>chrome://extensions</code>, remove the folder from Places, and delete <code>~/Music/Crate Capture</code>. Your captured audio stays in <code>~/Music/crate-capture/</code>.</p>
+      <p class="muted">No phone? Put <code>{"relay_url": "off"}</code> in <code>~/Library/Application Support/CrateCapture/config.json</code> and re-add the device.</p>
     </div>
+  </div>
+</section>
+
+<section class="band" id="dev">
+  <div class="wrap">
+    <h2>For developers</h2>
+    <p>To build from source, clone the repo and follow <a href="https://github.com/jakerecoulle/crate-capture/blob/main/SETUP.md">SETUP.md</a> (<code>make setup</code>, then <code>make doctor</code>). Claude Code can do it for you:</p>
+    <div class="prompt"><div class="row"><span>Install prompt</span><button id="copy" type="button">Copy</button></div>
+<pre id="ptext">Clone https://github.com/jakerecoulle/crate-capture and install Crate Capture for me by following its SETUP.md step by step. Tell me exactly what to click when you need me.</pre></div>
   </div>
 </section>
 

@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { AMXD, DEVICE_PORT, EXT_DIR, EXT_ID_RE, MIN_NODE, REPO, nodeOk, supportDir, unpackedId } from "./lib.mjs";
+import { AMXD, DEFAULT_RELAY_URL, DEVICE_PORT, EXT_DIR, EXT_ID_RE, MIN_NODE, REPO, nodeOk, supportDir, unpackedId } from "./lib.mjs";
 
 const V1_AGENT = "com.cratecapture.service";
 
@@ -99,11 +99,13 @@ export async function checkDevice({ port = DEVICE_PORT, timeoutMs = 3000, fetchI
 export async function checkRelay({ home = os.homedir(), fetchImpl = fetch, timeoutMs = 5000 } = {}) {
   const dir = supportDir(home);
   let cfg = {};
-  try { cfg = JSON.parse(fs.readFileSync(path.join(dir, "config.json"), "utf8")); } catch { /* no config: not set up */ }
-  const url = cfg.relay_url;
-  if (url === undefined || url === null || url === "") return skip("phone relay", "not set up (optional): make setup RELAY_URL=https://crate-drop.ncllc.workers.dev");
+  try { cfg = JSON.parse(fs.readFileSync(path.join(dir, "config.json"), "utf8")) ?? {}; } catch { /* no config: the default relay */ }
+  // #180: no relay_url means the Crate Capture relay; "off" turns the phone off.
+  const isDefault = cfg.relay_url === undefined || cfg.relay_url === null || cfg.relay_url === "";
+  const url = isDefault ? DEFAULT_RELAY_URL : cfg.relay_url;
+  if (typeof url === "string" && url.trim().toLowerCase() === "off") return skip("phone relay", 'turned off (config.json relay_url "off")');
   if (typeof url !== "string" || !/^(https:\/\/[^/\s]+|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?)\/?$/.test(url))
-    return fail("phone relay", `config.json relay_url ${JSON.stringify(url)} is not a relay URL`, "make setup RELAY_URL=https://crate-drop.ncllc.workers.dev", "CONFIG_BAD");
+    return fail("phone relay", `config.json relay_url ${JSON.stringify(url)} is not a relay URL`, 'Remove relay_url from config.json (uses the Crate Capture relay), or set it to "off"', "CONFIG_BAD");
   const base = url.replace(/\/+$/, "");
   const cloudPath = path.join(dir, "cloud.json");
   let paired = "not paired yet (press Pair a phone on the device)";
@@ -121,7 +123,7 @@ export async function checkRelay({ home = os.homedir(), fetchImpl = fetch, timeo
   } catch (e) {
     return warn("phone relay", `${base} does not answer (${e?.cause?.code ?? e?.name ?? e}); ${paired}`, "Check the Mac is online and the URL is right", "RELAY_OFFLINE");
   }
-  return pass("phone relay", `${base} answers; ${paired}`);
+  return pass("phone relay", `${base}${isDefault ? " (default)" : ""} answers; ${paired}`);
 }
 
 /** The v1 Python service ran as a launch agent on the same port. Warn while it is installed. */

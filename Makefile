@@ -5,16 +5,22 @@ NODE  ?= node
 EXT   := extension
 DEV   := device
 
-.PHONY: help setup doctor doctor-offline build extension device test test-device test-extension e2e cloud cloud-test cloud-e2e phone phone-test
+.PHONY: help release release-check setup doctor doctor-offline build extension device test test-device test-extension e2e cloud cloud-test cloud-e2e phone phone-test
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
 
-setup: ## Check Node, build the extension and the .amxd, print what the human does next (RELAY_URL=https://… sets up the phone)
+setup: ## Check Node, build the extension and the .amxd, print what the human does next (RELAY_URL=https://… or off overrides the phone relay)
 	@$(NODE) -e 'const [a,b]=process.versions.node.split(".").map(Number); if (a<22||(a==22&&b<12)) { console.error("FAIL node: Node "+process.versions.node+" is too old; install Node 22.12 or newer (brew install node)"); process.exit(1) }'
 	@if [ -n "$(RELAY_URL)" ]; then $(NODE) scripts/setup/relay_url.mjs "$(RELAY_URL)"; fi
 	@$(MAKE) --no-print-directory build
 	@$(NODE) -e 'import("./scripts/setup/lib.mjs").then((m) => console.log(m.nextSteps()))'
+
+release: extension ## Build dist/CrateCapture-<version>.zip + .sha256 (version: VERSION file, or VERSION=x.y.z)
+	$(NODE) scripts/release/build.mjs --skip-extension-build $(if $(VERSION),--version $(VERSION))
+
+release-check: ## Unzip the release zip in a temp dir, quarantine it, run the device from it (port 47909, fake Live)
+	$(NODE) scripts/release/check_zip.mjs $(if $(ZIP),$(ZIP))
 
 doctor: ## Check the install, including the device answering on 127.0.0.1:47823 (Live open)
 	@$(NODE) scripts/setup/doctor.mjs

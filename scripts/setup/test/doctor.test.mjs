@@ -162,10 +162,11 @@ test("apps: Chrome and Live 12 Suite found, a non-Suite Live warns NO_M4L", () =
 
 test("runDoctor: ok only without FAIL; format names the code and the fix", async () => {
   const extDir = fakeBuild(), home = tmp();
-  const off = await runDoctor({ extDir, home, skipLive: true });
+  const fetchImpl = async () => ({ ok: true });   // no network: the default relay check is stubbed
+  const off = await runDoctor({ extDir, home, skipLive: true, fetchImpl });
   assert.equal(off.ok, true, format(off));
   assert.match(format(off), /DOCTOR OK$/);
-  const bad = await runDoctor({ extDir: path.join(home, "none"), home, skipLive: true });
+  const bad = await runDoctor({ extDir: path.join(home, "none"), home, skipLive: true, fetchImpl });
   assert.equal(bad.ok, false);
   assert.match(format(bad), /\[EXT_NOT_BUILT\]\n {6}fix: make setup/);
   assert.match(format(bad), /DOCTOR FAILED/);

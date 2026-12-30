@@ -11,19 +11,31 @@ import { createDropServer, DEFAULT_PORT } from "./server.mjs";
 import { createRelay } from "./relay.mjs";
 import { createPairPage } from "./pair.mjs";
 
-export const DEVICE_VERSION = "2.0.0";
+export const DEVICE_VERSION = "2.1.0";   // scripts/release/build.mjs rewrites this line in the zip's copy
+// The Crate Capture relay (#180): the phone works with no setup. config.json "relay_url" overrides it, "off" disables it.
+export const DEFAULT_RELAY_URL = "https://crate-drop.ncllc.workers.dev";
 
 export function supportDir(home = os.homedir()) { return path.join(home, "Library", "Application Support", "CrateCapture"); }
 export function defaultRoot(home = os.homedir()) { return path.join(home, "Music", "crate-capture"); }
 
+/** relay_url from config.json: missing or empty -> DEFAULT_RELAY_URL; "off" -> null (phone disabled);
+ *  an http(s) URL -> that URL; anything else -> null (doctor reports it as CONFIG_BAD). */
+export function relayUrlOf(v) {
+  if (v === undefined || v === null || v === "") return DEFAULT_RELAY_URL;
+  if (typeof v !== "string") return null;
+  const s = v.trim();
+  if (s.toLowerCase() === "off") return null;
+  return /^https?:\/\/[^\s]+$/.test(s) ? s : null;
+}
+
 export function readConfig(dir = supportDir()) {
-  try {
-    const c = JSON.parse(fs.readFileSync(path.join(dir, "config.json"), "utf8"));
-    return {
-      allowed_origins: Array.isArray(c.allowed_origins) ? c.allowed_origins.filter((o) => typeof o === "string") : [],
-      relay_url: typeof c.relay_url === "string" && /^https?:\/\/[^\s]+$/.test(c.relay_url) ? c.relay_url : null,
-    };
-  } catch { return { allowed_origins: [], relay_url: null }; }
+  let c;
+  try { c = JSON.parse(fs.readFileSync(path.join(dir, "config.json"), "utf8")); } catch { c = null; }
+  if (!c || typeof c !== "object" || Array.isArray(c)) return { allowed_origins: [], relay_url: DEFAULT_RELAY_URL };
+  return {
+    allowed_origins: Array.isArray(c.allowed_origins) ? c.allowed_origins.filter((o) => typeof o === "string") : [],
+    relay_url: relayUrlOf(c.relay_url),
+  };
 }
 
 export function createDevice({
@@ -93,7 +105,10 @@ export async function startInMax() {
   const ui = await import("./ui.mjs");
   const panel = ui.createPanel((widget, text) => Max.outlet("ui", widget, text));
   let dev = null;
+  // CRATE_CAPTURE_PORT: only for the release zip check (scripts/release/check_zip.mjs, test ports); Max never sets it.
+  const envPort = Number(process.env.CRATE_CAPTURE_PORT);
   dev = createDevice({
+    ...(Number.isInteger(envPort) && envPort > 1024 && envPort < 65536 ? { port: envPort } : {}),
     relayUrl: readConfig().relay_url,
     lomSend: (json) => Max.outlet("exec", json), lomAbort: (id) => Max.outlet("abort", id), log: post,
     onState: (e) => { panel.onState(e); if (dev) panel.onWaiting(dev.ingest.waiting().length); },
