@@ -1,0 +1,27 @@
+{
+  "name": "Crate Capture",
+  "short_name": "Crate",
+  "description": "Record or pick audio on your phone; it lands on a new track in Ableton Live.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#14161A",
+  "theme_color": "#14161A",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "share_target": {
+    "action": "/share",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "files": [{ "name": "audio", "accept": ["audio/*", ".m4a", ".mp3", ".wav", ".aac", ".ogg", ".webm", ".flac"] }]
+    }
+  }
+}
