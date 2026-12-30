@@ -1,37 +1,48 @@
-# crate-capture top-level tasks. Python always via uv + Python 3.12 (never the system python3).
+# crate-capture v2 tasks. Needs Node >= 22.12 (and python3 >= 3.9 only to rebuild the committed .amxd).
+# Setup never writes outside this repo: the human drags the device into Live (SETUP.md).
 SHELL := /bin/bash
-UV    ?= uv
-SVC   := service
+NODE  ?= node
+EXT   := extension
+DEV   := device
 
-.PHONY: help install lock lock-check test test-contract lint format dev golden smoke m1 fixtures
+.PHONY: help setup doctor doctor-offline build extension device test test-device test-extension e2e
 
 help:
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
 
-install: ## Create service/.venv exactly from uv.lock
-	cd $(SVC) && $(UV) sync --frozen
+setup: ## Check Node, build the extension and the .amxd, print what the human does next
+	@$(NODE) -e 'const [a,b]=process.versions.node.split(".").map(Number); if (a<22||(a==22&&b<12)) { console.error("FAIL node: Node "+process.versions.node+" is too old; install Node 22.12 or newer (brew install node)"); process.exit(1) }'
+	@$(MAKE) --no-print-directory build
+	@$(NODE) -e 'import("./scripts/setup/lib.mjs").then((m) => console.log(m.nextSteps()))'
 
-lock: ## Re-resolve service/uv.lock after editing pyproject.toml
-	cd $(SVC) && $(UV) lock
+doctor: ## Check the install, including the device answering on 127.0.0.1:47823 (Live open)
+	@$(NODE) scripts/setup/doctor.mjs
 
-lock-check: ## Fail if uv.lock is out of date with pyproject.toml
-	cd $(SVC) && $(UV) lock --check
+doctor-offline: ## Same checks without Live (skips the port check)
+	@$(NODE) scripts/setup/doctor.mjs --skip-live
 
-test-contract: ## Contract schemas + examples + vendored S-KEY
-	cd $(SVC) && $(UV) run --frozen pytest -q tests/contract
+build: extension device ## Build the extension and the device
 
-test: ## Service unit + contract tests (no slow, no mac-only)
-	cd $(SVC) && $(UV) run --frozen pytest -q -m "not slow and not mac"
+extension: ## npm ci + wxt build -> extension/.output/chrome-mv3
+	cd $(EXT) && npm ci --no-audit --no-fund && npx wxt build
 
-lint: ## ruff check + format check
-	cd $(SVC) && $(UV) run --frozen ruff check . && $(UV) run --frozen ruff format --check .
+device: ## Rebuild device/CrateCapture.amxd + device/lom.js (python3; else keep the committed files)
+	@# /usr/bin/python3 without the Command Line Tools is a stub that opens an install dialog: skip it.
+	@if command -v python3 >/dev/null \
+	  && ! { [[ "$$(command -v python3)" == /usr/bin/python3 && "$$(uname)" == Darwin ]] && ! xcode-select -p >/dev/null 2>&1; } \
+	  && python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then \
+	  python3 $(DEV)/tools/device_patcher.py build; \
+	else \
+	  echo "python3 >= 3.9 not found: using the committed device/CrateCapture.amxd"; \
+	fi
 
-format: ## ruff format
-	cd $(SVC) && $(UV) run --frozen ruff format .
+test: test-device test-extension ## Node tests (device + setup scripts) and extension vitest
 
-golden: ## Golden gate G1-G7 on committed snapshots (F11; no audio, no weights)
-	cd $(SVC) && CRATE_CI=1 $(UV) run --frozen crate-golden eval
+test-device: ## node --test over device/test/**/*.test.mjs and scripts/**/*.test.mjs
+	$(NODE) --test $$(find $(DEV)/test scripts -name '*.test.mjs' -type f | sort)
 
-# Owned by later features; they replace these stubs.
-dev smoke m1 fixtures:
-	@echo "make $@: not implemented yet (see .team/design/implementation.md §6)"; exit 1
+test-extension: ## Extension vitest (run make extension once first for node_modules)
+	cd $(EXT) && npx vitest run
+
+e2e: ## Extension e2e: headless Chromium, muted, against the fake device (ports 47893-47911)
+	cd $(EXT) && npm run e2e
