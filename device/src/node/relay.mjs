@@ -106,12 +106,19 @@ function toMs(v) {
 }
 
 // Leader ruling 1 (contracts/relay-v1.md): a retryable failure keeps the audio on the relay for a phone Retry.
-export const RETRYABLE = new Set(["LIVE_BUSY", "LIVE_ERROR", "CLIP_CREATE_FAILED", "DISK", "TRACKS_CHANGED", "WARP_STUCK", "RECORDING_TOO_LONG"]);
+// WARP_STUCK is not a failure (ruling 8): the clip is in Live.
+export const RETRYABLE = new Set(["LIVE_BUSY", "LIVE_ERROR", "CLIP_CREATE_FAILED", "DISK", "TRACKS_CHANGED", "RECORDING_TOO_LONG"]);
+export const WARP_STUCK_MESSAGE = "Placed, but Live warped it. Turn Warp off on the clip.";
 
-/** ingest body -> ack result (contract: placed | duplicate | waiting | failed, failed with retryable). */
+/** ingest body -> ack result (contract: placed | duplicate | waiting | failed with retryable). Ruling 9: no names,
+ *  only track_number and bar (the track name is the drop's title). */
 export function ackResult(body, { redelivery = false } = {}) {
+  const where = (b) => ({ track_number: b.track_number, bar: b.bar });
   if (body?.state === "placed" || body?.state === "duplicate") {
-    return { status: redelivery ? "duplicate" : body.state, track_number: body.track_number, track_name: body.track_name, bar: body.bar };
+    return { status: redelivery ? "duplicate" : body.state, ...where(body) };
+  }
+  if (body?.code === "WARP_STUCK") {
+    return { status: redelivery ? "duplicate" : "placed", ...where(body), code: "WARP_STUCK", message: WARP_STUCK_MESSAGE };
   }
   if (body?.state === "waiting") return { status: "waiting" };
   const code = body?.code ?? "LIVE_ERROR";
@@ -173,9 +180,15 @@ export function createRelay({
     return raw || !isJson ? Buffer.from(await res.arrayBuffer()) : res.json();
   }
 
-  async function ensureMac() {
-    if (cloud) return cloud;
-    if (!base) throw new RelayHttpError(0, "NOT_SET_UP", "no relay_url");
+  // Single flight (#170): two /pair loads at once must not register two Macs.
+  let registering = null;
+  function ensureMac() {
+    if (cloud) return Promise.resolve(cloud);
+    if (!base) return Promise.reject(new RelayHttpError(0, "NOT_SET_UP", "no relay_url"));
+    registering ??= register().finally(() => { registering = null; });
+    return registering;
+  }
+  async function register() {
     const r = await api("POST", "/v1/macs", { body: { name: macName }, auth: false });
     if (!r?.mac_id || !r?.mac_secret) throw new RelayHttpError(500, "BAD_RESPONSE", "POST /v1/macs gave no mac_id/mac_secret");
     cloud = { relay_url: base, mac_id: r.mac_id, mac_secret: r.mac_secret, k_e2e: b64u(crypto.randomBytes(32)), mac_name: macName };
@@ -190,7 +203,8 @@ export function createRelay({
   // ---- socket ----
   function scheduleReconnect() {
     if (stopped || !cloud || retryTimer) return;
-    const d = st.conflict ? backoffMaxMs : Math.min(backoffMaxMs, backoffMinMs * 2 ** attempt) * (0.8 + 0.4 * random());
+    // a 4009 uses the same backoff, so a crashed device's stale socket is retaken soon (review C1)
+    const d = Math.min(backoffMaxMs, backoffMinMs * 2 ** attempt) * (0.8 + 0.4 * random());
     attempt++;
     retryTimer = setTimeout(() => { retryTimer = null; connect(); }, Math.min(backoffMaxMs, d));
     retryTimer.unref?.();
@@ -206,6 +220,14 @@ export function createRelay({
   }
   function connect() {
     if (stopped || !cloud || ws || !WebSocketImpl) return;
+    // Only ever the identity cloud.json holds (#170): if the file changed under us, follow the file.
+    const disk = readCloud(dir);
+    if (!disk || disk.mac_id !== cloud.mac_id || disk.mac_secret !== cloud.mac_secret) {
+      log("WARN", "relay: cloud.json differs from memory; using cloud.json");
+      loadCloud();
+      emit();
+      if (!cloud) return;
+    }
     const url = `${base.replace(/^http/, "ws")}/v1/macs/${encodeURIComponent(cloud.mac_id)}/socket`;
     let sock;
     try { sock = new WebSocketImpl(url, { headers: { Authorization: `Bearer ${cloud.mac_secret}` } }); }
@@ -253,7 +275,7 @@ export function createRelay({
         return;
       case "drop": return onDrop(m);
       case "phone_paired":
-        log("INFO", `relay: phone paired: ${m.phone_name}`);
+        log("INFO", `relay: phone paired (${String(m.phone_id ?? "?").slice(0, 32)})`);
         st.phones = (st.phones ?? 0) + 1;
         emit();
         onPaired(String(m.phone_name ?? "Phone"));
@@ -282,7 +304,7 @@ export function createRelay({
       if (b.state === "placed" || b.state === "duplicate") return ack(id, ackResult(b, { redelivery: true }));
       if (b.state === "waiting") { waitingIds.add(id); return ack(id, { status: "waiting" }); }
       if (prior.http === 202) return;                       // in flight from elsewhere
-      if (b.code && FINAL_ERRORS.has(b.code)) return ack(id, ackResult(b));
+      if (b.code && FINAL_ERRORS.has(b.code)) return ack(id, ackResult(b, { redelivery: true }));
     }
     const p = processDrop(m).catch((e) => log("ERROR", `relay: drop ${id}: ${e?.stack ?? e}`)).finally(() => processing.delete(id));
     processing.set(id, p);
@@ -344,8 +366,16 @@ export function createRelay({
   }
 
   // ---- pairing and phones (the /pair page) ----
-  async function pairing() {
+  // The code shown stays valid across reloads and other tabs; only "New code" (or expiry) mints another (review D4).
+  let lastPairing = null, minting = null;
+  async function pairing({ fresh = false } = {}) {
     await ensureMac();
+    if (!fresh && lastPairing && lastPairing.mac_id === cloud.mac_id && lastPairing.expires_at - Date.now() > 60000) return lastPairing;
+    if (minting) return minting;            // two tabs at once share one code
+    minting = mint().finally(() => { minting = null; });
+    return minting;
+  }
+  async function mint() {
     const r = await api("POST", `/v1/macs/${encodeURIComponent(cloud.mac_id)}/pairing`);
     const code = normCode(r?.code);
     if (code.length !== 6 || [...code].some((c) => !PAIR_ALPHABET.includes(c))) throw new RelayHttpError(500, "BAD_RESPONSE", "bad pairing code");
@@ -353,7 +383,8 @@ export function createRelay({
     // The QR holds at most 213 bytes (version 10-M): shorten a long (or emoji-heavy) Mac name to fit.
     let name = Array.from(cloud.mac_name ?? "");
     while (name.length > 1 && Buffer.byteLength(pairUrl(base, code, cloud.k_e2e, name.join(""))) > MAX_PAIR_URL) name = name.slice(0, -1);
-    return { code, display: showCode(code), expires_at: expires, url: pairUrl(base, code, cloud.k_e2e, name.join("")) };
+    lastPairing = { code, display: showCode(code), expires_at: expires, url: pairUrl(base, code, cloud.k_e2e, name.join("")), mac_id: cloud.mac_id };
+    return lastPairing;
   }
   async function phones() {
     if (!cloud) return [];
@@ -378,7 +409,7 @@ export function createRelay({
     if (sock) { closed(sock, "reset"); try { sock.close(1000, "reset"); } catch { /* gone */ } }
     clearTimeout(retryTimer); retryTimer = null;
     fs.rmSync(path.join(dir, "cloud.json"), { force: true });
-    cloud = null; st.phones = null; st.conflict = false; attempt = 0;
+    cloud = null; lastPairing = null; st.phones = null; st.conflict = false; attempt = 0;
     log("INFO", "relay: cloud link reset");
     emit();
     return ensureMac();   // a new mac_id, mac_secret and k_e2e

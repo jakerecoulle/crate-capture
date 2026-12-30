@@ -27,3 +27,11 @@ files 3× in a row: no flakes. Ports 47906–47908 only. No sound, never real Li
 Page renders dark/amber like the mockups; countdown ticks under the CSP nonce. First Revoke click got **403**: with
 `Referrer-Policy: no-referrer` Chrome sends `Origin: null` on a same-origin form POST. Fixed (`same-origin`) with a
 test that checks the header. After the fix Revoke removed the phone and went back to /pair.
+
+## Interop after review fixes (#170–#172), against `wrangler dev` on 47905
+The reviewer's harness (real Worker + DO ↔ real device on FakeLive :47907): **73/75**. The 2 failures are expected:
+- The WARP_STUCK check still asserts the old `failed retryable`. The relay now reports `placed` + `code WARP_STUCK` + the ruling 8 message, which is correct.
+- The scope probe throws because Node's fetch refuses an `Upgrade` header (a harness limit). The reviewer's `extra.mjs` covers it.
+
+`extra.mjs` race: one Mac registered; the socket's mac equals the cloud.json mac; both tabs show the same code; the phone pairs and the device counts 1 phone.
+The "no `track_name` in acks" check passes. `make test-device`: 122/122.

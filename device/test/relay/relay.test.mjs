@@ -102,11 +102,15 @@ test("crypto: a tampered chunk, swapped chunks, a wrong drop id or key, a tamper
 test("helpers: pair URL fragment, code display, ack mapping, mime -> extension", () => {
   assert.equal(pairUrl("https://r.example.dev/", "k7q-4mz", "KEY_-x", "Jo’s Mac"), "https://r.example.dev/p#c=K7Q4MZ&k=KEY_-x&m=Jo%E2%80%99s%20Mac");
   assert.equal(showCode("K7Q4MZ"), "K7Q-4MZ"); assert.equal(normCode("k7q-4mz"), "K7Q4MZ");
-  assert.deepEqual(ackResult({ state: "placed", track_number: 7, track_name: "Idea", bar: 33, file_path: "/x" }), { status: "placed", track_number: 7, track_name: "Idea", bar: 33 });
+  assert.deepEqual(ackResult({ state: "placed", track_number: 7, track_name: "Idea", bar: 33, file_path: "/x" }), { status: "placed", track_number: 7, bar: 33 });
+  // ruling 8: WARP_STUCK is placed with a note, final, never retryable
+  assert.deepEqual(ackResult({ id: "x", code: "WARP_STUCK", message: "m", track_number: 3, track_name: "Idea", bar: 5 }),
+    { status: "placed", track_number: 3, bar: 5, code: "WARP_STUCK", message: "Placed, but Live warped it. Turn Warp off on the clip." });
+  assert.equal(ackResult({ code: "WARP_STUCK", track_number: 3, bar: 5 }, { redelivery: true }).status, "duplicate");
   assert.equal(ackResult({ state: "placed", track_number: 7 }, { redelivery: true }).status, "duplicate");
   assert.deepEqual(ackResult({ state: "waiting" }), { status: "waiting" });
   assert.deepEqual(ackResult({ id: "x", code: "SILENT", message: "That was silent", fix: "…" }), { status: "failed", code: "SILENT", message: "That was silent", retryable: false });
-  for (const c of ["LIVE_BUSY", "LIVE_ERROR", "CLIP_CREATE_FAILED", "DISK", "TRACKS_CHANGED", "WARP_STUCK", "RECORDING_TOO_LONG"]) assert.equal(ackResult({ code: c }).retryable, true, c);
+  for (const c of ["LIVE_BUSY", "LIVE_ERROR", "CLIP_CREATE_FAILED", "DISK", "TRACKS_CHANGED", "RECORDING_TOO_LONG"]) assert.equal(ackResult({ code: c }).retryable, true, c);
   for (const c of ["SILENT", "TOO_LONG", "BAD_AUDIO", "TOO_LARGE"]) assert.equal(ackResult({ code: c }).retryable, false, c);
   assert.equal(extOf("audio/mp4;codecs=mp4a.40.2"), "m4a"); assert.equal(extOf("audio/wav"), "wav"); assert.equal(extOf("audio/webm;codecs=opus"), "webm");
 });
@@ -366,4 +370,81 @@ test("#156: after a device restart the relay re-sends a waiting drop; the new de
     assert.equal(d2.fake.tracks.length, before + 1, "placed only after Drop in");
     assert.equal(x.relay.drops.get(e.drop_id).state, "placed");
   } finally { await d2?.stop(); await x.relay.close(); }
+});
+
+test("#170: concurrent first pairings register one Mac; the socket uses the cloud.json identity", async () => {
+  const relay = await startFakeRelay({ port: RELAY_PORT });
+  const cloudDir = fs.mkdtempSync(path.join(os.tmpdir(), "crate-cloud-"));
+  const d = await startFakeDevice({ port: DEVICE_PORT,
+    relay: { relayUrl: relay.url, cloudDir, relayOpts: { backoffMinMs: 50, backoffMaxMs: 300, pingMs: 200 } } });
+  try {
+    const r = d.dev.relay;
+    const [a, b, c] = await Promise.all([r.pairing(), r.pairing(), raw().then(() => r.pairing())]);
+    assert.equal(relay.log.filter((l) => l === "POST /v1/macs").length, 1, "one registration");
+    assert.equal(relay.macs.size, 1);
+    const cloud = JSON.parse(fs.readFileSync(path.join(cloudDir, "cloud.json"), "utf8"));
+    await until(() => relay.connected(cloud.mac_id), 3000, "socket on the cloud.json mac");
+    assert.equal(a.code, b.code); assert.equal(b.code, c.code, "reloads reuse the live code");
+    assert.match(a.url, new RegExp(`&k=${cloud.k_e2e}&`));
+  } finally { await d.stop(); await relay.close(); }
+});
+
+test("#170: cloud.json replaced on disk (another process) -> the next connect follows the file, never the stale secret", async () => {
+  const x = await rig();
+  try {
+    const other = await (await fetch(`${x.relay.url}/v1/macs`, { method: "POST", body: JSON.stringify({ name: "Other" }) })).json();
+    const c = x.cloud();
+    fs.writeFileSync(path.join(x.cloudDir, "cloud.json"), JSON.stringify({ ...c, mac_id: other.mac_id, mac_secret: other.mac_secret }), { mode: 0o600 });
+    x.relay.dropSockets();
+    await until(() => x.relay.connected(other.mac_id), 3000, "socket on the new identity");
+    assert.equal(x.r.status().mac_id, other.mac_id);
+  } finally { await x.close(); }
+});
+
+test("#172: no ack field carries the decrypted title (placed, duplicate, failed, waiting)", async () => {
+  const x = await rig();
+  try {
+    const title = "Secret Hook Idea ✓";
+    const placed = await encryptDrop(x.cloud().k_e2e, wav(1), { title });
+    const stale = await encryptDrop(x.cloud().k_e2e, wav(1), { title, created_at: new Date(Date.now() - 30 * 60 * 1000).toISOString() });
+    const silent = await encryptDrop(x.cloud().k_e2e, tone({ seconds: 1, dbfs: -120 }), { title });
+    for (const e of [placed, stale, silent]) x.relay.addDrop(x.mac, e);
+    for (const e of [placed, stale, silent]) await x.relay.waitAck((m) => m.drop_id === e.drop_id);
+    x.relay.redeliver(placed.drop_id);
+    await x.relay.waitAck((m) => m.drop_id === placed.drop_id && m.result.status === "duplicate");
+    const all = JSON.stringify(x.relay.acks);
+    assert.ok(!all.includes("Secret") && !all.includes("Hook"), all);
+    for (const a of x.relay.acks) assert.equal(a.result.track_name, undefined);
+    assert.deepEqual(x.relay.acks.map((a) => a.result.status).sort(), ["duplicate", "failed", "placed", "waiting"]);
+  } finally { await x.close(); }
+});
+
+test("#171: WARP_STUCK through the full path acks placed + note, final; a Retry redelivery acks duplicate, no second insert", async () => {
+  const x = await rig({ fake: { warpingNever: true } });
+  try {
+    const e = await encryptDrop(x.cloud().k_e2e, wav(1));
+    const n0 = x.d.fake.tracks.length;
+    x.relay.addDrop(x.mac, e);
+    const a = await x.relay.waitAck((m) => m.drop_id === e.drop_id);
+    assert.equal(a.result.status, "placed"); assert.equal(a.result.code, "WARP_STUCK");
+    assert.equal(a.result.retryable, undefined);
+    assert.equal(typeof a.result.track_number, "number");
+    x.relay.redeliver(e.drop_id);
+    const b = await x.relay.waitAck((m) => m.drop_id === e.drop_id && m !== a);
+    assert.equal(b.result.status, "duplicate"); assert.equal(b.result.track_number, a.result.track_number);
+    assert.equal(x.d.fake.tracks.length, n0 + 1);
+  } finally { await x.close(); }
+});
+
+test("/pair: a reload keeps the live code; New code (POST, token) makes another", async () => {
+  const x = await rig();
+  try {
+    const code = (h) => /id="code">([^<]+)</.exec(h)[1];
+    const p1 = await raw(), p2 = await raw();
+    assert.equal(code(p1.body), code(p2.body));
+    const r = await raw({ method: "POST", p: "/pair/new", ...form({ token: tokenOf(p2.body) }) });
+    assert.equal(r.status, 303);
+    assert.notEqual(code((await raw()).body), code(p1.body));
+    assert.equal((await raw({ method: "POST", p: "/pair/new", ...form({ token: "forged" }) })).status, 403);
+  } finally { await x.close(); }
 });

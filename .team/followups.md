@@ -111,3 +111,8 @@
 - **v2 extension follow-up (Minor, review m6):** nothing surfaces unsent v1 takes left in the old `crate-capture` IndexedDB; with the manifest key removed they also sit under the old extension id. Add a SETUP.md note, or a one-off export.
 - **v2 extension follow-up (Minor, bench):** on a 5:00 take, about 2.8 s pass between the device receiving the body and the popup showing "placed". Profile the service worker's response path.
 - **v2 extension follow-up (Minor):** no RSS was measured for the new Take buffer (it is computed at 57.6 MB for 5:00 at 48 kHz). Measure it in the Live gate run.
+
+## From the #162 review (phone device)
+- D4 rest: `GET /pair` still registers the Mac on first open (`POST /v1/macs`). It needs no secret and is capped per IP, but a "Set up" POST button would make GET side-effect free. Reloads now reuse the live code, and "New code" is a POST.
+- D5: done. The log names the phone by its id, not its name.
+- C1 (cloud): the device now retries a 4009 on its normal backoff. The DO's 90 s stale-socket window still decides how soon a crashed device is let back in.

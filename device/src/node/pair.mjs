@@ -2,6 +2,7 @@
 //   GET  /pair          QR for <relay_url>/p#c=…&k=…&m=…, the typed code, a countdown, the phones with Revoke
 //   POST /pair/revoke   phone_id + token   -> DELETE /v1/macs/{id}/phones/{phone_id}, 303 /pair
 //   POST /pair/reset    token              -> DELETE /v1/macs/{id}, new mac + k_e2e, 303 /pair
+//   POST /pair/new      token              -> a new pairing code (GET /pair reuses the current one), 303 /pair
 // Cross-site protection: Host must be 127.0.0.1:<port> (no DNS rebinding); a POST needs Origin exactly
 // http://127.0.0.1:<port> and a single-use token minted into this page; Sec-Fetch-Site, when sent, must be
 // same-origin (POST) or none/same-origin (GET). The page is never framed (CSP frame-ancestors, X-Frame-Options).
@@ -103,7 +104,7 @@ export function createPairPage({ relay, log = () => {}, now = () => Date.now() }
 <div class="card pair"><div class="qr">${qrSvg(pr.url, { border: 2, scale: 4 })}</div>
 <div><div class="muted">Your phone shows the same code</div><div class="code" id="code">${esc(pr.display)}</div><div class="timer" id="timer" data-exp="${pr.expires_at}">valid 10:00</div>
 <ol class="steps"><li>Open the <b>Camera</b> on your phone and point it at the code.</li><li>Tap the link, then <b>Add to Home Screen</b>.</li><li>The device says <b>&lt;phone&gt; paired ✓</b>.</li></ol>
-<p><a class="btn" href="/pair">New code</a></p></div></div>
+<form method="post" action="/pair/new"><input type="hidden" name="token" value="${tok}"><button class="btn" type="submit">New code</button></form></div></div>
 <div class="card"><h2>Phones</h2><table>${rows}</table></div>
 <div class="card foot"><div><b>Reset cloud link</b><div class="muted">Unpairs every phone and makes a new key. Use it if a phone or this Mac was lost.</div></div>
 <form method="post" action="/pair/reset" id="reset"><input type="hidden" name="token" value="${tok}"><button class="btn rose" type="submit">Reset cloud link</button></form></div>
@@ -129,13 +130,14 @@ document.getElementById("reset").addEventListener("submit",function(e){if(!confi
     // The server has already run checkPairRequest.
     async handle(req, res, url) {
       if (req.method === "GET" && url.pathname === "/pair") return renderMain(res);
-      if (req.method === "POST" && (url.pathname === "/pair/revoke" || url.pathname === "/pair/reset")) {
+      if (req.method === "POST" && (url.pathname === "/pair/revoke" || url.pathname === "/pair/reset" || url.pathname === "/pair/new")) {
         if (!/^application\/x-www-form-urlencoded\b/.test(req.headers["content-type"] ?? "")) { req.resume(); return refuse(res, 415, "form expected"); }
         let form;
         try { form = await readForm(req); } catch { return refuse(res, 413, "form too big"); }
         if (!spend(form.get("token"))) { log("WARN", "pair page: POST with a bad or used token"); return refuse(res, 403, "This page expired. Reload /pair."); }
         try {
           if (url.pathname === "/pair/revoke") await relay.revoke(form.get("phone_id") ?? "");
+          else if (url.pathname === "/pair/new") await relay.pairing({ fresh: true });
           else await relay.reset();
         } catch (e) {
           log("WARN", `pair page ${url.pathname}: ${e.message}`);
