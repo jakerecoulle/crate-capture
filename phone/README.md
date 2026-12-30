@@ -11,4 +11,4 @@ Static PWA built to `phone/dist` and served by the cloud Worker (`contracts/rela
 - `sw.js` and HTML: `Cache-Control: no-cache`; `assets/*` are content-hashed (immutable).
 
 ## Layout
-`src/crypto.ts` (AES-256-GCM chunks + X-Meta, UUIDv7) · `src/upload.ts` (resumable PUTs) · `src/status.ts` (relay.md §3 strings) · `src/pair.ts` (QR fragment, typed code) · `src/db.ts` (IndexedDB) · `src/main.ts` (UI) · `public/sw.js` (shell cache + share target).
+`src/crypto.ts` (AES-256-GCM chunks + X-Meta, UUIDv7) · `src/upload.ts` (resumable PUTs) · `src/wav.ts` (decode → PCM16 WAV, rule 5) · `src/status.ts` (relay.md §3 strings) · `src/pair.ts` (QR fragment) · `src/db.ts` (IndexedDB) · `src/main.ts` (UI) · `public/sw.js` (shell cache + share target).

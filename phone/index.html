@@ -26,6 +26,7 @@
       <div class="url">Crate Capture</div>
       <div class="grow"><div class="ring dim"><svg viewBox="0 0 52 52" aria-hidden="true"><rect x="15" y="8" width="22" height="36" rx="4" fill="none" stroke="#FFB21E" stroke-width="3"/><path d="M23 38h6" stroke="#FFB21E" stroke-width="3" stroke-linecap="round"/></svg></div></div>
       <h1 class="say center" id="pair-title">Pair with your Mac</h1>
+      <div class="sub center" id="pair-code">Check your Mac shows the same code.</div>
       <label class="field">Name this phone
         <input id="phone-name" maxlength="40" autocomplete="off" autocapitalize="words">
       </label>
@@ -46,14 +47,9 @@
     <div class="grow"><div class="ring dim"><svg viewBox="0 0 52 52" aria-hidden="true"><rect x="10" y="10" width="12" height="12" rx="2" fill="none" stroke="#FFB21E" stroke-width="3"/><rect x="30" y="10" width="12" height="12" rx="2" fill="none" stroke="#FFB21E" stroke-width="3"/><rect x="10" y="30" width="12" height="12" rx="2" fill="none" stroke="#FFB21E" stroke-width="3"/><path d="M31 31h4v4h-4zM38 38h4v4h-4z" fill="#FFB21E"/></svg></div></div>
     <h1 class="say center">Pair your phone</h1>
     <div class="sub center">In Live, click <b>Pair a phone</b> on the Crate Capture device and scan the QR code with your camera.</div>
+    <p class="msg err" id="pair-hint" hidden>This link has no key: scan the QR code on your Mac.</p>
   </section>
 
-  <form id="code-form" class="codeform" hidden>
-    <label class="field">Or type the code
-      <input id="code-input" placeholder="K7Q-4MZ" autocomplete="off" autocapitalize="characters" spellcheck="false">
-    </label>
-    <button class="btn" type="submit">Pair</button>
-  </form>
   <p class="msg err" id="pair-err" role="alert" hidden></p>
 
   <!-- Main: record / pick / status / sent -->

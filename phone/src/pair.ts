@@ -32,17 +32,6 @@ export function parsePairFragment(hash: string): PairFragment {
   };
 }
 
-/**
- * The typed-code box also accepts a pasted pair link. A bare code has no key, so it can't pair
- * (the server would burn the single-use code and we could not encrypt): the UI says "scan the QR".
- */
-export function parseTypedPairing(input: string): PairFragment {
-  const s = input.trim();
-  const hashAt = s.indexOf('#');
-  if (hashAt >= 0) return parsePairFragment(s.slice(hashAt));
-  return { code: normalizeCode(s), k: null, macName: null };
-}
-
 /** A sensible default phone name from the user agent. */
 export function defaultPhoneName(ua: string): string {
   if (/iPhone/.test(ua)) return 'iPhone';

@@ -49,6 +49,7 @@ describe('prepareDrop', () => {
     const meta = await decryptMeta(await importKey(m.k), d.drop_id, d.x_meta);
     expect(meta).toMatchObject({ title: 'memo.m4a', mime: 'audio/mp4', bytes: 3 * CHUNK_SIZE + 1, n: 4, nonce_prefix: d.nonce_prefix });
     expect(meta.created_at).toBe(d.created_at);
+    expect(meta.created_at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/); // ruling 3: ISO 8601 UTC with ms
   });
 });
 

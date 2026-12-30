@@ -1,10 +1,11 @@
 // Crate Capture phone PWA. Strict-CSP friendly: no inline script, no innerHTML with data.
 import { ApiError, RelayApi } from './api';
 import { db, type DropRecord, type MacRecord } from './db';
-import { defaultPhoneName, displayCode, parsePairFragment, parseTypedPairing, type PairFragment } from './pair';
-import { baseMime, extFor, fmtClock, mimeFromName, startRecording, type Recording } from './recorder';
+import { defaultPhoneName, displayCode, parsePairFragment, type PairFragment } from './pair';
+import { fmtClock, startRecording, type Recording } from './recorder';
 import { FINAL_STATES, isSettled, statusLine } from './status';
 import { prepareDrop, uploadDrop } from './upload';
+import { toWav } from './wav';
 
 const POLL_MS = 2000;
 const KEEP_DROPS = 50;
@@ -22,6 +23,8 @@ let currentMacId: string | null = null;
 void boot();
 
 async function boot() {
+  // A new pair link opened in an already-open tab only changes the fragment: start over with it.
+  window.addEventListener('hashchange', () => { if (location.hash.includes('c=')) location.reload(); });
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => { /* offline install is optional */ });
   }
@@ -43,32 +46,19 @@ function pairError(msg: string | null) {
   show(el, !!msg);
 }
 
-function wireCodeForm() {
-  const form = $<HTMLFormElement>('code-form');
-  show(form, true);
-  form.onsubmit = (e) => {
-    e.preventDefault();
-    const f = parseTypedPairing($<HTMLInputElement>('code-input').value);
-    if (!f.code) return pairError('That isn\'t a pairing code. It looks like K7Q-4MZ.');
-    if (!f.k) return pairError(`Code ${displayCode(f.code)} needs its key: scan the QR to pair.`);
-    showPair(f);
-  };
-}
-
 function showPair(f: PairFragment) {
   show($('home'), false);
   if (!f.code || !f.k) {
     show($('empty'), true);
     show($('pair'), false);
-    wireCodeForm();
-    if (f.code && !f.k) pairError('This link has no key: scan the QR to pair.');
+    show($('pair-hint'), !!location.hash || !!f.code); // a link without its key: pairing is QR only
     return;
   }
   show($('empty'), false);
-  show($('code-form'), false);
   show($('pair'), true);
   pairError(null);
   $('pair-title').textContent = `Pair with ${f.macName ?? 'your Mac'}`;
+  $('pair-code').textContent = `Code ${displayCode(f.code)}: check your Mac shows the same.`;
   const name = $<HTMLInputElement>('phone-name');
   name.value ||= defaultPhoneName(navigator.userAgent);
   const go = $<HTMLButtonElement>('pair-go');
@@ -114,11 +104,9 @@ async function showHome() {
   if (!macs.length) {
     show($('home'), false);
     show($('empty'), true);
-    wireCodeForm();
     return;
   }
   show($('empty'), false);
-  show($('code-form'), false);
   show($('home'), true);
   const saved = await db.getKv<string>('current_mac');
   currentMacId = macs.some((m) => m.mac_id === saved) ? saved! : macs[0].mac_id;
@@ -141,7 +129,7 @@ function wireHome() {
   file.onchange = async () => {
     const f = file.files?.[0];
     file.value = '';
-    if (f) await send(f, f.name, f.type || mimeFromName(f.name));
+    if (f) await send(f, f.name);
   };
   $('rec').onclick = toggleRecord;
   $('status-retry').onclick = async () => {
@@ -198,8 +186,7 @@ async function toggleRecord() {
   btn.setAttribute('aria-label', 'Record');
   show(timer, false);
   const blob = await rec.stop();
-  const mime = baseMime(blob.type || rec.mime);
-  await send(blob, `Phone memo ${stamp(new Date())}.${extFor(mime)}`, mime);
+  await send(blob, `Phone memo ${stamp(new Date())}.wav`);
 }
 
 function stamp(d: Date): string {
@@ -209,11 +196,20 @@ function stamp(d: Date): string {
 
 // ---------------------------------------------------------------- send / upload / poll
 
-async function send(blob: Blob, title: string, mime: string) {
+async function send(source: Blob, title: string) {
   const mac = await currentMac();
   if (!mac) return;
   if (mac.unpaired) return render();
-  const drop = await prepareDrop(mac, { title, mime: baseMime(mime), bytes: blob.size });
+  // Contract rule 5: always send 16-bit PCM WAV, decoded here (Android webm/opus never reaches the Mac).
+  setStatus({ say: 'Getting it ready…', tone: 'busy', retry: false });
+  let blob: Blob;
+  try {
+    blob = await toWav(source);
+  } catch {
+    setStatus({ say: "Couldn't read that audio", sub: 'Try another file, or record again.', tone: 'err', retry: false });
+    return;
+  }
+  const drop = await prepareDrop(mac, { title, mime: 'audio/wav', bytes: blob.size });
   await db.putBlob(drop.drop_id, blob);
   await db.putDrop(drop);
   await prune();
@@ -321,11 +317,9 @@ async function retry(stale: DropRecord) {
     } catch (e) {
       const err = e as ApiError;
       if (err.code === 'UNAUTHORIZED') { d.error = { code: err.code }; return save(d); }
-      // The relay no longer has the chunks: send the audio again as a new drop.
-      const blob = await db.getBlob(d.drop_id);
-      if (!blob) { d.error = { code: 'GONE', message: 'The audio is no longer on this phone' }; return save(d); }
-      await db.deleteDrop(d.drop_id);
-      return send(blob, d.title, d.mime);
+      // 409: a non-retryable failure (the relay deleted the audio). Show the reason, no Retry.
+      if (err.code === 'CONFLICT') { d.result = { ...d.result, retryable: false }; return save(d); }
+      return render(); // network: the Retry button comes back
     }
   }
 }
@@ -346,7 +340,7 @@ async function importShared() {
     if (!res) continue;
     const blob = await res.blob();
     const name = decodeURIComponent(res.headers.get('X-Name') || 'Shared audio');
-    await send(blob, name, blob.type || mimeFromName(name));
+    await send(blob, name);
   }
   if (location.search) history.replaceState(null, '', '/');
 }

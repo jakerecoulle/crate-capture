@@ -29,11 +29,14 @@ describe('status strings (relay.md §3)', () => {
     expect(statusLine({ state: 'placed', result }).tone).toBe('ok');
     expect(say({ state: 'placed' })).toBe('In Live ✓');
   });
-  it('failed with Retry', () => {
-    const l = statusLine({ state: 'failed', result: { status: 'failed', code: 'BAD_AUDIO', message: "Couldn't read that audio." } });
-    expect(l.say).toBe("Live couldn't add it: Couldn't read that audio. Retry");
+  it('failed: Retry only when the result is retryable (leader ruling 1)', () => {
+    const l = statusLine({ state: 'failed', result: { status: 'failed', code: 'LIVE_BUSY', message: 'Live is busy.', retryable: true } });
+    expect(l.say).toBe("Live couldn't add it: Live is busy. Retry");
     expect(l.retry).toBe(true);
-    expect(say({ state: 'failed', result: { code: 'SILENT' } })).toBe("Live couldn't add it: SILENT. Retry");
+    const n = statusLine({ state: 'failed', result: { status: 'failed', code: 'BAD_AUDIO', message: "Couldn't read that audio", retryable: false } });
+    expect(n.say).toBe("Live couldn't add it: Couldn't read that audio");
+    expect(n.retry).toBe(false);
+    expect(statusLine({ state: 'failed', result: { code: 'SILENT' } })).toMatchObject({ say: "Live couldn't add it: SILENT", retry: false });
   });
   it('expired and unpaired', () => {
     expect(say({ state: 'expired' })).toBe('Expired after 7 days');
@@ -43,7 +46,7 @@ describe('status strings (relay.md §3)', () => {
   });
   it('relay errors', () => {
     expect(statusLine({ state: 'local', error: { code: 'TOO_LARGE' } })).toMatchObject({ say: 'Too big to send: 100 MB max per drop', retry: false });
-    expect(statusLine({ state: 'local', error: { code: 'RELAY_FULL' } })).toMatchObject({ say: 'Your Mac has 2 GB waiting already', retry: true });
+    expect(statusLine({ state: 'local', error: { code: 'RELAY_FULL' } })).toMatchObject({ say: "Your Mac's inbox is full. Open Live with Crate Capture so it can empty, then try again.", retry: true });
     expect(statusLine({ state: 'local', error: { code: 'RATE_LIMITED' } }).retry).toBe(true);
     expect(say({ state: 'uploading', progress: 0.5, error: { code: 'NETWORK' } })).toBe('Upload stopped at 50%. Retry');
     expect(say({ state: 'local', error: { code: 'NETWORK' } })).toBe('Upload stopped. Retry');

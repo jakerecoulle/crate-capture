@@ -1,7 +1,7 @@
 // Phone PWA end to end on mobile Chromium against test/fake-relay.mjs (port 47910).
 import { expect, test, type Page } from '@playwright/test';
 import {
-  ack, audioFile, decryptStored, guard, lastDropId, log, newMac, pair, pairingCode, pickFile, recordStatuses, type Mac,
+  ack, audioFile, decryptStored, detectRate, guard, junkFile, wav, lastDropId, log, newMac, pair, pairingCode, pickFile, recordStatuses, type Mac,
 } from './helpers';
 
 const MiB = 1024 * 1024;
@@ -15,6 +15,7 @@ test.beforeEach(async ({ request, page }) => {
   await request.post('/__test/reset');
   mac = await newMac(request);
   g = guard(page, () => [mac?.k]);
+  await detectRate(page);
 });
 test.afterEach(() => g.check());
 
@@ -36,7 +37,7 @@ test('pair, pick a file, upload encrypted, statuses through placed', async ({ pa
 
   // Sent list shows it, and survives a reload (re-checked on open).
   await page.reload();
-  await expect(page.locator('#sent li').first()).toContainText('Voice memo.m4a');
+  await expect(page.locator('#sent li').first()).toContainText('Voice memo.wav');
   await expect(page.locator('#sent li').first()).toContainText('On track 7 · bar 33 ✓');
 });
 
@@ -52,6 +53,7 @@ test('the relay holds only ciphertext that the Mac can decrypt to the exact file
   expect(bytes).toBe(file.buffer.length + 2 * 16);
   expect(audio.equals(file.buffer)).toBe(true);
   expect(meta).toMatchObject({ title: 'Idea 4.wav', mime: 'audio/wav', bytes: file.buffer.length, n: 2 });
+  expect(meta.created_at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
   const raw = await (await request.get(`/__test/drops/${id}`)).json();
   expect(JSON.stringify(raw)).not.toContain('Idea 4');
 });
@@ -129,7 +131,7 @@ test('relay errors: RELAY_FULL can be retried, TOO_LARGE cannot', async ({ page,
   await pair(page, request, mac);
   await request.post('/__test/relay-full', { data: { on: true } });
   await pickFile(page, audioFile(5000));
-  await expect(say(page)).toHaveText('Your Mac has 2 GB waiting already');
+  await expect(say(page)).toHaveText("Your Mac's inbox is full. Open Live with Crate Capture so it can empty, then try again.");
   await request.post('/__test/relay-full', { data: { on: false } });
   await page.locator('#status-retry').click();
   await expect(say(page)).toHaveText('Your Mac is getting it…');
@@ -140,20 +142,31 @@ test('relay errors: RELAY_FULL can be retried, TOO_LARGE cannot', async ({ page,
   await expect(page.locator('#status-retry')).toBeHidden();
 });
 
-test('device failure shows the reason; Retry re-queues the same drop', async ({ page, request }) => {
+test('retryable device failure: Retry re-pushes the same drop', async ({ page, request }) => {
   await pair(page, request, mac);
   await pickFile(page, audioFile(5000));
   await expect(say(page)).toHaveText('Your Mac is getting it…');
   const id = await lastDropId(request);
-  await ack(request, id, { status: 'failed', code: 'BAD_AUDIO', message: "Couldn't read that audio" });
-  await expect(say(page)).toHaveText("Live couldn't add it: Couldn't read that audio. Retry");
+  await ack(request, id, { status: 'failed', code: 'LIVE_BUSY', message: 'Live is busy', retryable: true });
+  await expect(say(page)).toHaveText("Live couldn't add it: Live is busy. Retry");
   await page.locator('#status-retry').click();
   await expect(say(page)).toHaveText('Your Mac is getting it…');
   expect(await lastDropId(request)).toBe(id);
   expect(await log(request)).toContain(`POST /v1/drops/${id}/retry 200`);
 });
 
-test('record with the fake mic (muted) and send as webm/opus', async ({ page, request }) => {
+test('non-retryable device failure: reason shown, no Retry', async ({ page, request }) => {
+  await pair(page, request, mac);
+  await pickFile(page, audioFile(5000));
+  await expect(say(page)).toHaveText('Your Mac is getting it…');
+  const id = await lastDropId(request);
+  await ack(request, id, { status: 'failed', code: 'BAD_AUDIO', message: "Couldn't read that audio", retryable: false });
+  await expect(say(page)).toHaveText("Live couldn't add it: Couldn't read that audio");
+  await expect(page.locator('#status-retry')).toBeHidden();
+  await expect(page.locator('#sent li').first().getByRole('button', { name: 'Retry' })).toHaveCount(0);
+});
+
+test('record with the fake mic (muted): sent as 16-bit WAV', async ({ page, request }) => {
   await pair(page, request, mac);
   await page.locator('#rec').click();
   await expect(say(page)).toHaveText('Recording…');
@@ -162,10 +175,16 @@ test('record with the fake mic (muted) and send as webm/opus', async ({ page, re
   await page.locator('#rec').click();
   await expect(say(page)).toHaveText('Your Mac is getting it…');
   const { meta, audio } = await decryptStored(request, await lastDropId(request), mac.k);
-  expect(meta.mime).toBe('audio/webm');
-  expect(meta.title).toMatch(/^Phone memo \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.webm$/);
-  expect(audio.length).toBeGreaterThan(1000);
-  expect(audio.subarray(0, 4).toString('hex')).toBe('1a45dfa3'); // EBML header
+  expect(meta.mime).toBe('audio/wav');
+  expect(meta.title).toMatch(/^Phone memo \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.wav$/);
+  expect(meta.bytes).toBe(audio.length);
+  expect(audio.toString('ascii', 0, 4)).toBe('RIFF');
+  expect(audio.readUInt16LE(20)).toBe(1); // PCM
+  expect(audio.readUInt16LE(34)).toBe(16); // 16-bit
+  expect(audio.readUInt16LE(22)).toBeLessThanOrEqual(2);
+  const seconds = audio.readUInt32LE(40) / audio.readUInt32LE(28);
+  expect(seconds).toBeGreaterThan(1);
+  expect(seconds).toBeLessThan(4);
 });
 
 test('two Macs: Send to picks where it goes', async ({ page, request }) => {
@@ -184,16 +203,15 @@ test('two Macs: Send to picks where it goes', async ({ page, request }) => {
   await expect(page.locator('#send-to')).toHaveValue(mac.mac_id);
 });
 
-test('typed code without the key says to scan the QR, and burns nothing', async ({ page, request }) => {
+test('QR only: a link without its key says to scan, and burns nothing; the pair page shows the code', async ({ page, request }) => {
   const code = await pairingCode(request, mac);
-  await page.goto('/');
+  await page.goto(`/p#c=${code}&m=Studio%20Mac`);
   await expect(page.getByRole('heading', { name: 'Pair your phone' })).toBeVisible();
-  await page.getByLabel('Or type the code').fill(`${code.slice(0, 3)}-${code.slice(3)}`);
-  await page.locator('#code-form').getByRole('button', { name: 'Pair' }).click();
-  await expect(page.locator('#pair-err')).toContainText('scan the QR to pair');
+  await expect(page.locator('#pair-hint')).toContainText('scan the QR code');
+  await expect(page.getByRole('textbox')).toHaveCount(0); // no typed-code entry
   expect((await log(request)).some((e) => e.includes('/v1/pair/claim'))).toBe(false);
-  // The same code still works from the QR.
   await page.goto(`/p#c=${code}&k=${mac.k}&m=Studio%20Mac`);
+  await expect(page.locator('#pair-code')).toHaveText(`Code ${code.slice(0, 3)}-${code.slice(3)}: check your Mac shows the same.`);
   await page.getByRole('button', { name: 'Pair', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Paired with Studio Mac' })).toBeVisible();
 });
@@ -213,17 +231,44 @@ test('installable: manifest with share target, service worker, Android share she
   await page.reload();
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
   // What Android does from the share sheet: POST multipart to /share (the SW answers it).
-  const status = await page.evaluate(async () => {
+  const shared = wav(4096);
+  const status = await page.evaluate(async (bytes) => {
     const fd = new FormData();
-    fd.append('audio', new File([new Uint8Array(4096).fill(7)], 'Shared memo.m4a', { type: 'audio/mp4' }));
+    fd.append('audio', new File([new Uint8Array(bytes)], 'Shared memo.m4a', { type: 'audio/mp4' }));
     const r = await fetch('/share', { method: 'POST', body: fd, redirect: 'manual' });
     return r.type === 'opaqueredirect' ? 303 : r.status;
-  });
+  }, [...shared]);
   expect(status).toBe(303);
   await page.goto('/?shared=1');
   await expect(page.locator('#sent li').first()).toContainText('Shared memo.m4a');
   await expect(say(page)).toHaveText('Your Mac is getting it…');
   expect(new URL(page.url()).search).toBe('');
   const { audio } = await decryptStored(request, await lastDropId(request), mac.k);
-  expect(audio.equals(Buffer.alloc(4096, 7))).toBe(true);
+  expect(audio.equals(shared)).toBe(true);
+});
+
+test('every upload is 16-bit WAV: a 6-channel file comes out stereo; junk says it cannot be read', async ({ page, request }) => {
+  await pair(page, request, mac);
+  // Not audio: nothing is uploaded.
+  await pickFile(page, junkFile(20_000));
+  await expect(say(page)).toHaveText("Couldn't read that audio");
+  expect((await log(request)).some((e) => e.startsWith('PUT /v1/drops/'))).toBe(false);
+
+  // A 32-bit float, 6-channel WAV at another rate: decoded, re-encoded as PCM16, ≤ 2 channels.
+  const frames = 4800, ch = 6, rate = 22050;
+  const data = Buffer.alloc(frames * ch * 4);
+  for (let i = 0; i < frames * ch; i++) data.writeFloatLE(Math.sin(i / 50) * 0.5, i * 4);
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0); h.writeUInt32LE(36 + data.length, 4); h.write('WAVEfmt ', 8); h.writeUInt32LE(16, 16);
+  h.writeUInt16LE(3, 20); h.writeUInt16LE(ch, 22); h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * ch * 4, 28);
+  h.writeUInt16LE(ch * 4, 32); h.writeUInt16LE(32, 34); h.write('data', 36); h.writeUInt32LE(data.length, 40);
+  await pickFile(page, { name: 'surround.wav', mimeType: 'audio/wav', buffer: Buffer.concat([h, data]) });
+  await expect(say(page)).toHaveText('Your Mac is getting it…');
+  const { meta, audio } = await decryptStored(request, await lastDropId(request), mac.k);
+  expect(meta).toMatchObject({ mime: 'audio/wav', bytes: audio.length });
+  expect(audio.readUInt16LE(20)).toBe(1);
+  expect(audio.readUInt16LE(22)).toBe(2);
+  expect(audio.readUInt16LE(34)).toBe(16);
+  const outRate = audio.readUInt32LE(24);
+  expect(audio.readUInt32LE(40) / (outRate * 4)).toBeCloseTo(frames / rate, 2); // same duration
 });

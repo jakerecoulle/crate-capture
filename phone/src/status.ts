@@ -13,6 +13,7 @@ export interface DropResult {
   bar?: number;
   code?: string;
   message?: string;
+  retryable?: boolean; // leader ruling 1: only retryable failures get a Retry button
 }
 
 /** A local error that stopped the upload or a status call (not a device result). */
@@ -71,7 +72,8 @@ export function statusLine(d: StatusInput): StatusLine {
     }
     case 'failed': {
       const reason = trimDot(d.result?.message || d.result?.code || 'unknown error');
-      return { say: `Live couldn't add it: ${reason}. Retry`, tone: 'err', retry: true };
+      if (d.result?.retryable) return { say: `Live couldn't add it: ${reason}. Retry`, tone: 'err', retry: true };
+      return { say: `Live couldn't add it: ${reason}`, tone: 'err', retry: false };
     }
     case 'expired':
       return { say: 'Expired after 7 days', sub: "Your Mac wasn't online for 7 days", tone: 'err', retry: false };
@@ -85,7 +87,7 @@ function errorLine(e: LocalError, progress?: number): StatusLine {
     case 'TOO_LARGE':
       return { say: 'Too big to send: 100 MB max per drop', tone: 'err', retry: false };
     case 'RELAY_FULL':
-      return { say: 'Your Mac has 2 GB waiting already', sub: 'Open Live so it can catch up, then Retry.', tone: 'err', retry: true };
+      return { say: "Your Mac's inbox is full. Open Live with Crate Capture so it can empty, then try again.", tone: 'err', retry: true };
     case 'RATE_LIMITED':
       return { say: 'Too many drops this hour', sub: 'Wait a bit, then Retry.', tone: 'err', retry: true };
     case 'NOT_FOUND':

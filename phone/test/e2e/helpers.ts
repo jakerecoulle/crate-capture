@@ -59,9 +59,31 @@ export async function recordStatuses(page: Page) {
   return () => page.evaluate(() => (window as unknown as { __said: string[] }).__said);
 }
 
-/** A fake audio file of `size` random bytes (content does not matter to the relay). */
-export const audioFile = (size: number, name = 'Voice memo.m4a', mimeType = 'audio/mp4') =>
-  ({ name, mimeType, buffer: randomBytes(size) });
+/** The test browser's AudioContext rate: WAVs made at this rate decode and re-encode bit-exact. */
+let RATE = 48000;
+export async function detectRate(page: Page) {
+  RATE = await page.evaluate(async () => { const c = new AudioContext(); const r = c.sampleRate; await c.close(); return r; });
+  return RATE;
+}
+
+/** A 16-bit stereo PCM WAV of about `size` bytes, random (noise) samples, at the browser's rate. */
+export function wav(size: number, rate = RATE): Buffer {
+  const frames = Math.max(1, Math.floor((size - 44) / 4));
+  const data = randomBytes(frames * 4);
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0); h.writeUInt32LE(36 + data.length, 4); h.write('WAVEfmt ', 8);
+  h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(2, 22); h.writeUInt32LE(rate, 24);
+  h.writeUInt32LE(rate * 4, 28); h.writeUInt16LE(4, 32); h.writeUInt16LE(16, 34); h.write('data', 36);
+  h.writeUInt32LE(data.length, 40);
+  return Buffer.concat([h, data]);
+}
+
+/** An audio file for the picker: a WAV the PWA decodes and re-encodes to the same bytes. */
+export const audioFile = (size: number, name = 'Voice memo.wav', mimeType = 'audio/wav') =>
+  ({ name, mimeType, buffer: wav(size) });
+
+/** Bytes that are not audio. */
+export const junkFile = (size: number, name = 'not audio.m4a') => ({ name, mimeType: 'audio/mp4', buffer: randomBytes(size) });
 
 export async function pickFile(page: Page, file: ReturnType<typeof audioFile>) {
   await page.locator('#file').setInputFiles(file);

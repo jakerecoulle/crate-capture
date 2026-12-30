@@ -150,7 +150,7 @@ async function api(req, res, path) {
     }
     if (req.method === 'GET' && !sub) return send(res, 200, dropView(d));
     if (req.method === 'POST' && sub === '/retry') {
-      if (d.state !== 'failed') return err(res, 409, 'CONFLICT');
+      if (d.state !== 'failed' || !d.result?.retryable) return err(res, 409, 'CONFLICT');
       d.state = S.macs.get(d.mac_id)?.online ? 'delivering' : 'uploaded';
       delete d.result;
       return send(res, 200, dropView(d));
@@ -191,7 +191,8 @@ async function control(req, res, path) {
     if (m[2]) {
       d.result = j.result;
       d.state = j.result.status;
-      if (['placed', 'duplicate', 'failed'].includes(d.state)) d.chunks.clear();
+      // Leader ruling 1: a retryable failure keeps the chunks for /retry.
+      if (['placed', 'duplicate'].includes(d.state) || (d.state === 'failed' && !j.result.retryable)) d.chunks.clear();
       return send(res, 200, dropView(d));
     }
     return send(res, 200, {

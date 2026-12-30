@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { defaultPhoneName, displayCode, normalizeCode, parsePairFragment, parseTypedPairing } from '../../src/pair';
+import { defaultPhoneName, displayCode, normalizeCode, parsePairFragment } from '../../src/pair';
 
 const k = () => randomBytes(32).toString('base64url');
 
@@ -32,11 +32,6 @@ describe('codes', () => {
     expect(normalizeCode('K7Q4MO')).toBeNull(); // O is excluded
     expect(normalizeCode('K7Q4MZZ')).toBeNull();
     expect(displayCode('K7Q4MZ')).toBe('K7Q-4MZ');
-  });
-  it('a typed code has no key; a pasted link does', () => {
-    expect(parseTypedPairing('k7q-4mz')).toEqual({ code: 'K7Q4MZ', k: null, macName: null });
-    const key = k();
-    expect(parseTypedPairing(`https://drop.example/p#c=K7Q4MZ&k=${key}&m=Mac`)).toEqual({ code: 'K7Q4MZ', k: key, macName: 'Mac' });
   });
 });
 
