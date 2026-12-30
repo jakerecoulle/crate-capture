@@ -11,6 +11,8 @@ export const AMXD = path.join(REPO, "device", "CrateCapture.amxd");
 export const DEVICE_PORT = 47823;
 export const MIN_NODE = [22, 12];
 export const EXT_ID_RE = /^[a-p]{32}$/;
+// Same value as device/src/node/device.mjs DEFAULT_RELAY_URL (a test keeps them equal).
+export const DEFAULT_RELAY_URL = "https://crate-drop.ncllc.workers.dev";
 
 /** The id Chrome gives an unpacked extension with no manifest key: SHA-256 of its real path, first 32 hex
  *  digits, each mapped 0-f to a-p (same rule as extension/tests/e2e/ext-id.ts). */

@@ -38,11 +38,36 @@ test("the script: a bad URL fails with the example; a good one is written under 
   assert.equal(JSON.parse(fs.readFileSync(path.join(supportDir(h), "config.json"), "utf8")).relay_url, "https://r.example.dev");
 });
 
-test("doctor: not set up -> SKIP; bad url -> CONFIG_BAD; cloud.json mode/relay checks; reachable -> PASS; offline -> RELAY_OFFLINE", async () => {
+test("doctor: no relay_url -> checks the Crate Capture relay; off -> SKIP; device and setup agree on the default", async () => {
+  const { DEFAULT_RELAY_URL: dev } = await import("../../../device/src/node/device.mjs");
+  const { DEFAULT_RELAY_URL: lib } = await import("../lib.mjs");
+  assert.equal(lib, dev);
+  const h = home(), dir = supportDir(h), asked = [];
+  const fetchImpl = async (u) => { asked.push(u); return { ok: true }; };
+  const c = await checkRelay({ home: h, fetchImpl });
+  assert.equal(c.status, "PASS"); assert.match(c.detail, /\(default\) answers; not paired yet/);
+  assert.deepEqual(asked, [`${dev}/`]);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ relay_url: "off" }));
+  assert.equal((await checkRelay({ home: h, fetchImpl })).status, "SKIP");
+  assert.equal(asked.length, 1, "off never calls the relay");
+});
+
+test("the script: off writes \"off\"; none removes relay_url", () => {
+  const h = home();
+  const run = (arg) => execFileSync(process.execPath, [path.join(REPO, "scripts/setup/relay_url.mjs"), arg], { env: { ...process.env, HOME: h }, encoding: "utf8", stdio: "pipe" });
+  assert.match(run("off"), /phone is off/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(supportDir(h), "config.json"), "utf8")).relay_url, "off");
+  assert.match(run("none"), /Crate Capture relay/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(supportDir(h), "config.json"), "utf8")).relay_url, undefined);
+});
+
+test("doctor: off -> SKIP; bad url -> CONFIG_BAD; cloud.json mode/relay checks; reachable -> PASS; offline -> RELAY_OFFLINE", async () => {
   const h = home(), dir = supportDir(h);
-  assert.equal((await checkRelay({ home: h })).status, "SKIP");
   fs.mkdirSync(dir, { recursive: true });
   const cfg = (o) => fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify(o));
+  cfg({ relay_url: "off" });
+  assert.equal((await checkRelay({ home: h })).status, "SKIP");
   cfg({ relay_url: "ftp://nope" });
   assert.equal((await checkRelay({ home: h })).code, "CONFIG_BAD");
   const server = http.createServer((_q, s) => s.end("ok"));
