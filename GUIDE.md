@@ -66,7 +66,7 @@ keeps updates simple. **Start Here.html** in the folder has the same steps, offl
 
 - **Max length:** 5 minutes.
 - **Silence:** silence at the start and end is trimmed. A completely silent take adds nothing.
-- **Undo:** one **⌘Z** removes the whole insert.
+- **Undo:** **⌘Z** removes the insert. If Live's *Auto-Warp Long Samples* preference is on, press it twice: the first undo only turns warping back on. (Live records the "warping off" change as its own undo step, and its API can't group the two.)
 
 ### From your phone (Crate Drop)
 It works out of the box. **Pair once:**
