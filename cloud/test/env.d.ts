@@ -1,0 +1,8 @@
+declare namespace Cloudflare {
+  interface Env {
+    MAILBOX: DurableObjectNamespace<import('../src/mailbox').Mailbox>;
+    DIRECTORY: DurableObjectNamespace<import('../src/directory').Directory>;
+    ASSETS: Fetcher;
+    ALLOWED_ORIGINS?: string;
+  }
+}
