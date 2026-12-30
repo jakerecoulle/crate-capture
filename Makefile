@@ -5,7 +5,7 @@ NODE  ?= node
 EXT   := extension
 DEV   := device
 
-.PHONY: help setup doctor doctor-offline build extension device test test-device test-extension e2e cloud cloud-test cloud-e2e phone phone-test
+.PHONY: help setup doctor doctor-offline build extension device surface test test-device test-surface test-extension e2e cloud cloud-test cloud-e2e phone phone-test
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -37,10 +37,16 @@ device: ## Rebuild device/CrateCapture.amxd + device/lom.js (python3; else keep 
 	  echo "python3 >= 3.9 not found: using the committed device/CrateCapture.amxd"; \
 	fi
 
-test: test-device test-extension ## Node tests (device + setup scripts) and extension vitest
+surface: ## Copy the Node engine into surface/CrateCapture/engine (the control-surface spike, docs/control-surface.md)
+	$(NODE) scripts/surface/build.mjs
+
+test: test-device test-surface test-extension ## Node tests (device + setup scripts), surface Python tests, extension vitest
 
 test-device: ## node --test over device/test/**/*.test.mjs and scripts/**/*.test.mjs
 	$(NODE) --test $$(find $(DEV)/test scripts -name '*.test.mjs' -type f | sort)
+
+test-surface: ## Control-surface Python tests on a fake Live (python3 unittest; one e2e runs the real Node engine)
+	cd surface && python3 -m unittest discover -s tests -t .
 
 test-extension: ## Extension vitest (run make extension once first for node_modules)
 	cd $(EXT) && npx vitest run

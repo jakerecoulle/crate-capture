@@ -39,6 +39,7 @@ jobs:
               - '.github/workflows/**'
             node:
               - 'device/**'
+              - 'surface/**'
               - 'scripts/**'
               - 'Makefile'
             extension:
@@ -84,6 +85,8 @@ jobs:
           echo "${#files[@]} test files"; printf '  %s\n' "${files[@]}"
           if (( ${#files[@]} == 0 )); then echo "::error::no node tests found"; exit 1; fi
           node --test "${files[@]}"
+      - name: control surface (python3 unittest on a fake Live, plus one e2e with the real Node engine)
+        run: cd surface && python3 -m unittest discover -s tests -t . -v
 
   extension:
     name: extension
