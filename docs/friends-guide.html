@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crate Capture guide</title>
+<meta name="claude:search" content="A friendly setup and how-to guide for Crate Capture, a tool that grabs audio from a Chrome tab or a phone recording and drops it into Ableton Live as a new audio track. It covers what you need, a copy-paste install prompt for Claude Code, daily use from Chrome and the Crate Drop phone app, what each message means, and privacy. Dark hardware-panel look with amber accents, like a music gear manual.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--chassis:#1A1C21;--panel:#23262D;--panel2:#2A2E36;--recess:#14161A;--amber:#FFB21E;--amberdim:#7A5512;--paper:#ECE9E2;--silk:#8B909A;--rose:#F0717A}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--chassis);color:var(--paper);font:16px/1.6 Rubik,system-ui,-apple-system,sans-serif;overflow-x:clip}
+a{color:var(--amber)}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1100px;margin:0 auto}
+h1{font-size:clamp(34px,5vw,52px);line-height:1.05;margin:0 0 14px;font-weight:700}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.1;margin:0 0 18px;font-weight:700}
+h3{font-size:18px;margin:22px 0 8px;color:var(--amber);font-weight:500}
+p{max-width:68ch;margin:0 0 12px}
+.lede{font-size:18px;color:var(--paper);max-width:52ch}
+.muted{color:var(--silk)}
+nav.scroll{display:flex;gap:6px;overflow-x:auto;padding:10px max(5vw,16px);background:var(--recess);border-bottom:1px solid #000;position:sticky;top:0;z-index:2}
+nav.scroll a{flex:none;color:var(--paper);text-decoration:none;padding:10px 14px;border-radius:999px;background:var(--panel);font-size:14px;min-height:44px;display:flex;align-items:center}
+nav.scroll a:focus-visible,button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(20px,4vw,48px);align-items:center}
+@media(max-width:820px){.hero{grid-template-columns:minmax(0,1fr)}}
+.flow{background:var(--recess);border-radius:18px;padding:18px;box-shadow:inset 0 2px 0 #000,0 1px 0 #34383F}
+.flow svg{width:100%;height:auto;display:block}
+.alt{background:var(--panel)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px}
+.card{background:var(--panel2);border-radius:14px;padding:16px}
+.alt .card{background:var(--chassis)}
+.card b{display:block;font-weight:500;margin-bottom:4px}
+.card span{color:var(--silk);font-size:15px}
+ol{padding-left:22px;margin:0 0 12px;max-width:70ch}
+li{margin:6px 0}
+.prompt{background:var(--recess);border-radius:14px;padding:16px 16px 12px;margin:10px 0 18px}
+.prompt pre{margin:0;white-space:pre-wrap;font:15px/1.55 ui-monospace,Menlo,monospace;color:var(--paper)}
+.prompt .row{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;color:var(--silk);font-size:14px}
+button{font:500 15px Rubik,sans-serif;background:var(--amber);color:#1A1C21;border:0;border-radius:10px;padding:0 16px;min-height:44px;cursor:pointer}
+.tip{border-left:3px solid var(--amber);padding:8px 14px;background:var(--panel2);border-radius:0 10px 10px 0;max-width:70ch;margin:12px 0}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:clamp(18px,3vw,40px)}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:12px 10px;border-bottom:1px solid #34383F;vertical-align:top}
+th{color:var(--silk);font-weight:500;font-size:14px}
+td:first-child{color:var(--amber)}
+kbd{font:500 14px ui-monospace,Menlo,monospace;background:var(--recess);border:1px solid #3a3e46;border-bottom-width:3px;border-radius:6px;padding:1px 7px;color:var(--paper)}
+code{font:14px ui-monospace,Menlo,monospace;background:var(--recess);padding:1px 6px;border-radius:5px;overflow-wrap:anywhere}
+.steps{display:grid;gap:10px;margin:8px 0 14px}
+.step{display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;align-items:start;background:var(--panel2);border-radius:12px;padding:12px}
+.alt .step{background:var(--chassis)}
+.n{width:36px;height:36px;border-radius:50%;background:var(--amber);color:#1A1C21;display:grid;place-items:center;font-weight:700}
+footer{color:var(--silk);font-size:14px}
+@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid #34383F}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--silk)}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+.pulse{animation:p 1.6s ease-in-out infinite}@keyframes p{50%{opacity:.35}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+  <div class="wrap hero">
+    <div>
+      <h1>Grab any sound. It lands in Live.</h1>
+      <p class="lede">Crate Capture records audio from a Chrome tab, or from your phone, and drops it into your Ableton Live set as a new audio track at the playhead. It's unwarped and trimmed, ready to chop.</p>
+      <p class="muted">Setup takes about 10 minutes, and Claude does most of it for you.</p>
+    </div>
+    <div class="flow" aria-label="Diagram: a Chrome tab and a phone both send audio to the Crate Capture device in Live, which adds a new track at the playhead">
+      <svg viewBox="0 0 560 330" role="img">
+        <defs>
+          <linearGradient id="g1" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#2E323A"/><stop offset="1" stop-color="#23262D"/></linearGradient>
+          <marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#FFB21E"/></marker>
+        </defs>
+        <!-- Chrome window -->
+        <rect x="14" y="22" width="190" height="122" rx="12" fill="url(#g1)"/>
+        <rect x="14" y="22" width="190" height="26" rx="12" fill="#14161A"/>
+        <circle cx="32" cy="35" r="4" fill="#F0717A"/><circle cx="46" cy="35" r="4" fill="#FFB21E"/><circle cx="60" cy="35" r="4" fill="#5A5F69"/>
+        <rect x="28" y="62" width="160" height="50" rx="6" fill="#14161A"/>
+        <path d="M36 98 q8-24 16 0 t16 0 t16 0 t16 0 t16 0 t16 0 t16 0 t16 0" fill="none" stroke="#8B909A" stroke-width="2"/>
+        <rect x="132" y="118" width="58" height="18" rx="9" fill="#F0717A"/><text x="161" y="131" fill="#1A1C21" font-size="11" font-weight="700" text-anchor="middle" font-family="Rubik,sans-serif">REC</text>
+        <text x="28" y="132" fill="#ECE9E2" font-size="13" font-family="Rubik,sans-serif">⌃⇧S in a tab</text>
+        <!-- Phone -->
+        <rect x="60" y="178" width="96" height="140" rx="18" fill="url(#g1)" stroke="#14161A" stroke-width="3"/>
+        <rect x="90" y="186" width="36" height="6" rx="3" fill="#14161A"/>
+        <circle cx="108" cy="246" r="24" fill="#F0717A" class="pulse"/><circle cx="108" cy="246" r="10" fill="#ECE9E2"/>
+        <text x="108" y="300" fill="#ECE9E2" font-size="12" text-anchor="middle" font-family="Rubik,sans-serif">Crate Drop</text>
+        <!-- arrows -->
+        <path d="M206 84 C 250 84, 252 150, 292 150" fill="none" stroke="#FFB21E" stroke-width="2.5" marker-end="url(#ar)"/>
+        <path d="M158 248 C 230 248, 240 182, 292 176" fill="none" stroke="#FFB21E" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#ar)"/>
+        <!-- Live device -->
+        <rect x="296" y="110" width="250" height="196" rx="12" fill="#23262D"/>
+        <rect x="296" y="110" width="250" height="24" rx="12" fill="#2A2E36"/>
+        <circle cx="310" cy="122" r="4" fill="#FFB21E"/>
+        <text x="322" y="127" fill="#ECE9E2" font-size="12" font-family="Rubik,sans-serif">Crate Capture</text>
+        <rect x="310" y="144" width="222" height="26" rx="6" fill="#14161A"/>
+        <text x="320" y="161" fill="#FFB21E" font-size="12" font-family="Rubik,sans-serif">Live is listening · 120 BPM · bar 33</text>
+        <!-- tracks -->
+        <rect x="310" y="182" width="222" height="22" rx="4" fill="#14161A"/>
+        <rect x="310" y="210" width="222" height="22" rx="4" fill="#14161A"/>
+        <rect x="310" y="238" width="222" height="26" rx="4" fill="#14161A"/>
+        <rect x="372" y="186" width="70" height="14" rx="3" fill="#5A5F69"/>
+        <rect x="330" y="214" width="110" height="14" rx="3" fill="#5A5F69"/>
+        <line x1="420" y1="176" x2="420" y2="292" stroke="#ECE9E2" stroke-width="1.5"/>
+        <rect x="420" y="241" width="106" height="20" rx="3" fill="#FFB21E"/>
+        <path d="M424 251 q5-9 10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0" fill="none" stroke="#7A5512" stroke-width="1.6"/>
+        <text x="314" y="285" fill="#8B909A" font-size="11" font-family="Rubik,sans-serif">new track at the playhead, unwarped</text>
+      </svg>
+    </div>
+  </div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+  <a href="#need">What you need</a><a href="#install">Install</a><a href="#chrome">From Chrome</a><a href="#phone">From your phone</a><a href="#messages">Messages</a><a href="#privacy">Privacy</a><a href="#update">Update or remove</a>
+</nav>
+
+<section class="band alt" id="need">
+  <div class="wrap">
+    <h2>What you need</h2>
+    <div class="grid">
+      <div class="card"><b>A Mac</b><span>Any Mac that runs Live 12</span></div>
+      <div class="card"><b>Ableton Live 12</b><span>Suite, or Standard plus the Max for Live add-on</span></div>
+      <div class="card"><b>Google Chrome</b><span>For grabbing audio from tabs</span></div>
+      <div class="card"><b>Claude Code</b><span>It runs the install for you</span></div>
+      <div class="card"><b>Access to the repo</b><span>Send the owner your GitHub username</span></div>
+      <div class="card"><b>A phone (optional)</b><span>iPhone or Android, for recording anywhere</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="install">
+  <div class="wrap">
+    <h2>Install: Claude does the heavy lifting</h2>
+    <div class="steps">
+      <div class="step"><div class="n">1</div><div><b>Paste this into Claude Code</b>, opened in a folder such as <code>~/Dev</code>:
+        <div class="prompt"><div class="row"><span>Install prompt</span><button id="copy" type="button">Copy</button></div>
+<pre id="ptext">Clone https://github.com/jakerecoulle/crate-capture and install Crate Capture for me by following its SETUP.md step by step. Use `make setup RELAY_URL=https://crate-drop.ncllc.workers.dev` so the phone works too. Tell me exactly what to click when you need me.</pre></div>
+        Claude builds everything, then asks you for the two steps below.</div></div>
+      <div class="step"><div class="n">2</div><div><b>Load the extension in Chrome</b>
+        <ol><li>Go to <code>chrome://extensions</code> and turn on <b>Developer mode</b> (top right).</li><li>Click <b>Load unpacked</b> and pick the folder Claude names (it ends in <code>chrome-mv3</code>).</li><li>Pin Crate Capture to the toolbar (puzzle-piece menu, then the pin).</li></ol></div></div>
+      <div class="step"><div class="n">3</div><div><b>Add the device in Live</b>
+        <ol><li>Drag <code>CrateCapture.amxd</code> <b>from Finder</b> onto any audio track (or the Main track). Claude tells you where it is.</li><li>The device should say <b>Live is listening</b>.</li><li>Don't move or copy the file: it needs the files next to it.</li></ol></div></div>
+    </div>
+    <p class="tip">Want it in every new set? Add the device to your default template, then choose <b>Settings ▸ File &amp; Folder ▸ Save Current Set as Default</b>.</p>
+    <p class="muted">Claude finishes by running <code>make doctor</code> to check everything works.</p>
+  </div>
+</section>
+
+<section class="band alt" id="chrome">
+  <div class="wrap cols">
+    <div>
+      <h2>From Chrome</h2>
+      <ol>
+        <li>Play something in a tab: YouTube, Bandcamp, a sample site, anything.</li>
+        <li>Press <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>S</kbd> (Control + Shift + S). The icon shows a red <b>REC</b>.</li>
+        <li>Press it again to stop.</li>
+        <li>A new track appears in Live at the playhead, named after the tab.</li>
+      </ol>
+      <p class="muted">Up to 5 minutes per take. Silence at the start and end is trimmed. One <kbd>⌘</kbd> <kbd>Z</kbd> removes the whole insert.</p>
+    </div>
+    <div>
+      <h3>Where the clip lands</h3>
+      <table class="stack">
+        <thead><tr><th>Live is…</th><th>The clip lands…</th></tr></thead>
+        <tbody>
+          <tr><td>Stopped</td><td>at the playhead</td></tr>
+          <tr><td>Playing</td><td>exactly where you pressed Record</td></tr>
+          <tr><td>Recording the Arrangement</td><td>after you stop recording (it waits)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="phone">
+  <div class="wrap cols">
+    <div>
+      <h2>From your phone: Crate Drop</h2>
+      <h3>Pair once</h3>
+      <ol>
+        <li>In Live, click <b>Pair a phone</b> on the device. A QR code opens in your browser.</li>
+        <li>Scan it with your phone camera.</li>
+        <li><b>iPhone:</b> tap <b>Share ▸ Add to Home Screen</b>, open <b>Crate Drop</b> from your home screen, tap <b>Pair</b> and scan the QR again.<br><b>Android:</b> tap <b>Install app</b> when Chrome offers it.</li>
+      </ol>
+    </div>
+    <div>
+      <h3>Every time after</h3>
+      <ol>
+        <li>Open Crate Drop.</li>
+        <li>Tap <b>Record</b>, then <b>Send</b>. Or tap <b>Pick a file</b> for a Voice Memo you saved to Files.</li>
+        <li>You'll see <b>On track 7 · bar 33 ✓</b> once it's in Live.</li>
+      </ol>
+      <p class="tip">Mac asleep or Live closed? The recording waits safely for up to 7 days and drops in the next time Live opens. Anything older than 10 minutes waits for you to press <b>Drop in</b> on the device, so nothing lands mid-session by surprise.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="messages">
+  <div class="wrap">
+    <h2>What the messages mean</h2>
+    <table class="stack">
+      <thead><tr><th>You see</th><th>Do this</th></tr></thead>
+      <tbody id="msgs"></tbody>
+    </table>
+    <p class="muted" style="margin-top:14px">Still stuck? Ask Claude: “Run make doctor in crate-capture and fix what it finds.” The log at <code>~/Library/Application Support/CrateCapture/device.log</code> tells it what happened.</p>
+  </div>
+</section>
+
+<section class="band" id="privacy">
+  <div class="wrap">
+    <h2>Your audio stays yours</h2>
+    <div class="grid">
+      <div class="card"><b>Chrome captures</b><span>Never leave your Mac.</span></div>
+      <div class="card"><b>Phone recordings</b><span>Encrypted on your phone; only your Mac can decrypt them. The server passes along locked boxes and deletes them once they're delivered, or after 7 days.</span></div>
+      <div class="card"><b>Names and titles</b><span>Encrypted too.</span></div>
+      <div class="card"><b>Lost your phone?</b><span>Hit Revoke on the Pair page and it's cut off.</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="update">
+  <div class="wrap cols">
+    <div>
+      <h2>Update</h2>
+      <p>Ask Claude: “git pull and make setup in crate-capture.” Then click the reload arrow on Crate Capture in <code>chrome://extensions</code>, and re-add the device in Live.</p>
+    </div>
+    <div>
+      <h2>Remove</h2>
+      <p>Delete the device from your sets, remove the extension in <code>chrome://extensions</code>, and delete the <code>crate-capture</code> folder. Your captured audio stays in <code>~/Music/crate-capture/</code>.</p>
+    </div>
+  </div>
+</section>
+
+<footer class="band"><div class="wrap">Crate Capture · made for friends · works on a Mac with Ableton Live 12</div></footer>
+
+<script>
+{
+  const msgs = [
+    ["Live didn't answer.", "Close any open dialog in Live, then Retry."],
+    ["That was silent — nothing was added.", "Make sure the tab is actually playing, then record again."],
+    ["Longer than 5:00 — nothing was added.", "Record a shorter clip."],
+    ["Placed, but Live warped it.", "Turn Warp off on that clip (your Live settings auto-warp long samples)."],
+    ["Live couldn't place the clip", "Delete the red “? capture failed” track, then Retry."],
+    ["Couldn't save the audio (disk full?)", "Free some disk space, then Retry."],
+    ["Your Mac is offline (phone)", "Open Live with the device. The recording drops in by itself."],
+    ["This phone was unpaired (phone)", "Pair again from Pair a phone."],
+    ["Port 47823 busy (device)", "You have two Crate Capture devices. Delete one."],
+    ["⌃⇧S does nothing", "Another app owns the shortcut. Change it at chrome://extensions/shortcuts."]
+  ];
+  const tb = document.getElementById('msgs');
+  for (const [a, b] of msgs) {
+    const tr = document.createElement('tr');
+    const t1 = document.createElement('td'); t1.textContent = a;
+    const t2 = document.createElement('td'); t2.textContent = b;
+    tr.append(t1, t2); tb.append(tr);
+  }
+  const btn = document.getElementById('copy');
+  btn.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(document.getElementById('ptext').textContent); btn.textContent = 'Copied'; }
+    catch { btn.textContent = 'Select and copy'; }
+    setTimeout(() => { btn.textContent = 'Copy'; }, 2000);
+  });
+}
+</script>
+</body>
+</html>
