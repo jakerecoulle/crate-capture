@@ -33,7 +33,7 @@ const SECURITY: Record<string, string> = {
   'X-Frame-Options': 'DENY',
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Cross-Origin-Resource-Policy': 'same-origin',
-  'Permissions-Policy': 'microphone=(self), camera=(), geolocation=(), payment=()',
+  'Permissions-Policy': 'microphone=(self), camera=(self), geolocation=(), payment=()',
   'Strict-Transport-Security': 'max-age=31536000',
 };
 
