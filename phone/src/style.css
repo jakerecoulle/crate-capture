@@ -96,3 +96,10 @@ h1,h2{margin:0}
 @keyframes glow{50%{box-shadow:0 0 0 7px #1C1F24,0 0 0 8px #30343C,0 0 30px 4px rgba(255,178,30,.45)}}
 @keyframes pop{from{transform:scale(.4);opacity:0}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* Report a problem (#183) */
+.linkish{appearance:none;border:0;background:none;display:block;margin:22px auto 0;padding:6px;font:13px var(--sans);color:var(--silk);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.linkish:focus-visible{outline:2px solid var(--amber);outline-offset:3px}
+.field textarea{display:block;width:100%;margin-top:6px;font:400 16px/1.4 var(--sans);color:var(--paper);background:#1F2228;border:1px solid #3A3F48;border-radius:12px;padding:10px;resize:vertical}
+.preview{background:#14161A;border-radius:12px;padding:12px;max-height:40vh;overflow:auto;font:11px/1.4 ui-monospace,"SF Mono",Menlo,monospace;color:var(--silk);white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0 0}
+.msg.ok{color:var(--amber)}

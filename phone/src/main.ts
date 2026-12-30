@@ -9,6 +9,7 @@ import { FINAL_STATES, isSettled, statusLine, type StatusLine } from './status';
 import { prepareDrop, uploadDrop } from './upload';
 import { startScanner, type Scanner } from './scanner';
 import { MAX_SECONDS, prepareAudio, TooLongError } from './wav';
+import { buildPhoneReport, phoneLog, reportErrorText, withNote } from './report';
 
 const POLL_MS = 2000;
 const KEEP_DROPS = 50;
@@ -23,7 +24,7 @@ let currentMacId: string | null = null;
 /** #168: a local message (can't read, too long, mic blocked) that stays until dismissed or a new action. */
 let notice: StatusLine | null = null;
 let preparing = false;
-const SECTIONS = ['pair', 'install', 'scan', 'empty', 'home'] as const;
+const SECTIONS = ['pair', 'install', 'scan', 'empty', 'home', 'report'] as const;
 const only = (id: (typeof SECTIONS)[number]) => SECTIONS.forEach((s) => show($(s), s === id));
 
 // ---------------------------------------------------------------- boot
@@ -57,6 +58,7 @@ function pairError(msg: string | null) {
 function showEmpty(linkWithoutKey = false) {
   if (pairMode(currentEnv()) === 'install-first') return only('install');
   only('empty');
+  $('report-open-empty').onclick = () => void showReport('empty');
   show($('pair-hint'), linkWithoutKey); // pairing is QR only
   const open = $<HTMLButtonElement>('scan-open');
   show(open, true);
@@ -97,6 +99,7 @@ function showPair(f: PairFragment) {
       show($('pair-done'), true);
     } catch (e) {
       const err = e as ApiError;
+      phoneLog(`pair failed ${err.code}`);
       pairError(
         err.code === 'PAIR_CODE' || err.status === 404 ? 'That code expired or was already used. Make a new one on your Mac.'
           : err.code === 'RATE_LIMITED' ? 'Too many tries. Wait a few minutes, then scan a new code.'
@@ -141,6 +144,7 @@ function wireHome() {
     if (f) await send(f, f.name);
   };
   $('rec').onclick = toggleRecord;
+  $('report-open').onclick = () => void showReport('home');
   $('status-dismiss').onclick = () => { notice = null; void render(); };
   const more = $('scan-more');
   show(more, pairMode(currentEnv()) === 'claim');
@@ -181,6 +185,7 @@ async function toggleRecord() {
       recording = await startRecording();
     } catch (e) {
       const blocked = (e as DOMException)?.name === 'NotAllowedError';
+      phoneLog(blocked ? 'mic blocked' : `mic failed ${(e as DOMException)?.name ?? ''}`);
       notice = blocked
         ? { say: 'Microphone blocked', sub: 'Allow the microphone for this site, or pick a file.', tone: 'err', retry: false }
         : { say: "Can't record here", sub: 'Pick a file instead.', tone: 'err', retry: false };
@@ -248,6 +253,8 @@ async function send(source: Blob, title: string, knownSeconds?: number) {
 }
 
 async function save(d: DropRecord) {
+  if (d.error?.code) phoneLog(`drop error ${d.error.code}`);
+  else if (d.result?.code) phoneLog(`drop ${d.state} ${d.result.code}`);
   await db.putDrop(d);
   if (d.error?.code === 'UNAUTHORIZED') await markUnpaired(d.mac_id);
   if (FINAL_STATES.has(d.state)) await db.deleteBlob(d.drop_id);
@@ -400,6 +407,43 @@ async function importShared() {
     const name = decodeURIComponent(res.headers.get('X-Name') || 'Shared audio');
     await send(blob, name);
   }
+}
+
+// ---------------------------------------------------------------- report a problem (#183)
+
+async function showReport(back: 'home' | 'empty') {
+  const state = { macs: await db.macs(), drops: await db.drops() };
+  const online = Object.fromEntries(macOnline);
+  const report = buildPhoneReport({ ...state, online, ua: navigator.userAgent, standalone: isStandalone(currentEnv()) });
+  $('report-preview').textContent = JSON.stringify(report, null, 2);
+  only('report');
+  const note = $<HTMLTextAreaElement>('report-note');
+  const msg = $('report-msg');
+  const sendBtn = $<HTMLButtonElement>('report-send');
+  show(msg, false);
+  show(sendBtn, true);
+  sendBtn.disabled = false;
+  $('report-back').onclick = () => { note.value = ''; if (back === 'home') { only('home'); void render(); } else showEmpty(); };
+  sendBtn.onclick = async () => {
+    sendBtn.disabled = true;
+    sendBtn.textContent = 'Sending…';
+    try {
+      const r = await api.report(withNote(report, note.value, state));
+      msg.className = 'msg ok';
+      msg.textContent = `Sent. Your report id is ${r.report_id}.`;
+      show(sendBtn, false);
+      note.value = '';
+    } catch (e) {
+      const err = e as ApiError;
+      phoneLog(`report failed ${err.code}`);
+      msg.className = 'msg err';
+      msg.textContent = reportErrorText(err.code);
+      sendBtn.disabled = false;
+    } finally {
+      sendBtn.textContent = 'Send';
+      show(msg, true);
+    }
+  };
 }
 
 // ---------------------------------------------------------------- render

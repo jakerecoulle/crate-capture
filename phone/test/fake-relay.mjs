@@ -35,6 +35,7 @@ const sha = (s) => createHash('sha256').update(s).digest();
 let S;
 function reset() {
   S = {
+    reports: [], reportsOff: false, // POST /v1/reports bodies (#183)
     macs: new Map(), // mac_id → {mac_id, mac_name, online}
     phones: new Map(), // sha(token) hex → {phone_id, phone_name, mac_id, hash}
     codes: new Map(), // code → {mac_id, expires}
@@ -102,6 +103,13 @@ async function fault(req, res, path) {
 
 async function api(req, res, path) {
   let m;
+  // ---- problem reports (#183)
+  if (req.method === 'POST' && path === '/v1/reports') {
+    const j = JSON.parse((await body(req, 256 * 1024)).toString() || '{}');
+    if (S.reportsOff) return err(res, 503, 'REPORTS_OFF', 'Reports are turned off on this relay');
+    S.reports.push(j);
+    return send(res, 201, { report_id: `r-test${S.reports.length}` });
+  }
   // ---- pairing
   if (req.method === 'POST' && path === '/v1/pair/claim') {
     const { code, phone_name } = JSON.parse((await body(req)).toString() || '{}');
@@ -164,6 +172,7 @@ async function control(req, res, path) {
   let m;
   if (path === '/__test/reset') { reset(); return send(res, 200, {}); }
   if (path === '/__test/log') return send(res, 200, S.log);
+  if (path === '/__test/reports') { if (req.method === 'POST') S.reportsOff = !!j.off; return send(res, 200, S.reports); }
   if (path === '/__test/macs') {
     const mac = { mac_id: b64u(16), mac_name: j.mac_name || 'Studio Mac', online: !!j.online };
     S.macs.set(mac.mac_id, mac);

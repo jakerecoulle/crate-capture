@@ -70,6 +70,7 @@
     <div class="sub center">In Live, click <b>Pair a phone</b> on the Crate Capture device, then tap <b>Pair</b> and scan its QR code.</div>
     <p class="msg err" id="pair-hint" hidden>This link has no key: scan the QR code on your Mac.</p>
     <button class="btn go wide" id="scan-open" type="button" hidden>Pair</button>
+    <button class="linkish" id="report-open-empty" type="button">Report a problem</button>
   </section>
 
   <p class="msg err" id="pair-err" role="alert" hidden></p>
@@ -100,6 +101,21 @@
 
     <h2 class="sent-h" id="sent-h" hidden>Sent</h2>
     <ul class="sent" id="sent"></ul>
+    <button class="linkish" id="report-open" type="button">Report a problem</button>
+  </section>
+
+  <!-- Report a problem (#183): preview -> note -> Send -->
+  <section id="report" hidden>
+    <div class="url">Report a problem</div>
+    <h1 class="say">What went wrong?</h1>
+    <label class="field">Your note
+      <textarea id="report-note" maxlength="2000" rows="4" placeholder="What were you doing, and what happened?"></textarea>
+    </label>
+    <p class="sub">Don't include personal details. This is exactly what is sent, plus your note. No audio, names or paths; titles become short codes.</p>
+    <pre class="preview" id="report-preview"></pre>
+    <button class="btn go wide" id="report-send" type="button">Send</button>
+    <p class="msg" id="report-msg" role="status" hidden></p>
+    <button class="btn wide" id="report-back" type="button">Back</button>
   </section>
 
 </main>

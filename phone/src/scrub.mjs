@@ -56,13 +56,11 @@ export function scrubText(input, opts = {}) {
   // eslint-disable-next-line no-control-regex
   let s = String(input).slice(0, MAX_STRING * 4).replace(/[\u0000-\u0008\u000b-\u001f\u007f\u2028\u2029]/g, " ");
 
-  // Titles first (longest first, so a title inside another is not half-replaced), then caller secrets.
+  // Titles first (longest first, so a title inside another is not half-replaced). Caller secrets go last, so
+  // the patterns below still see whole paths and emails.
   const titles = [...new Set((opts.titles ?? []).filter((t) => typeof t === "string" && t.trim().length >= 2))]
     .sort((a, b) => b.length - a.length);
   for (const t of titles) s = s.split(t).join(hashTitle(t));
-  const secrets = [...new Set((opts.secrets ?? []).filter((t) => typeof t === "string" && t.trim().length >= 3))]
-    .sort((a, b) => b.length - a.length);
-  for (const t of secrets) s = s.replace(new RegExp(escRe(t), "gi"), "<redacted>");
 
   // URLs: keep scheme, host and path; drop the query string and fragment (pairing keys live in the fragment).
   s = s.replace(/\bfile:\/\/[^\s"'<>]*/gi, "<path>");
@@ -98,6 +96,9 @@ export function scrubText(input, opts = {}) {
     if (/\d/.test(m) || (/[a-z]/.test(m) && /[A-Z]/.test(m))) return "<token>";
     return m;
   });
+  const secrets = [...new Set((opts.secrets ?? []).filter((t) => typeof t === "string" && t.trim().length >= 3))]
+    .sort((a, b) => b.length - a.length);
+  for (const t of secrets) s = s.replace(new RegExp(escRe(t), "gi"), "<redacted>");
   return cut(s, opts.max ?? MAX_STRING);
 }
 
