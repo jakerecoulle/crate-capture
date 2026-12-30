@@ -27,6 +27,7 @@ jobs:
     outputs:
       node: ${{ steps.scope.outputs.node }}
       extension: ${{ steps.scope.outputs.extension }}
+      cloud: ${{ steps.scope.outputs.cloud }}
     steps:
       - uses: dorny/paths-filter@v4
         id: filter
@@ -41,6 +42,9 @@ jobs:
               - 'Makefile'
             extension:
               - 'extension/**'
+            cloud:
+              - 'cloud/**'
+              - 'contracts/relay-v1.md'
       - name: Decide which jobs run
         id: scope
         env:
@@ -48,12 +52,13 @@ jobs:
           F_CI: ${{ steps.filter.outputs.ci }}
           F_NODE: ${{ steps.filter.outputs.node }}
           F_EXT: ${{ steps.filter.outputs.extension }}
+          F_CLOUD: ${{ steps.filter.outputs.cloud }}
         run: |
           # Manual runs and CI changes run everything.
           all=false
           if [[ "$EVENT" != "pull_request" || "$F_CI" == "true" ]]; then all=true; fi
           want() { [[ "$all" == "true" || "$1" == "true" ]] && echo true || echo false; }
-          { echo "node=$(want "$F_NODE")"; echo "extension=$(want "$F_EXT")"; } | tee -a "$GITHUB_OUTPUT"
+          { echo "node=$(want "$F_NODE")"; echo "extension=$(want "$F_EXT")"; echo "cloud=$(want "$F_CLOUD")"; } | tee -a "$GITHUB_OUTPUT"
 
   node:
     # Device (server, ingest, trim, lom.js on FakeLive, .amxd builder) and the make setup/doctor scripts.
@@ -114,11 +119,36 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  cloud:
+    # Relay Worker + Durable Objects: vitest inside workerd (Miniflare), plus the reference crypto.
+    # No Cloudflare account, no network services; about a minute.
+    name: cloud
+    needs: changes
+    if: needs.changes.outputs.cloud == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: cloud
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: cloud/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit
+      - run: npm test
+      - run: node --test test/e2e-crypto.test.mjs
+
   ci-ok:
     # The only required check: changes succeeded, and every job passed or was skipped because its
     # paths did not change. A job that was needed but skipped fails.
     name: ci-ok
-    needs: [changes, node, extension]
+    needs: [changes, node, extension, cloud]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
